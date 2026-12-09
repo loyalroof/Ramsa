@@ -8,7 +8,7 @@
 <div align="center">
   <p><strong>Bridging immersive cultural discovery and local commerce so that Al Dhafra’s family-run crafts and business hopefully thrive beyond peak visitor season.</strong></p>
   <p>
-    <strong>Team Bright Star💫</strong> · Layal Khalid Bin Suror & Abdullah Khaled Binsuror
+    <strong>Team Bright Star💫</strong> · Layal Khalid Bin Suror & Abdullah Khaled Binsuror<br />
     Tatweer Hackathon (Edition 2) · Community Track
   </p>
 </div>
