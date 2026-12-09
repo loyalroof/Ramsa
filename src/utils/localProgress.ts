@@ -1,0 +1,294 @@
+import { CRAFT_LIST, REGIONAL_DESTINATIONS } from '../data/heritageData';
+import type { CraftCursorId, CraftId, MilestoneTier } from '../types';
+
+export interface LocalUserProgress {
+  earnedBadgeIds: CraftId[];
+  savedCraftIds: CraftId[];
+  savedRouteIds: string[];
+  savedBusinessIds?: string[];
+  unlockedMilestones?: MilestoneTier[];
+  craftCursor?: CraftCursorId;
+  certificateDisplayName?: string;
+  certificateClaimedAt?: string;
+  certificateNameLocked?: boolean;
+  certificateConsentAgreed?: boolean;
+  lastSyncedCertificateKey?: string;
+}
+
+const STORAGE_KEY = 'ramsa_device_progress_v1';
+const CERT_DEVICE_ID_KEY = 'ramsa_cert_device_id_v1';
+
+const VALID_CRAFT_ID_SET = new Set<string>(CRAFT_LIST.map((c) => c.id));
+const VALID_ROUTE_ID_SET = new Set<string>(REGIONAL_DESTINATIONS.map((d) => d.id));
+const VALID_MILESTONE_TIERS = new Set<number>([4, 8, 12]);
+const VALID_CURSOR_SET = new Set<string>(['default', 'dallah', 'al-sadu', 'khoos', 'mabkhara']);
+
+function sanitizeCraftIds(input: unknown): CraftId[] {
+  if (!Array.isArray(input)) return [];
+  const seen = new Set<CraftId>();
+  const result: CraftId[] = [];
+  for (const item of input) {
+    if (typeof item === 'string' && VALID_CRAFT_ID_SET.has(item)) {
+      const id = item as CraftId;
+      if (!seen.has(id)) {
+        seen.add(id);
+        result.push(id);
+      }
+    }
+  }
+  return result;
+}
+
+function sanitizeRouteIds(input: unknown): string[] {
+  if (!Array.isArray(input)) return [];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const item of input) {
+    if (typeof item !== 'string') continue;
+    const normalized = item === 'liwa-farms' ? 'liwa-date-farms' : item.trim();
+    if (!normalized) continue;
+    if (VALID_ROUTE_ID_SET.has(normalized) && !seen.has(normalized)) {
+      seen.add(normalized);
+      result.push(normalized);
+    }
+  }
+  return result;
+}
+
+function sanitizeStringIds(input: unknown): string[] {
+  if (!Array.isArray(input)) return [];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const item of input) {
+    if (typeof item !== 'string') continue;
+    const clean = item.trim();
+    if (clean && !seen.has(clean)) {
+      seen.add(clean);
+      result.push(clean);
+    }
+  }
+  return result;
+}
+
+function sanitizeMilestones(input: unknown): MilestoneTier[] {
+  if (!Array.isArray(input)) return [];
+  const seen = new Set<MilestoneTier>();
+  const result: MilestoneTier[] = [];
+  for (const item of input) {
+    if (typeof item === 'number' && VALID_MILESTONE_TIERS.has(item)) {
+      const tier = item as MilestoneTier;
+      if (!seen.has(tier)) {
+        seen.add(tier);
+        result.push(tier);
+      }
+    }
+  }
+  return result.sort((a, b) => a - b);
+}
+
+export function getOrCreateCertificateRecordId(): string {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return `cert-${Date.now().toString(36)}`;
+    }
+    const existing = window.localStorage.getItem(CERT_DEVICE_ID_KEY);
+    if (existing && existing.trim().length >= 6) {
+      return existing.trim();
+    }
+    const randomPart =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID().replace(/-/g, '').slice(0, 12)
+        : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+    const nextId = `cert-${randomPart}`;
+    window.localStorage.setItem(CERT_DEVICE_ID_KEY, nextId);
+    return nextId;
+  } catch {
+    return `cert-${Date.now().toString(36)}`;
+  }
+}
+
+export function loadLocalUserProgress(): LocalUserProgress | null {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return null;
+    }
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (raw === null) {
+      return null;
+    }
+    const parsed = JSON.parse(raw) as Partial<LocalUserProgress> | null;
+    if (!parsed || typeof parsed !== 'object') {
+      return null;
+    }
+    return {
+      earnedBadgeIds: sanitizeCraftIds(parsed.earnedBadgeIds),
+      savedCraftIds: sanitizeCraftIds(parsed.savedCraftIds),
+      savedRouteIds: sanitizeRouteIds(parsed.savedRouteIds),
+      savedBusinessIds: sanitizeStringIds(parsed.savedBusinessIds),
+      unlockedMilestones: sanitizeMilestones(parsed.unlockedMilestones),
+      craftCursor:
+        typeof parsed.craftCursor === 'string' && VALID_CURSOR_SET.has(parsed.craftCursor)
+          ? (parsed.craftCursor as CraftCursorId)
+          : 'default',
+      certificateDisplayName:
+        typeof parsed.certificateDisplayName === 'string' && parsed.certificateDisplayName.trim()
+          ? parsed.certificateDisplayName.trim()
+          : undefined,
+      certificateClaimedAt:
+        typeof parsed.certificateClaimedAt === 'string' && parsed.certificateClaimedAt.trim()
+          ? parsed.certificateClaimedAt.trim()
+          : undefined,
+      certificateNameLocked: Boolean(
+        parsed.certificateNameLocked || parsed.lastSyncedCertificateKey
+      ),
+      certificateConsentAgreed: Boolean(
+        parsed.certificateConsentAgreed ||
+          parsed.certificateNameLocked ||
+          parsed.lastSyncedCertificateKey
+      ),
+      lastSyncedCertificateKey:
+        typeof parsed.lastSyncedCertificateKey === 'string' && parsed.lastSyncedCertificateKey.trim()
+          ? parsed.lastSyncedCertificateKey.trim()
+          : undefined,
+    };
+  } catch {
+    // Gracefully handle blocked storage, privacy mode, or malformed JSON
+    return null;
+  }
+}
+
+export function saveLocalUserProgress(progress: LocalUserProgress): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return;
+    }
+    const cleanBusinessIds = sanitizeStringIds(progress.savedBusinessIds);
+    const cleanPayload: LocalUserProgress = {
+      earnedBadgeIds: sanitizeCraftIds(progress.earnedBadgeIds),
+      savedCraftIds: sanitizeCraftIds(progress.savedCraftIds),
+      savedRouteIds: sanitizeRouteIds(progress.savedRouteIds),
+      ...(cleanBusinessIds.length > 0 ? { savedBusinessIds: cleanBusinessIds } : {}),
+      ...(progress.unlockedMilestones && progress.unlockedMilestones.length > 0
+        ? { unlockedMilestones: sanitizeMilestones(progress.unlockedMilestones) }
+        : {}),
+      ...(progress.craftCursor && VALID_CURSOR_SET.has(progress.craftCursor)
+        ? { craftCursor: progress.craftCursor }
+        : {}),
+      ...(progress.certificateDisplayName?.trim()
+        ? { certificateDisplayName: progress.certificateDisplayName.trim() }
+        : {}),
+      ...(progress.certificateClaimedAt?.trim()
+        ? { certificateClaimedAt: progress.certificateClaimedAt.trim() }
+        : {}),
+      ...(progress.certificateNameLocked || progress.lastSyncedCertificateKey
+        ? { certificateNameLocked: true }
+        : {}),
+      ...(progress.certificateConsentAgreed ? { certificateConsentAgreed: true } : {}),
+      ...(progress.lastSyncedCertificateKey?.trim()
+        ? { lastSyncedCertificateKey: progress.lastSyncedCertificateKey.trim() }
+        : {}),
+    };
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(cleanPayload));
+  } catch {
+    // Gracefully ignore storage quota exceeded or blocked storage errors
+  }
+}
+
+export const LOCAL_PROGRESS_STORAGE_KEY = STORAGE_KEY;
+
+const MEMORY_HEARTS_KEY = 'ramsa_memory_hearts_v1';
+const MEMORY_REPORTS_KEY = 'ramsa_memory_reports_v1';
+
+function readIdListFromStorage(storageKey: string): string[] {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return [];
+    const raw = window.localStorage.getItem(storageKey);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return Array.from(
+      new Set(parsed.filter((item): item is string => typeof item === 'string' && item.trim().length > 0))
+    );
+  } catch {
+    return [];
+  }
+}
+
+function appendIdToStorage(storageKey: string, id: string): string[] {
+  const cleanId = id.trim();
+  if (!cleanId) return readIdListFromStorage(storageKey);
+  const current = readIdListFromStorage(storageKey);
+  if (current.includes(cleanId)) return current;
+  const next = [...current, cleanId].slice(-200);
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(storageKey, JSON.stringify(next));
+    }
+  } catch {
+    // Gracefully ignore blocked storage
+  }
+  return next;
+}
+
+export function loadHeartedMemoryIds(): string[] {
+  return readIdListFromStorage(MEMORY_HEARTS_KEY);
+}
+
+export function markMemoryHearted(memoryId: string): string[] {
+  return appendIdToStorage(MEMORY_HEARTS_KEY, memoryId);
+}
+
+export function loadReportedMemoryIds(): string[] {
+  return readIdListFromStorage(MEMORY_REPORTS_KEY);
+}
+
+export function markMemoryReported(memoryId: string): string[] {
+  return appendIdToStorage(MEMORY_REPORTS_KEY, memoryId);
+}
+
+const YOUTH_SESSION_KEY = 'ramsa_youth_ambassador_session_v1';
+
+export interface YouthAmbassadorSession {
+  ambassadorId: string;
+  pin: string;
+}
+
+export function loadYouthAmbassadorSession(): YouthAmbassadorSession | null {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    const raw = window.localStorage.getItem(YOUTH_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<YouthAmbassadorSession> | null;
+    if (!parsed || typeof parsed !== 'object') return null;
+    const ambassadorId =
+      typeof parsed.ambassadorId === 'string' ? parsed.ambassadorId.trim().toUpperCase() : '';
+    const pin = typeof parsed.pin === 'string' ? parsed.pin.trim() : '';
+    if (!/^RY-\d{4}$/.test(ambassadorId) || !/^\d{4}$/.test(pin)) {
+      return null;
+    }
+    return { ambassadorId, pin };
+  } catch {
+    return null;
+  }
+}
+
+export function saveYouthAmbassadorSession(session: YouthAmbassadorSession): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    const ambassadorId = session.ambassadorId.trim().toUpperCase();
+    const pin = session.pin.trim();
+    if (!/^RY-\d{4}$/.test(ambassadorId) || !/^\d{4}$/.test(pin)) return;
+    window.localStorage.setItem(YOUTH_SESSION_KEY, JSON.stringify({ ambassadorId, pin }));
+  } catch {
+    // Gracefully ignore blocked storage
+  }
+}
+
+export function clearYouthAmbassadorSession(): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.removeItem(YOUTH_SESSION_KEY);
+  } catch {
+    // Gracefully ignore blocked storage
+  }
+}

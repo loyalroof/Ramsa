@@ -1,0 +1,6 @@
+{
+  "name": "Ramsa (رمسة)",
+  "description": "Al Dhafra and Traditional Souq heritage craft discovery, Gemini vision recognition, interactive Al-Sadu weaving, and local maker community platform.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

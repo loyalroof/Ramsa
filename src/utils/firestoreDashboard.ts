@@ -1,0 +1,2317 @@
+import { getApp, getApps, initializeApp, type FirebaseApp } from 'firebase/app';
+import {
+  addDoc,
+  collection,
+  doc,
+  getDocFromServer,
+  getDocsFromServer,
+  getFirestore,
+  increment,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  runTransaction,
+  serverTimestamp,
+  setDoc,
+  type Firestore,
+  type Timestamp,
+} from 'firebase/firestore';
+import type {
+  BusinessCategory,
+  CertificateRecipient,
+  CraftId,
+  DashboardState,
+  FamilyBusiness,
+  HeritageMemory,
+  MakerInteractionStats,
+  MemoryCraftTag,
+  MilestoneTier,
+  MilestoneUnlockCounts,
+  ScanLog,
+  YouthAmbassador,
+  YouthHelpRequest,
+  YouthHeritageIconId,
+  YouthRequestCategory,
+  YouthRequestStatus,
+  YouthSchoolLevel,
+  YouthSubmission,
+  YouthSubmissionStatus,
+  YouthSubmissionType,
+} from '../types';
+
+const firebaseConfig = {
+  apiKey: process.env.FIREBASE_API_KEY || import.meta.env.FIREBASE_API_KEY,
+  authDomain: 'ramsa-live.firebaseapp.com',
+  projectId: 'ramsa-live',
+  storageBucket: 'ramsa-live.firebasestorage.app',
+  messagingSenderId: '201191588258',
+  appId: '1:201191588258:web:9bf78551107c00972832fb',
+};
+
+const DASHBOARD_COLLECTION = 'ramsa_dashboard';
+const DASHBOARD_DOC_ID = 'metrics';
+const SIGNUPS_COLLECTION = 'ramsa_community_signups';
+const SCANS_COLLECTION = 'ramsa_recent_scans';
+const MAKERS_COLLECTION = 'ramsa_verified_makers';
+const CERTIFICATES_COLLECTION = 'certificates';
+const MEMORIES_COLLECTION = 'memories';
+export const YOUTH_AMBASSADORS_COLLECTION = 'ramsa_youth_ambassadors';
+export const YOUTH_REQUESTS_COLLECTION = 'ramsa_youth_requests';
+export const YOUTH_SUBMISSIONS_COLLECTION = 'ramsa_youth_submissions';
+export const MAX_WEEKLY_YOUTH_SUBMISSIONS = 3;
+
+const VALID_MEMORY_CRAFT_TAGS: MemoryCraftTag[] = [
+  'Al-Sadu',
+  'Khoos',
+  'Arabic Coffee',
+  'Liwa Dates',
+  'Tallie',
+  'Al-Mandoos',
+  'Bukhoor & Mabkhara',
+  'General Heritage',
+];
+
+const VALID_MAKERS_CATEGORIES: BusinessCategory[] = [
+  'Al-Sadu & Textiles',
+  'Dates & Date Pots',
+  'Khoos Palm Craft',
+  'Tallie Embroidery',
+  'Dallah & Majlis',
+  'Bukhoor & Oud',
+  'Burqa & Leathercraft',
+  'Falconry & Desert Gear',
+  'Mandoos & Perfumery',
+];
+
+const ZERO_CRAFT_SCAN_COUNTS: Record<CraftId, number> = {
+  'al-sadu': 0,
+  khoos: 0,
+  'liwa-dates': 0,
+  kharas: 0,
+  dallah: 0,
+  tallie: 0,
+  bukhoor: 0,
+  'al-burqa': 0,
+  'al-qirba': 0,
+  falconry: 0,
+  mukhallat: 0,
+  'al-mandoos': 0,
+};
+
+const ZERO_ROUTE_SAVE_COUNTS: Record<string, number> = {
+  'al-dhafra-fort': 0,
+  'liwa-date-farms': 0,
+  'sir-bani-yas': 0,
+  'al-mirfa': 0,
+  'dalma-island': 0,
+  'madinat-zayed-souq': 0,
+  'moreeb-dune': 0,
+};
+
+export interface FirestoreDashboardCounters {
+  totalScans: number;
+  traditionalSouqScans: number;
+  traditionalCraftViews: number;
+  totalBadgesEarned: number;
+  craftScanCounts: Record<CraftId, number>;
+  routeSaveCounts: Record<string, number>;
+  makerProfileViews: number;
+  makerContactClicks: number;
+  routeVisitClicks: number;
+  makerStats: Record<string, MakerInteractionStats>;
+  milestoneUnlockCounts: MilestoneUnlockCounts;
+}
+
+let firestoreInstance: Firestore | null = null;
+let initPromise: Promise<Firestore | null> | null = null;
+let seedPromise: Promise<void> | null = null;
+
+function isValidApiKey(val: unknown): val is string {
+  return typeof val === 'string' && val.trim().length > 0 && val.trim() !== 'MY_FIREBASE_API_KEY';
+}
+
+export function normalizeMakerStatKey(rawNameOrId: string): string {
+  const normalized = rawNameOrId
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9\u0600-\u06ff]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 64);
+  return normalized || 'al-dhafra-maker';
+}
+
+function getSafeCount(value: unknown, fallback = 0): number {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? Math.max(0, Math.floor(value))
+    : fallback;
+}
+
+function resolveIsoTimestamp(value: unknown, fallbackIso?: unknown): string {
+  if (typeof fallbackIso === 'string' && fallbackIso.trim().length > 0) {
+    return fallbackIso;
+  }
+  if (
+    value &&
+    typeof value === 'object' &&
+    'toDate' in value &&
+    typeof (value as Timestamp).toDate === 'function'
+  ) {
+    try {
+      return (value as Timestamp).toDate().toISOString();
+    } catch {
+      // Fallback below
+    }
+  }
+  if (typeof value === 'string' && value.trim().length > 0) {
+    return value;
+  }
+  return new Date().toISOString();
+}
+
+function parseSnapshotToCounters(
+  raw: Record<string, unknown> | undefined
+): FirestoreDashboardCounters | null {
+  if (!raw) return null;
+
+  const rawCraftCounts =
+    raw.craftScanCounts && typeof raw.craftScanCounts === 'object'
+      ? (raw.craftScanCounts as Record<string, unknown>)
+      : {};
+
+  const craftScanCounts = { ...ZERO_CRAFT_SCAN_COUNTS };
+  if (rawCraftCounts && typeof rawCraftCounts === 'object') {
+    (Object.keys(ZERO_CRAFT_SCAN_COUNTS) as CraftId[]).forEach((id) => {
+      craftScanCounts[id] = getSafeCount(rawCraftCounts[id], 0);
+    });
+  }
+
+  const rawRouteCounts =
+    raw.routeSaveCounts && typeof raw.routeSaveCounts === 'object'
+      ? (raw.routeSaveCounts as Record<string, unknown>)
+      : {};
+  const routeSaveCounts: Record<string, number> = { ...ZERO_ROUTE_SAVE_COUNTS };
+  for (const [key, val] of Object.entries(rawRouteCounts)) {
+    routeSaveCounts[key] = getSafeCount(val, 0);
+  }
+
+  const rawMakerStats =
+    raw.makerStats && typeof raw.makerStats === 'object'
+      ? (raw.makerStats as Record<string, unknown>)
+      : {};
+  const makerStats: Record<string, MakerInteractionStats> = {};
+  for (const [key, entry] of Object.entries(rawMakerStats)) {
+    if (!entry || typeof entry !== 'object') continue;
+    const item = entry as Record<string, unknown>;
+    makerStats[key] = {
+      profileViews: getSafeCount(item.profileViews, 0),
+      contactClicks: getSafeCount(item.contactClicks, 0),
+      visitClicks: getSafeCount(item.visitClicks, 0),
+    };
+  }
+
+  const craftSum = Object.values(craftScanCounts).reduce((sum, count) => sum + count, 0);
+
+  return {
+    totalScans: Math.max(getSafeCount(raw.totalScans, craftSum), craftSum),
+    traditionalSouqScans: getSafeCount(raw.traditionalSouqScans, 0),
+    traditionalCraftViews: Math.max(
+      getSafeCount(raw.traditionalCraftViews, craftSum),
+      craftSum,
+      getSafeCount(raw.makerProfileViews, 0)
+    ),
+    totalBadgesEarned: getSafeCount(raw.totalBadgesEarned, 0),
+    craftScanCounts,
+    routeSaveCounts,
+    makerProfileViews: getSafeCount(raw.makerProfileViews, 0),
+    makerContactClicks: getSafeCount(raw.makerContactClicks, 0),
+    routeVisitClicks: getSafeCount(raw.routeVisitClicks, 0),
+    makerStats,
+    milestoneUnlockCounts: {
+      tier4: getSafeCount(raw.milestone4Unlocks, 0),
+      tier8: getSafeCount(raw.milestone8Unlocks, 0),
+      tier12: getSafeCount(raw.milestone12Unlocks, 0),
+    },
+  };
+}
+
+function parseScanDoc(id: string, raw: Record<string, unknown>): ScanLog | null {
+  const craftId = typeof raw.craftId === 'string' ? (raw.craftId as CraftId) : null;
+  if (!craftId || !(craftId in ZERO_CRAFT_SCAN_COUNTS)) return null;
+
+  return {
+    id,
+    craftId,
+    craftTitle: typeof raw.craftTitle === 'string' && raw.craftTitle.trim() ? raw.craftTitle.trim() : craftId,
+    method: raw.method === 'camera' ? 'camera' : 'simulation',
+    observedDetails:
+      typeof raw.observedDetails === 'string' && raw.observedDetails.trim()
+        ? raw.observedDetails.trim()
+        : undefined,
+    createdAt: resolveIsoTimestamp(raw.createdAt, raw.createdAtIso),
+  };
+}
+
+function parseVerifiedMakerDoc(id: string, raw: Record<string, unknown>): FamilyBusiness | null {
+  const status = typeof raw.verificationStatus === 'string' ? raw.verificationStatus.trim().toLowerCase() : 'verified';
+  if (status && status !== 'verified' && status !== 'approved') return null;
+
+  const businessName = typeof raw.businessName === 'string' ? raw.businessName.trim() : '';
+  const contact = typeof raw.contact === 'string' ? raw.contact.trim() : '';
+  if (!businessName || !contact) return null;
+
+  const rawCategory = typeof raw.category === 'string' ? raw.category.trim() : '';
+  const category: BusinessCategory = VALID_MAKERS_CATEGORIES.includes(rawCategory as BusinessCategory)
+    ? (rawCategory as BusinessCategory)
+    : 'Al-Sadu & Textiles';
+
+  return {
+    id: `fs-maker-${id}`,
+    businessName,
+    arabicName: typeof raw.arabicName === 'string' && raw.arabicName.trim() ? raw.arabicName.trim() : undefined,
+    businessNameEn:
+      typeof raw.businessNameEn === 'string' && raw.businessNameEn.trim()
+        ? raw.businessNameEn.trim()
+        : undefined,
+    familyOwner:
+      typeof raw.familyOwner === 'string' && raw.familyOwner.trim()
+        ? raw.familyOwner.trim()
+        : 'Al Dhafra Family Producer',
+    familyOwnerAr:
+      typeof raw.familyOwnerAr === 'string' && raw.familyOwnerAr.trim()
+        ? raw.familyOwnerAr.trim()
+        : undefined,
+    familyOwnerEn:
+      typeof raw.familyOwnerEn === 'string' && raw.familyOwnerEn.trim()
+        ? raw.familyOwnerEn.trim()
+        : undefined,
+    town: typeof raw.town === 'string' && raw.town.trim() ? raw.town.trim() : 'Al Dhafra',
+    category,
+    offerings:
+      typeof raw.offerings === 'string' && raw.offerings.trim()
+        ? raw.offerings.trim()
+        : businessName,
+    offeringsAr:
+      typeof raw.offeringsAr === 'string' && raw.offeringsAr.trim()
+        ? raw.offeringsAr.trim()
+        : undefined,
+    offeringsEn:
+      typeof raw.offeringsEn === 'string' && raw.offeringsEn.trim()
+        ? raw.offeringsEn.trim()
+        : undefined,
+    contact,
+    verificationStatus: 'verified',
+    createdAt: resolveIsoTimestamp(raw.createdAt, raw.createdAtIso),
+  };
+}
+
+function parseCertificateDoc(
+  id: string,
+  raw: Record<string, unknown>
+): CertificateRecipient | null {
+  const displayName = typeof raw.displayName === 'string' ? raw.displayName.trim() : '';
+  if (!displayName) return null;
+
+  const milestonesCompleted = getSafeCount(raw.milestonesCompleted, 12);
+  const totalMilestones = getSafeCount(raw.totalMilestones, 12) || 12;
+
+  return {
+    id,
+    displayName,
+    completionDateIso: resolveIsoTimestamp(raw.createdAt ?? raw.updatedAt, raw.completionDateIso),
+    milestoneStatus:
+      typeof raw.milestoneStatus === 'string' && raw.milestoneStatus.trim()
+        ? raw.milestoneStatus.trim()
+        : `${milestonesCompleted}/${totalMilestones} Completed`,
+    milestonesCompleted,
+    totalMilestones,
+    exploredCraftsCount: getSafeCount(raw.exploredCraftsCount, 12),
+    savedRoutesCount: getSafeCount(raw.savedRoutesCount, 0),
+    language: raw.language === 'ar' ? 'ar' : 'en',
+    theme: raw.theme === 'dark' ? 'dark' : 'light',
+    consentGiven: typeof raw.consentGiven === 'boolean' ? raw.consentGiven : true,
+  };
+}
+
+function parseMemoryDoc(id: string, raw: Record<string, unknown>): HeritageMemory | null {
+  if (raw.approved !== true) return null;
+  const reports = getSafeCount(raw.reports, 0);
+  if (reports >= 3) return null;
+
+  const text = typeof raw.text === 'string' ? raw.text.trim() : '';
+  if (!text) return null;
+
+  const rawTag = typeof raw.craftTag === 'string' ? raw.craftTag.trim() : '';
+  const craftTag: MemoryCraftTag = VALID_MEMORY_CRAFT_TAGS.includes(rawTag as MemoryCraftTag)
+    ? (rawTag as MemoryCraftTag)
+    : 'General Heritage';
+
+  const authorName =
+    typeof raw.authorName === 'string' && raw.authorName.trim()
+      ? raw.authorName.trim()
+      : 'Anonymous Elder / Visitor';
+
+  const town =
+    typeof raw.town === 'string' && raw.town.trim() ? raw.town.trim() : 'Liwa Oasis';
+
+  return {
+    id,
+    authorName,
+    town,
+    craftTag,
+    language: raw.language === 'ar' ? 'ar' : 'en',
+    text,
+    hearts: getSafeCount(raw.hearts, 0),
+    reports,
+    approved: true,
+    createdAt: resolveIsoTimestamp(raw.createdAt, raw.createdAtIso),
+  };
+}
+
+async function resolveApiKey(): Promise<string> {
+  if (isValidApiKey(firebaseConfig.apiKey)) {
+    return firebaseConfig.apiKey.trim();
+  }
+  try {
+    const res = await fetch('/api/firebase-config', { cache: 'no-store' });
+    if (!res.ok) return '';
+    const data = (await res.json().catch(() => null)) as { apiKey?: unknown } | null;
+    return isValidApiKey(data?.apiKey) ? data.apiKey.trim() : '';
+  } catch {
+    return '';
+  }
+}
+
+async function getFirestoreClient(): Promise<Firestore | null> {
+  if (firestoreInstance) return firestoreInstance;
+  if (initPromise) return initPromise;
+
+  initPromise = (async () => {
+    try {
+      const apiKey = await resolveApiKey();
+      if (!apiKey) {
+        return null;
+      }
+
+      const app: FirebaseApp =
+        getApps().length > 0
+          ? getApp()
+          : initializeApp({
+              ...firebaseConfig,
+              apiKey,
+            });
+
+      const db = getFirestore(app);
+      firestoreInstance = db;
+      return db;
+    } catch (err) {
+      console.warn('Firestore initialization skipped; using local fallback:', err);
+      return null;
+    } finally {
+      initPromise = null;
+    }
+  })();
+
+  return initPromise;
+}
+
+async function ensureDashboardDocSeeded(db: Firestore): Promise<void> {
+  if (seedPromise) return seedPromise;
+
+  seedPromise = (async () => {
+    try {
+      const docRef = doc(db, DASHBOARD_COLLECTION, DASHBOARD_DOC_ID);
+      await runTransaction(db, async (tx) => {
+        const existing = await tx.get(docRef);
+        if (existing.exists()) return;
+        tx.set(docRef, {
+          totalScans: 0,
+          traditionalSouqScans: 0,
+          traditionalCraftViews: 0,
+          totalBadgesEarned: 0,
+          craftScanCounts: ZERO_CRAFT_SCAN_COUNTS,
+          routeSaveCounts: ZERO_ROUTE_SAVE_COUNTS,
+          makerProfileViews: 0,
+          makerContactClicks: 0,
+          routeVisitClicks: 0,
+          milestone4Unlocks: 0,
+          milestone8Unlocks: 0,
+          milestone12Unlocks: 0,
+          makerStats: {},
+          updatedAt: serverTimestamp(),
+        });
+      });
+    } catch (err) {
+      console.warn('Firestore initial counter seed skipped:', err);
+      seedPromise = null;
+    }
+  })();
+
+  return seedPromise;
+}
+
+export async function fetchDashboardCountersFromServer(): Promise<FirestoreDashboardCounters | null> {
+  try {
+    const db = await getFirestoreClient();
+    if (!db) return null;
+    await ensureDashboardDocSeeded(db);
+    const docRef = doc(db, DASHBOARD_COLLECTION, DASHBOARD_DOC_ID);
+    const snapshot = await getDocFromServer(docRef);
+    if (!snapshot.exists()) {
+      return {
+        totalScans: 0,
+        traditionalSouqScans: 0,
+        traditionalCraftViews: 0,
+        totalBadgesEarned: 0,
+        craftScanCounts: { ...ZERO_CRAFT_SCAN_COUNTS },
+        routeSaveCounts: { ...ZERO_ROUTE_SAVE_COUNTS },
+        makerProfileViews: 0,
+        makerContactClicks: 0,
+        routeVisitClicks: 0,
+        makerStats: {},
+        milestoneUnlockCounts: {
+          tier4: 0,
+          tier8: 0,
+          tier12: 0,
+        },
+      };
+    }
+    return parseSnapshotToCounters(snapshot.data() as Record<string, unknown>);
+  } catch (err) {
+    console.warn('Unable to fetch Firestore dashboard counters from server; using fallback:', err);
+    return {
+      totalScans: 0,
+      traditionalSouqScans: 0,
+      traditionalCraftViews: 0,
+      totalBadgesEarned: 0,
+      craftScanCounts: { ...ZERO_CRAFT_SCAN_COUNTS },
+      routeSaveCounts: { ...ZERO_ROUTE_SAVE_COUNTS },
+      makerProfileViews: 0,
+      makerContactClicks: 0,
+      routeVisitClicks: 0,
+      makerStats: {},
+      milestoneUnlockCounts: {
+        tier4: 0,
+        tier8: 0,
+        tier12: 0,
+      },
+    };
+  }
+}
+
+export async function fetchRecentScansFromServer(): Promise<ScanLog[] | null> {
+  try {
+    const db = await getFirestoreClient();
+    if (!db) return null;
+    const q = query(
+      collection(db, SCANS_COLLECTION),
+      orderBy('createdAt', 'desc'),
+      limit(15)
+    );
+    const snapshot = await getDocsFromServer(q);
+    return snapshot.docs
+      .map((d) => parseScanDoc(d.id, d.data() as Record<string, unknown>))
+      .filter((item): item is ScanLog => item !== null);
+  } catch (err) {
+    console.warn('Unable to fetch Firestore recent scans from server; using fallback:', err);
+    return null;
+  }
+}
+
+export function subscribeToDashboardCounters(
+  onUpdate: (counters: FirestoreDashboardCounters) => void
+): () => void {
+  let cancelled = false;
+  let unsubscribeSnapshot: (() => void) | null = null;
+
+  const startSubscription = async () => {
+    try {
+      const db = await getFirestoreClient();
+      if (!db || cancelled) return;
+
+      await ensureDashboardDocSeeded(db);
+      if (cancelled) return;
+
+      const docRef = doc(db, DASHBOARD_COLLECTION, DASHBOARD_DOC_ID);
+      unsubscribeSnapshot = onSnapshot(
+        docRef,
+        (snapshot) => {
+          if (cancelled) return;
+          if (!snapshot.exists()) {
+            onUpdate({
+              totalScans: 0,
+              traditionalSouqScans: 0,
+              traditionalCraftViews: 0,
+              totalBadgesEarned: 0,
+              craftScanCounts: { ...ZERO_CRAFT_SCAN_COUNTS },
+              routeSaveCounts: { ...ZERO_ROUTE_SAVE_COUNTS },
+              makerProfileViews: 0,
+              makerContactClicks: 0,
+              routeVisitClicks: 0,
+              makerStats: {},
+              milestoneUnlockCounts: {
+                tier4: 0,
+                tier8: 0,
+                tier12: 0,
+              },
+            });
+            return;
+          }
+          const parsed = parseSnapshotToCounters(snapshot.data() as Record<string, unknown>);
+          if (parsed) {
+            onUpdate(parsed);
+          }
+        },
+        (err) => {
+          console.warn('Firestore live dashboard listener paused; falling back to local state:', err);
+        }
+      );
+    } catch (err) {
+      console.warn('Unable to attach Firestore live dashboard subscription:', err);
+    }
+  };
+
+  void startSubscription();
+
+  return () => {
+    cancelled = true;
+    if (unsubscribeSnapshot) {
+      unsubscribeSnapshot();
+      unsubscribeSnapshot = null;
+    }
+  };
+}
+
+export function subscribeToRecentScans(onUpdate: (scans: ScanLog[]) => void): () => void {
+  let cancelled = false;
+  let unsubscribeSnapshot: (() => void) | null = null;
+
+  const startSubscription = async () => {
+    try {
+      const db = await getFirestoreClient();
+      if (!db || cancelled) return;
+
+      const q = query(
+        collection(db, SCANS_COLLECTION),
+        orderBy('createdAt', 'desc'),
+        limit(15)
+      );
+      unsubscribeSnapshot = onSnapshot(
+        q,
+        (snapshot) => {
+          if (cancelled) return;
+          const parsed = snapshot.docs
+            .map((d) => parseScanDoc(d.id, d.data() as Record<string, unknown>))
+            .filter((item): item is ScanLog => item !== null);
+          onUpdate(parsed);
+        },
+        (err) => {
+          console.warn('Firestore recent scans listener paused; using fallback:', err);
+        }
+      );
+    } catch (err) {
+      console.warn('Unable to subscribe to Firestore recent scans:', err);
+    }
+  };
+
+  void startSubscription();
+
+  return () => {
+    cancelled = true;
+    if (unsubscribeSnapshot) {
+      unsubscribeSnapshot();
+      unsubscribeSnapshot = null;
+    }
+  };
+}
+
+export async function fetchVerifiedMakersFromFirestore(): Promise<FamilyBusiness[]> {
+  try {
+    const db = await getFirestoreClient();
+    if (!db) return [];
+    const q = query(collection(db, MAKERS_COLLECTION), limit(50));
+    const snapshot = await getDocsFromServer(q);
+    return snapshot.docs
+      .map((d) => parseVerifiedMakerDoc(d.id, d.data() as Record<string, unknown>))
+      .filter((item): item is FamilyBusiness => item !== null);
+  } catch {
+    return [];
+  }
+}
+
+export function subscribeToVerifiedMakers(
+  onUpdate: (makers: FamilyBusiness[]) => void
+): () => void {
+  let cancelled = false;
+  let unsubscribeSnapshot: (() => void) | null = null;
+
+  const startSubscription = async () => {
+    try {
+      const db = await getFirestoreClient();
+      if (!db || cancelled) return;
+
+      const q = query(collection(db, MAKERS_COLLECTION), limit(50));
+      unsubscribeSnapshot = onSnapshot(
+        q,
+        (snapshot) => {
+          if (cancelled) return;
+          const parsed = snapshot.docs
+            .map((d) => parseVerifiedMakerDoc(d.id, d.data() as Record<string, unknown>))
+            .filter((item): item is FamilyBusiness => item !== null);
+          onUpdate(parsed);
+        },
+        () => {
+          // Non-blocking if collection is empty or unused
+        }
+      );
+    } catch {
+      // Non-blocking
+    }
+  };
+
+  void startSubscription();
+
+  return () => {
+    cancelled = true;
+    if (unsubscribeSnapshot) {
+      unsubscribeSnapshot();
+      unsubscribeSnapshot = null;
+    }
+  };
+}
+
+export async function recordVerifiedMakerInFirestore(payload: {
+  businessName: string;
+  arabicName?: string;
+  familyOwner: string;
+  town: string;
+  category: BusinessCategory;
+  offerings: string;
+  contact: string;
+  privacyConsent?: boolean;
+  privacyPolicyVersion?: string;
+  consentTimestamp?: string;
+  language?: 'en' | 'ar';
+}): Promise<string | null> {
+  try {
+    const db = await getFirestoreClient();
+    if (!db) return null;
+    const docRef = await addDoc(collection(db, MAKERS_COLLECTION), {
+      businessName: payload.businessName.trim(),
+      arabicName: payload.arabicName?.trim() || '',
+      familyOwner: payload.familyOwner.trim(),
+      town: payload.town.trim() || 'Al Dhafra',
+      category: payload.category,
+      offerings: payload.offerings.trim(),
+      contact: payload.contact.trim(),
+      verificationStatus: 'verified',
+      privacyConsent: Boolean(payload.privacyConsent),
+      privacyPolicyVersion: payload.privacyPolicyVersion || '1.0',
+      consentTimestamp: payload.consentTimestamp || new Date().toISOString(),
+      language: payload.language === 'ar' ? 'ar' : 'en',
+      createdAtIso: new Date().toISOString(),
+      createdAt: serverTimestamp(),
+    });
+    return docRef.id;
+  } catch (err) {
+    console.warn('Firestore maker write skipped; sheet/server flow kept:', err);
+    return null;
+  }
+}
+
+function sortCertificatesNewestFirst(items: CertificateRecipient[]): CertificateRecipient[] {
+  return [...items].sort((a, b) => {
+    const tA = new Date(a.completionDateIso).getTime() || 0;
+    const tB = new Date(b.completionDateIso).getTime() || 0;
+    return tB - tA;
+  });
+}
+
+export async function fetchCertificatesFromServer(): Promise<CertificateRecipient[] | null> {
+  try {
+    const db = await getFirestoreClient();
+    if (!db) return null;
+    const q = query(collection(db, CERTIFICATES_COLLECTION), limit(100));
+    const snapshot = await getDocsFromServer(q);
+    const parsed = snapshot.docs
+      .map((d) => parseCertificateDoc(d.id, d.data() as Record<string, unknown>))
+      .filter((item): item is CertificateRecipient => item !== null);
+    return sortCertificatesNewestFirst(parsed);
+  } catch (err) {
+    console.warn('Unable to fetch Firestore certificates; using fallback:', err);
+    return null;
+  }
+}
+
+export function subscribeToCertificates(
+  onUpdate: (recipients: CertificateRecipient[]) => void
+): () => void {
+  let cancelled = false;
+  let unsubscribeSnapshot: (() => void) | null = null;
+
+  const startSubscription = async () => {
+    try {
+      const db = await getFirestoreClient();
+      if (!db || cancelled) return;
+
+      const q = query(collection(db, CERTIFICATES_COLLECTION), limit(100));
+      unsubscribeSnapshot = onSnapshot(
+        q,
+        (snapshot) => {
+          if (cancelled) return;
+          const parsed = snapshot.docs
+            .map((d) => parseCertificateDoc(d.id, d.data() as Record<string, unknown>))
+            .filter((item): item is CertificateRecipient => item !== null);
+          onUpdate(sortCertificatesNewestFirst(parsed));
+        },
+        (err) => {
+          console.warn('Firestore certificates listener paused; using fallback:', err);
+        }
+      );
+    } catch (err) {
+      console.warn('Unable to subscribe to Firestore certificates:', err);
+    }
+  };
+
+  void startSubscription();
+
+  return () => {
+    cancelled = true;
+    if (unsubscribeSnapshot) {
+      unsubscribeSnapshot();
+      unsubscribeSnapshot = null;
+    }
+  };
+}
+
+export async function recordTraditionalCraftScanInFirestore(
+  craftId: CraftId,
+  scanMeta?: {
+    craftTitle?: string;
+    observedDetails?: string;
+  }
+): Promise<void> {
+  try {
+    const db = await getFirestoreClient();
+    if (!db) return;
+    await ensureDashboardDocSeeded(db);
+
+    const docRef = doc(db, DASHBOARD_COLLECTION, DASHBOARD_DOC_ID);
+    const tasks: Promise<unknown>[] = [
+      setDoc(
+        docRef,
+        {
+          traditionalSouqScans: increment(1),
+          traditionalCraftViews: increment(1),
+          totalScans: increment(1),
+          craftScanCounts: {
+            [craftId]: increment(1),
+          },
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      ),
+    ];
+
+    if (scanMeta?.craftTitle) {
+      tasks.push(
+        addDoc(collection(db, SCANS_COLLECTION), {
+          craftId,
+          craftTitle: scanMeta.craftTitle,
+          method: 'camera',
+          ...(scanMeta.observedDetails ? { observedDetails: scanMeta.observedDetails } : {}),
+          createdAtIso: new Date().toISOString(),
+          createdAt: serverTimestamp(),
+        })
+      );
+    }
+
+    await Promise.all(tasks);
+  } catch (err) {
+    console.warn('Firestore craft scan increment skipped; local state kept:', err);
+  }
+}
+
+export async function recordCraftCardViewInFirestore(
+  craftId: CraftId,
+  viewMeta?: {
+    craftTitle?: string;
+    observedDetails?: string;
+  }
+): Promise<void> {
+  try {
+    const db = await getFirestoreClient();
+    if (!db) return;
+    await ensureDashboardDocSeeded(db);
+
+    const docRef = doc(db, DASHBOARD_COLLECTION, DASHBOARD_DOC_ID);
+    const tasks: Promise<unknown>[] = [
+      setDoc(
+        docRef,
+        {
+          traditionalCraftViews: increment(1),
+          craftScanCounts: {
+            [craftId]: increment(1),
+          },
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      ),
+    ];
+
+    if (viewMeta?.craftTitle) {
+      tasks.push(
+        addDoc(collection(db, SCANS_COLLECTION), {
+          craftId,
+          craftTitle: viewMeta.craftTitle,
+          method: 'simulation',
+          ...(viewMeta.observedDetails ? { observedDetails: viewMeta.observedDetails } : {}),
+          createdAtIso: new Date().toISOString(),
+          createdAt: serverTimestamp(),
+        })
+      );
+    }
+
+    await Promise.all(tasks);
+  } catch (err) {
+    console.warn('Firestore craft view increment skipped; local state kept:', err);
+  }
+}
+
+export async function incrementCraftScanInFirestore(
+  craftId: CraftId,
+  _makerName?: string,
+  scanMeta?: {
+    craftTitle?: string;
+    method?: 'camera' | 'simulation';
+    observedDetails?: string;
+  }
+): Promise<void> {
+  if (scanMeta?.method === 'camera') {
+    await recordTraditionalCraftScanInFirestore(craftId, scanMeta);
+  } else {
+    await recordCraftCardViewInFirestore(craftId, scanMeta);
+  }
+}
+
+export async function recordCommunitySignupInFirestore(payload: {
+  name: string;
+  contact: string;
+  interests: string[];
+  sourceCraft?: string;
+  privacyConsent?: boolean;
+  privacyPolicyVersion?: string;
+  consentTimestamp?: string;
+  language?: 'en' | 'ar';
+}): Promise<void> {
+  try {
+    const db = await getFirestoreClient();
+    if (!db) return;
+    await ensureDashboardDocSeeded(db);
+
+    await addDoc(collection(db, SIGNUPS_COLLECTION), {
+      name: payload.name.trim(),
+      contact: payload.contact.trim(),
+      interests: payload.interests,
+      ...(payload.sourceCraft ? { sourceCraft: payload.sourceCraft.trim() } : {}),
+      privacyConsent: Boolean(payload.privacyConsent),
+      privacyPolicyVersion: payload.privacyPolicyVersion || '1.0',
+      consentTimestamp: payload.consentTimestamp || new Date().toISOString(),
+      language: payload.language === 'ar' ? 'ar' : 'en',
+      createdAtIso: new Date().toISOString(),
+      createdAt: serverTimestamp(),
+    });
+  } catch (err) {
+    console.warn('Firestore community signup write skipped; local/sheet flow kept:', err);
+  }
+}
+
+export async function incrementMakerProfileViewInFirestore(
+  makerNameOrId: string
+): Promise<void> {
+  try {
+    const db = await getFirestoreClient();
+    if (!db) return;
+    await ensureDashboardDocSeeded(db);
+
+    const docRef = doc(db, DASHBOARD_COLLECTION, DASHBOARD_DOC_ID);
+    const makerKey = normalizeMakerStatKey(makerNameOrId);
+
+    await setDoc(
+      docRef,
+      {
+        makerProfileViews: increment(1),
+        makerStats: {
+          [makerKey]: {
+            profileViews: increment(1),
+          },
+        },
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  } catch (err) {
+    console.warn('Firestore maker profile view increment skipped; local state kept:', err);
+  }
+}
+
+export async function incrementMakerContactClickInFirestore(
+  makerNameOrId: string
+): Promise<void> {
+  try {
+    const db = await getFirestoreClient();
+    if (!db) return;
+    await ensureDashboardDocSeeded(db);
+
+    const docRef = doc(db, DASHBOARD_COLLECTION, DASHBOARD_DOC_ID);
+    const makerKey = normalizeMakerStatKey(makerNameOrId);
+
+    await setDoc(
+      docRef,
+      {
+        makerContactClicks: increment(1),
+        makerStats: {
+          [makerKey]: {
+            contactClicks: increment(1),
+          },
+        },
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  } catch (err) {
+    console.warn('Firestore maker contact click increment skipped; local state kept:', err);
+  }
+}
+
+export async function updateRouteSaveCountInFirestore(
+  destinationId: string,
+  saved: boolean
+): Promise<Record<string, number> | null> {
+  try {
+    const db = await getFirestoreClient();
+    if (!db) return null;
+    await ensureDashboardDocSeeded(db);
+    const docRef = doc(db, DASHBOARD_COLLECTION, DASHBOARD_DOC_ID);
+
+    try {
+      const updatedCounts = await runTransaction(db, async (tx) => {
+        const snapshot = await tx.get(docRef);
+        const rawData = snapshot.exists()
+          ? (snapshot.data() as Record<string, unknown>)
+          : {};
+        const rawRouteCounts =
+          rawData.routeSaveCounts && typeof rawData.routeSaveCounts === 'object'
+            ? (rawData.routeSaveCounts as Record<string, unknown>)
+            : {};
+
+        const nextRouteCounts: Record<string, number> = { ...ZERO_ROUTE_SAVE_COUNTS };
+        for (const [key, val] of Object.entries(rawRouteCounts)) {
+          nextRouteCounts[key] = getSafeCount(val, 0);
+        }
+
+        const currentCount = getSafeCount(rawRouteCounts[destinationId], 0);
+        nextRouteCounts[destinationId] = Math.max(0, currentCount + (saved ? 1 : -1));
+
+        if (!snapshot.exists()) {
+          tx.set(docRef, {
+            totalScans: 0,
+            traditionalSouqScans: 0,
+            traditionalCraftViews: 0,
+            totalBadgesEarned: 0,
+            craftScanCounts: ZERO_CRAFT_SCAN_COUNTS,
+            routeSaveCounts: nextRouteCounts,
+            makerProfileViews: 0,
+            makerContactClicks: 0,
+            routeVisitClicks: 0,
+            milestone4Unlocks: 0,
+            milestone8Unlocks: 0,
+            milestone12Unlocks: 0,
+            makerStats: {},
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          tx.set(
+            docRef,
+            {
+              routeSaveCounts: nextRouteCounts,
+              updatedAt: serverTimestamp(),
+            },
+            { merge: true }
+          );
+        }
+
+        return nextRouteCounts;
+      });
+
+      return updatedCounts;
+    } catch (txErr) {
+      console.warn('Firestore route save transaction fallback to setDoc:', txErr);
+      await setDoc(
+        docRef,
+        {
+          routeSaveCounts: {
+            [destinationId]: increment(saved ? 1 : -1),
+          },
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+      return null;
+    }
+  } catch (err) {
+    console.warn('Firestore route save update skipped; local state kept:', err);
+    return null;
+  }
+}
+
+export async function updateCraftBookmarkInFirestore(
+  craftId: CraftId,
+  saved: boolean
+): Promise<void> {
+  try {
+    const db = await getFirestoreClient();
+    if (!db) return;
+    await ensureDashboardDocSeeded(db);
+
+    const docRef = doc(db, DASHBOARD_COLLECTION, DASHBOARD_DOC_ID);
+    await setDoc(
+      docRef,
+      {
+        craftSaveCounts: {
+          [craftId]: increment(saved ? 1 : -1),
+        },
+        totalBookmarks: increment(saved ? 1 : -1),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  } catch (err) {
+    console.warn('Firestore craft bookmark write skipped; local state kept:', err);
+  }
+}
+
+export async function incrementRouteVisitClickInFirestore(
+  makerNameOrId?: string
+): Promise<void> {
+  try {
+    const db = await getFirestoreClient();
+    if (!db) return;
+    await ensureDashboardDocSeeded(db);
+
+    const docRef = doc(db, DASHBOARD_COLLECTION, DASHBOARD_DOC_ID);
+    const makerKey = makerNameOrId ? normalizeMakerStatKey(makerNameOrId) : null;
+
+    await setDoc(
+      docRef,
+      {
+        routeVisitClicks: increment(1),
+        ...(makerKey
+          ? {
+              makerStats: {
+                [makerKey]: {
+                  visitClicks: increment(1),
+                },
+              },
+            }
+          : {}),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  } catch (err) {
+    console.warn('Firestore visit click increment skipped; local state kept:', err);
+  }
+}
+
+export async function incrementBadgeEarnedInFirestore(): Promise<void> {
+  try {
+    const db = await getFirestoreClient();
+    if (!db) return;
+    await ensureDashboardDocSeeded(db);
+
+    const docRef = doc(db, DASHBOARD_COLLECTION, DASHBOARD_DOC_ID);
+    await setDoc(
+      docRef,
+      {
+        totalBadgesEarned: increment(1),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  } catch (err) {
+    console.warn('Firestore badge increment skipped; local state kept:', err);
+  }
+}
+
+export async function incrementMilestoneUnlockInFirestore(
+  tier: MilestoneTier
+): Promise<void> {
+  try {
+    const db = await getFirestoreClient();
+    if (!db) return;
+    await ensureDashboardDocSeeded(db);
+
+    const fieldName =
+      tier === 4
+        ? 'milestone4Unlocks'
+        : tier === 8
+          ? 'milestone8Unlocks'
+          : 'milestone12Unlocks';
+
+    const docRef = doc(db, DASHBOARD_COLLECTION, DASHBOARD_DOC_ID);
+    await setDoc(
+      docRef,
+      {
+        [fieldName]: increment(1),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  } catch (err) {
+    console.warn(`Firestore milestone ${tier} increment skipped; local state kept:`, err);
+  }
+}
+
+export async function recordCertificateRecipientInFirestore(payload: {
+  recordId: string;
+  displayName: string;
+  completionDateIso: string;
+  savedRoutesCount: number;
+  language: 'en' | 'ar';
+  theme: 'light' | 'dark';
+  consentGiven?: boolean;
+}): Promise<boolean> {
+  try {
+    const db = await getFirestoreClient();
+    if (!db) return false;
+    await ensureDashboardDocSeeded(db);
+
+    const cleanName = payload.displayName.trim() || 'Al Dhafra Cultural Explorer';
+    const docRef = doc(db, CERTIFICATES_COLLECTION, payload.recordId);
+
+    await setDoc(
+      docRef,
+      {
+        displayName: cleanName,
+        certificateTitle: 'Certificate of Cultural & Heritage Exploration',
+        milestoneStatus: '12/12 Completed',
+        milestonesCompleted: 12,
+        totalMilestones: 12,
+        exploredCraftsCount: 12,
+        savedRoutesCount: Math.max(0, Math.floor(payload.savedRoutesCount)),
+        language: payload.language,
+        theme: payload.theme,
+        completionDateIso: payload.completionDateIso,
+        consentGiven: payload.consentGiven ?? true,
+        consentAgreedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+    return true;
+  } catch (err) {
+    console.warn('Firestore certificate recipient write skipped; local progress kept:', err);
+    return false;
+  }
+}
+
+export function mergeFirestoreCountersIntoDashboard(
+  base: DashboardState,
+  counters: FirestoreDashboardCounters | null,
+  liveScans: ScanLog[] | null = null,
+  liveCertificates: CertificateRecipient[] | null = null
+): DashboardState {
+  return {
+    ...base,
+    ...(counters
+      ? {
+          totalScans: counters.totalScans,
+          traditionalSouqScans: counters.traditionalSouqScans,
+          traditionalCraftViews: counters.traditionalCraftViews,
+          totalBadgesEarned: counters.totalBadgesEarned,
+          craftScanCounts: {
+            ...base.craftScanCounts,
+            ...counters.craftScanCounts,
+          },
+          routeSaveCounts: {
+            ...base.routeSaveCounts,
+            ...counters.routeSaveCounts,
+          },
+          makerProfileViews: counters.makerProfileViews,
+          makerContactClicks: counters.makerContactClicks,
+          routeVisitClicks: counters.routeVisitClicks,
+          milestoneUnlockCounts: counters.milestoneUnlockCounts,
+          makerStats: {
+            ...(base.makerStats || {}),
+            ...counters.makerStats,
+          },
+        }
+      : {}),
+    ...(liveScans !== null ? { recentScans: liveScans } : {}),
+    ...(liveCertificates !== null ? { certificateRecipients: liveCertificates } : {}),
+  };
+}
+
+export function subscribeToApprovedMemories(
+  onUpdate: (memories: HeritageMemory[]) => void
+): () => void {
+  let cancelled = false;
+  let unsubscribeSnapshot: (() => void) | null = null;
+
+  const startSubscription = async () => {
+    try {
+      const db = await getFirestoreClient();
+      if (!db || cancelled) return;
+
+      const q = query(
+        collection(db, MEMORIES_COLLECTION),
+        orderBy('createdAt', 'desc'),
+        limit(60)
+      );
+      unsubscribeSnapshot = onSnapshot(
+        q,
+        (snapshot) => {
+          if (cancelled) return;
+          const parsed = snapshot.docs
+            .map((d) => parseMemoryDoc(d.id, d.data() as Record<string, unknown>))
+            .filter((item): item is HeritageMemory => item !== null);
+          onUpdate(parsed);
+        },
+        (err) => {
+          console.warn('Firestore memories listener paused; using fallback:', err);
+        }
+      );
+    } catch (err) {
+      console.warn('Unable to subscribe to Firestore memories:', err);
+    }
+  };
+
+  void startSubscription();
+
+  return () => {
+    cancelled = true;
+    if (unsubscribeSnapshot) {
+      unsubscribeSnapshot();
+      unsubscribeSnapshot = null;
+    }
+  };
+}
+
+export async function createApprovedMemoryInFirestore(payload: {
+  authorName: string;
+  town: string;
+  craftTag: MemoryCraftTag;
+  language: 'ar' | 'en';
+  text: string;
+  privacyConsent?: boolean;
+  privacyPolicyVersion?: string;
+  consentTimestamp?: string;
+  consentLanguage?: 'en' | 'ar';
+}): Promise<string | null> {
+  try {
+    const db = await getFirestoreClient();
+    if (!db) return null;
+
+    const cleanTag: MemoryCraftTag = VALID_MEMORY_CRAFT_TAGS.includes(payload.craftTag)
+      ? payload.craftTag
+      : 'General Heritage';
+
+    const docRef = await addDoc(collection(db, MEMORIES_COLLECTION), {
+      authorName: payload.authorName.trim() || 'Anonymous Elder / Visitor',
+      town: payload.town.trim() || 'Liwa Oasis',
+      craftTag: cleanTag,
+      language: payload.language === 'ar' ? 'ar' : 'en',
+      text: payload.text.trim(),
+      approved: true,
+      hearts: 0,
+      reports: 0,
+      privacyConsent: Boolean(payload.privacyConsent),
+      privacyPolicyVersion: payload.privacyPolicyVersion || '1.0',
+      consentTimestamp: payload.consentTimestamp || new Date().toISOString(),
+      consentLanguage: payload.consentLanguage === 'ar' ? 'ar' : 'en',
+      createdAtIso: new Date().toISOString(),
+      createdAt: serverTimestamp(),
+    });
+    return docRef.id;
+  } catch (err) {
+    console.warn('Unable to create approved memory in Firestore:', err);
+    return null;
+  }
+}
+
+export async function incrementMemoryHeartInFirestore(memoryId: string): Promise<boolean> {
+  try {
+    const db = await getFirestoreClient();
+    if (!db) return false;
+    const docRef = doc(db, MEMORIES_COLLECTION, memoryId);
+    await setDoc(
+      docRef,
+      {
+        hearts: increment(1),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+    return true;
+  } catch (err) {
+    console.warn('Unable to increment memory heart in Firestore:', err);
+    return false;
+  }
+}
+
+export async function reportMemoryInFirestore(
+  memoryId: string
+): Promise<{ ok: boolean; reports: number; hidden: boolean }> {
+  try {
+    const db = await getFirestoreClient();
+    if (!db) return { ok: false, reports: 0, hidden: false };
+    const docRef = doc(db, MEMORIES_COLLECTION, memoryId);
+
+    const outcome = await runTransaction(db, async (tx) => {
+      const snap = await tx.get(docRef);
+      if (!snap.exists()) {
+        return { ok: false, reports: 0, hidden: false };
+      }
+      const data = snap.data() as Record<string, unknown>;
+      const nextReports = getSafeCount(data.reports, 0) + 1;
+      const shouldHide = nextReports >= 3;
+
+      tx.set(
+        docRef,
+        {
+          reports: nextReports,
+          ...(shouldHide ? { approved: false, hiddenAt: serverTimestamp() } : {}),
+        },
+        { merge: true }
+      );
+
+      return { ok: true, reports: nextReports, hidden: shouldHide };
+    });
+
+    return outcome;
+  } catch (err) {
+    console.warn('Unable to report memory in Firestore:', err);
+    return { ok: false, reports: 0, hidden: false };
+  }
+}
+
+const VALID_YOUTH_HERITAGE_ICONS: YouthHeritageIconId[] = [
+  'sadu-star',
+  'brass-dallah',
+  'palm-frond',
+  'desert-dune',
+  'heritage-lantern',
+  'woven-loom',
+];
+
+const VALID_YOUTH_SCHOOL_LEVELS: YouthSchoolLevel[] = [
+  'middle-school',
+  'high-school',
+  'university',
+  'community-youth',
+];
+
+const VALID_YOUTH_REQUEST_CATEGORIES: YouthRequestCategory[] = [
+  'craft-info',
+  'souq-navigation',
+  'maker-story',
+  'general-guide',
+];
+
+const VALID_YOUTH_REQUEST_STATUSES: YouthRequestStatus[] = [
+  'pending_review',
+  'open',
+  'answered',
+  'rejected',
+  'flagged',
+];
+const VALID_YOUTH_SUBMISSION_STATUSES: YouthSubmissionStatus[] = [
+  'pending_review',
+  'pending',
+  'approved',
+  'rejected',
+  'flagged',
+];
+
+export function normalizeYouthAmbassadorId(rawId: string): string {
+  const cleaned = rawId.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
+  if (/^RY-\d{4}$/.test(cleaned)) return cleaned;
+  const digits = cleaned.replace(/\D/g, '').slice(0, 4);
+  if (digits.length === 4) return `RY-${digits}`;
+  return cleaned;
+}
+
+function parseYouthAmbassadorDoc(
+  id: string,
+  raw: Record<string, unknown>,
+  includePrivate = false
+): YouthAmbassador | null {
+  const displayName = typeof raw.displayName === 'string' ? raw.displayName.trim() : '';
+  if (!displayName) return null;
+
+  const rawIcon = typeof raw.heritageIcon === 'string' ? raw.heritageIcon.trim() : '';
+  const heritageIcon: YouthHeritageIconId = VALID_YOUTH_HERITAGE_ICONS.includes(
+    rawIcon as YouthHeritageIconId
+  )
+    ? (rawIcon as YouthHeritageIconId)
+    : 'sadu-star';
+
+  const rawLevel = typeof raw.schoolLevel === 'string' ? raw.schoolLevel.trim() : '';
+  const schoolLevel: YouthSchoolLevel = VALID_YOUTH_SCHOOL_LEVELS.includes(
+    rawLevel as YouthSchoolLevel
+  )
+    ? (rawLevel as YouthSchoolLevel)
+    : 'high-school';
+
+  const rawClaimed =
+    raw.claimedTaskCycles && typeof raw.claimedTaskCycles === 'object'
+      ? (raw.claimedTaskCycles as Record<string, unknown>)
+      : {};
+  const claimedTaskCycles: Record<string, string> = {};
+  for (const [key, val] of Object.entries(rawClaimed)) {
+    if (typeof val === 'string' && val.trim().length > 0) {
+      claimedTaskCycles[key] = val.trim();
+    }
+  }
+
+  const rawWeekly =
+    raw.weeklySubmissions && typeof raw.weeklySubmissions === 'object'
+      ? (raw.weeklySubmissions as Record<string, unknown>)
+      : {};
+  const weeklySubmissions: Record<string, number> = {};
+  for (const [key, val] of Object.entries(rawWeekly)) {
+    weeklySubmissions[key] = getSafeCount(val, 0);
+  }
+
+  const rawEmail =
+    includePrivate && typeof raw.email === 'string' && raw.email.trim()
+      ? raw.email.trim()
+      : undefined;
+
+  return {
+    ambassadorId:
+      typeof raw.ambassadorId === 'string' && raw.ambassadorId.trim()
+        ? normalizeYouthAmbassadorId(raw.ambassadorId)
+        : normalizeYouthAmbassadorId(id),
+    displayName,
+    ...(rawEmail ? { email: rawEmail } : {}),
+    schoolLevel,
+    heritageIcon,
+    pin: includePrivate && typeof raw.pin === 'string' ? raw.pin.trim() : '',
+    coins: getSafeCount(raw.coins, 0),
+    tasksCompleted: getSafeCount(raw.tasksCompleted, 0),
+    claimedTaskCycles,
+    weeklySubmissions,
+    createdAt: resolveIsoTimestamp(raw.createdAt, raw.createdAtIso),
+    updatedAt: resolveIsoTimestamp(raw.updatedAt, raw.updatedAtIso),
+  };
+}
+
+export async function createYouthAmbassadorInFirestore(payload: {
+  displayName: string;
+  email: string;
+  schoolLevel: YouthSchoolLevel;
+  pin: string;
+  heritageIcon: YouthHeritageIconId;
+}): Promise<{ ok: true; ambassador: YouthAmbassador } | { ok: false; reason: 'invalid' | 'unavailable' }> {
+  const cleanName = payload.displayName.trim().slice(0, 48);
+  const cleanEmail = payload.email.trim().toLowerCase().slice(0, 120);
+  const cleanPin = payload.pin.trim();
+  if (
+    !cleanName ||
+    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail) ||
+    !/^\d{4}$/.test(cleanPin)
+  ) {
+    return { ok: false, reason: 'invalid' };
+  }
+
+  const safeLevel: YouthSchoolLevel = VALID_YOUTH_SCHOOL_LEVELS.includes(payload.schoolLevel)
+    ? payload.schoolLevel
+    : 'high-school';
+  const safeIcon: YouthHeritageIconId = VALID_YOUTH_HERITAGE_ICONS.includes(payload.heritageIcon)
+    ? payload.heritageIcon
+    : 'sadu-star';
+
+  try {
+    const db = await getFirestoreClient();
+    if (!db) return { ok: false, reason: 'unavailable' };
+
+    let chosenId = '';
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const num = Math.floor(1000 + Math.random() * 9000);
+      const candidateId = `RY-${num}`;
+      const existing = await getDocFromServer(doc(db, YOUTH_AMBASSADORS_COLLECTION, candidateId));
+      if (!existing.exists()) {
+        chosenId = candidateId;
+        break;
+      }
+    }
+    if (!chosenId) {
+      const fallbackDigits = String(Date.now()).slice(-4);
+      chosenId = `RY-${fallbackDigits}`;
+    }
+
+    const nowIso = new Date().toISOString();
+    const docRef = doc(db, YOUTH_AMBASSADORS_COLLECTION, chosenId);
+    await setDoc(
+      docRef,
+      {
+        ambassadorId: chosenId,
+        displayName: cleanName,
+        email: cleanEmail,
+        schoolLevel: safeLevel,
+        heritageIcon: safeIcon,
+        pin: cleanPin,
+        coins: 0,
+        tasksCompleted: 0,
+        claimedTaskCycles: {},
+        weeklySubmissions: {},
+        createdAtIso: nowIso,
+        updatedAtIso: nowIso,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+
+    return {
+      ok: true,
+      ambassador: {
+        ambassadorId: chosenId,
+        displayName: cleanName,
+        email: cleanEmail,
+        schoolLevel: safeLevel,
+        heritageIcon: safeIcon,
+        pin: cleanPin,
+        coins: 0,
+        tasksCompleted: 0,
+        claimedTaskCycles: {},
+        weeklySubmissions: {},
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      },
+    };
+  } catch (err) {
+    console.warn('Unable to create Ramsa Youth Ambassador in Firestore:', err);
+    return { ok: false, reason: 'unavailable' };
+  }
+}
+
+export async function loginYouthAmbassadorInFirestore(
+  rawAmbassadorId: string,
+  rawPin: string
+): Promise<
+  | { ok: true; ambassador: YouthAmbassador }
+  | { ok: false; reason: 'not-found' | 'invalid-pin' | 'unavailable' }
+> {
+  const ambassadorId = normalizeYouthAmbassadorId(rawAmbassadorId);
+  const pin = rawPin.trim();
+  if (!/^RY-\d{4}$/.test(ambassadorId)) {
+    return { ok: false, reason: 'not-found' };
+  }
+  if (!/^\d{4}$/.test(pin)) {
+    return { ok: false, reason: 'invalid-pin' };
+  }
+
+  try {
+    const db = await getFirestoreClient();
+    if (!db) return { ok: false, reason: 'unavailable' };
+
+    const docRef = doc(db, YOUTH_AMBASSADORS_COLLECTION, ambassadorId);
+    const snapshot = await getDocFromServer(docRef);
+    if (!snapshot.exists()) {
+      return { ok: false, reason: 'not-found' };
+    }
+
+    const parsed = parseYouthAmbassadorDoc(
+      snapshot.id,
+      snapshot.data() as Record<string, unknown>,
+      true
+    );
+    if (!parsed) {
+      return { ok: false, reason: 'not-found' };
+    }
+    if (parsed.pin !== pin) {
+      return { ok: false, reason: 'invalid-pin' };
+    }
+
+    return { ok: true, ambassador: parsed };
+  } catch (err) {
+    console.warn('Unable to log in Ramsa Youth Ambassador from Firestore:', err);
+    return { ok: false, reason: 'unavailable' };
+  }
+}
+
+export async function claimYouthTaskInFirestore(payload: {
+  ambassadorId: string;
+  cycleKey: string;
+  coinReward: number;
+}): Promise<
+  | { ok: true; ambassador: YouthAmbassador }
+  | { ok: false; reason: 'already-claimed' | 'not-found' | 'unavailable' }
+> {
+  const ambassadorId = normalizeYouthAmbassadorId(payload.ambassadorId);
+  const reward = Math.max(0, Math.floor(payload.coinReward));
+  const cycleKey = payload.cycleKey.trim();
+  if (!/^RY-\d{4}$/.test(ambassadorId) || !cycleKey || reward <= 0) {
+    return { ok: false, reason: 'not-found' };
+  }
+
+  try {
+    const db = await getFirestoreClient();
+    if (!db) return { ok: false, reason: 'unavailable' };
+
+    const docRef = doc(db, YOUTH_AMBASSADORS_COLLECTION, ambassadorId);
+    const snapshot = await getDocFromServer(docRef);
+    if (!snapshot.exists()) {
+      return { ok: false, reason: 'not-found' };
+    }
+
+    const existing = parseYouthAmbassadorDoc(
+      snapshot.id,
+      snapshot.data() as Record<string, unknown>,
+      true
+    );
+    if (!existing) {
+      return { ok: false, reason: 'not-found' };
+    }
+    if (existing.claimedTaskCycles[cycleKey]) {
+      return { ok: false, reason: 'already-claimed' };
+    }
+
+    const nowIso = new Date().toISOString();
+    await setDoc(
+      docRef,
+      {
+        coins: increment(reward),
+        tasksCompleted: increment(1),
+        claimedTaskCycles: {
+          [cycleKey]: nowIso,
+        },
+        updatedAtIso: nowIso,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+
+    const updatedSnap = await getDocFromServer(docRef);
+    const updatedAmbassador = updatedSnap.exists()
+      ? parseYouthAmbassadorDoc(updatedSnap.id, updatedSnap.data() as Record<string, unknown>, true)
+      : null;
+
+    return {
+      ok: true,
+      ambassador: updatedAmbassador ?? {
+        ...existing,
+        coins: existing.coins + reward,
+        tasksCompleted: existing.tasksCompleted + 1,
+        claimedTaskCycles: {
+          ...existing.claimedTaskCycles,
+          [cycleKey]: nowIso,
+        },
+        updatedAt: nowIso,
+      },
+    };
+  } catch (err) {
+    console.warn('Unable to claim Ramsa Youth task in Firestore:', err);
+    return { ok: false, reason: 'unavailable' };
+  }
+}
+
+export function subscribeToYouthLeaderboard(
+  onUpdate: (ambassadors: YouthAmbassador[]) => void
+): () => void {
+  let cancelled = false;
+  let unsubscribeSnapshot: (() => void) | null = null;
+
+  const startSubscription = async () => {
+    try {
+      const db = await getFirestoreClient();
+      if (!db || cancelled) return;
+
+      const q = query(
+        collection(db, YOUTH_AMBASSADORS_COLLECTION),
+        orderBy('coins', 'desc'),
+        limit(50)
+      );
+      unsubscribeSnapshot = onSnapshot(
+        q,
+        (snapshot) => {
+          if (cancelled) return;
+          const parsed = snapshot.docs
+            .map((d) => parseYouthAmbassadorDoc(d.id, d.data() as Record<string, unknown>, false))
+            .filter((item): item is YouthAmbassador => item !== null)
+            .sort((a, b) => {
+              if (b.coins !== a.coins) return b.coins - a.coins;
+              if (b.tasksCompleted !== a.tasksCompleted) return b.tasksCompleted - a.tasksCompleted;
+              return a.ambassadorId.localeCompare(b.ambassadorId);
+            });
+          onUpdate(parsed);
+        },
+        (err) => {
+          console.warn('Firestore Ramsa Youth leaderboard listener paused:', err);
+          if (!cancelled) onUpdate([]);
+        }
+      );
+    } catch (err) {
+      console.warn('Unable to subscribe to Ramsa Youth leaderboard:', err);
+      if (!cancelled) onUpdate([]);
+    }
+  };
+
+  void startSubscription();
+
+  return () => {
+    cancelled = true;
+    if (unsubscribeSnapshot) {
+      unsubscribeSnapshot();
+      unsubscribeSnapshot = null;
+    }
+  };
+}
+
+function parseYouthHelpRequestDoc(
+  id: string,
+  raw: Record<string, unknown>
+): YouthHelpRequest | null {
+  const questionText = typeof raw.questionText === 'string' ? raw.questionText.trim() : '';
+  if (!questionText) return null;
+
+  const rawCategory = typeof raw.category === 'string' ? raw.category.trim() : '';
+  const category: YouthRequestCategory = VALID_YOUTH_REQUEST_CATEGORIES.includes(
+    rawCategory as YouthRequestCategory
+  )
+    ? (rawCategory as YouthRequestCategory)
+    : 'general-guide';
+
+  const rawStatus = typeof raw.status === 'string' ? raw.status.trim() : '';
+  const status: YouthRequestStatus = VALID_YOUTH_REQUEST_STATUSES.includes(
+    rawStatus as YouthRequestStatus
+  )
+    ? (rawStatus as YouthRequestStatus)
+    : 'pending_review';
+
+  return {
+    id,
+    category,
+    questionText,
+    requesterName:
+      typeof raw.requesterName === 'string' && raw.requesterName.trim()
+        ? raw.requesterName.trim()
+        : 'Souq Visitor',
+    language: raw.language === 'ar' ? 'ar' : 'en',
+    status,
+    flagsCount: getSafeCount(raw.flagsCount, 0),
+    approvedResponseCount: getSafeCount(raw.approvedResponseCount, 0),
+    createdAt: resolveIsoTimestamp(raw.createdAt, raw.createdAtIso),
+    updatedAt: resolveIsoTimestamp(raw.updatedAt, raw.updatedAtIso),
+  };
+}
+
+export async function createYouthHelpRequestInFirestore(payload: {
+  category: YouthRequestCategory;
+  questionText: string;
+  requesterName: string;
+  language: 'en' | 'ar';
+}): Promise<string | null> {
+  try {
+    const db = await getFirestoreClient();
+    if (!db) return null;
+
+    const category: YouthRequestCategory = VALID_YOUTH_REQUEST_CATEGORIES.includes(payload.category)
+      ? payload.category
+      : 'general-guide';
+    const nowIso = new Date().toISOString();
+
+    const docRef = await addDoc(collection(db, YOUTH_REQUESTS_COLLECTION), {
+      category,
+      questionText: payload.questionText.trim(),
+      requesterName: payload.requesterName.trim() || 'Souq Visitor',
+      language: payload.language === 'ar' ? 'ar' : 'en',
+      status: 'pending_review',
+      flagsCount: 0,
+      approvedResponseCount: 0,
+      createdAtIso: nowIso,
+      updatedAtIso: nowIso,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return docRef.id;
+  } catch (err) {
+    console.warn('Unable to create Youth help request in Firestore:', err);
+    return null;
+  }
+}
+
+export function subscribeToYouthHelpRequests(
+  onUpdate: (requests: YouthHelpRequest[]) => void
+): () => void {
+  let cancelled = false;
+  let unsubscribeSnapshot: (() => void) | null = null;
+
+  const startSubscription = async () => {
+    try {
+      const db = await getFirestoreClient();
+      if (!db || cancelled) return;
+
+      const q = query(
+        collection(db, YOUTH_REQUESTS_COLLECTION),
+        orderBy('createdAt', 'desc'),
+        limit(60)
+      );
+      unsubscribeSnapshot = onSnapshot(
+        q,
+        (snapshot) => {
+          if (cancelled) return;
+          const parsed = snapshot.docs
+            .map((d) => parseYouthHelpRequestDoc(d.id, d.data() as Record<string, unknown>))
+            .filter((item): item is YouthHelpRequest => item !== null);
+          onUpdate(parsed);
+        },
+        (err) => {
+          console.warn('Firestore Youth requests listener paused:', err);
+          if (!cancelled) onUpdate([]);
+        }
+      );
+    } catch (err) {
+      console.warn('Unable to subscribe to Youth requests:', err);
+      if (!cancelled) onUpdate([]);
+    }
+  };
+
+  void startSubscription();
+
+  return () => {
+    cancelled = true;
+    if (unsubscribeSnapshot) {
+      unsubscribeSnapshot();
+      unsubscribeSnapshot = null;
+    }
+  };
+}
+
+export async function flagYouthRequestInFirestore(requestId: string): Promise<boolean> {
+  try {
+    const db = await getFirestoreClient();
+    if (!db) return false;
+    const nowIso = new Date().toISOString();
+    await setDoc(
+      doc(db, YOUTH_REQUESTS_COLLECTION, requestId),
+      {
+        status: 'flagged',
+        flagsCount: increment(1),
+        flaggedAtIso: nowIso,
+        updatedAtIso: nowIso,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+    return true;
+  } catch (err) {
+    console.warn('Unable to flag Youth help request:', err);
+    return false;
+  }
+}
+
+export async function moderateYouthRequestInFirestore(payload: {
+  requestId: string;
+  action: 'approve' | 'dismiss-flag' | 'reject';
+}): Promise<boolean> {
+  try {
+    const db = await getFirestoreClient();
+    if (!db) return false;
+    const docRef = doc(db, YOUTH_REQUESTS_COLLECTION, payload.requestId);
+    const snap = await getDocFromServer(docRef);
+    if (!snap.exists()) return false;
+    const parsed = parseYouthHelpRequestDoc(snap.id, snap.data() as Record<string, unknown>);
+    const nowIso = new Date().toISOString();
+
+    if (payload.action === 'approve' || payload.action === 'dismiss-flag') {
+      await setDoc(
+        docRef,
+        {
+          status: parsed && parsed.approvedResponseCount > 0 ? 'answered' : 'open',
+          flagsCount: 0,
+          moderatedBy: 'moderator',
+          moderatedAtIso: nowIso,
+          updatedAtIso: nowIso,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+    } else {
+      await setDoc(
+        docRef,
+        {
+          status: 'rejected',
+          moderatedBy: 'moderator',
+          moderatedAtIso: nowIso,
+          updatedAtIso: nowIso,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+    }
+    return true;
+  } catch (err) {
+    console.warn('Unable to moderate Youth help request:', err);
+    return false;
+  }
+}
+
+function parseYouthSubmissionDoc(
+  id: string,
+  raw: Record<string, unknown>
+): YouthSubmission | null {
+  const responseText = typeof raw.responseText === 'string' ? raw.responseText.trim() : '';
+  const ambassadorId =
+    typeof raw.ambassadorId === 'string' && raw.ambassadorId.trim()
+      ? normalizeYouthAmbassadorId(raw.ambassadorId)
+      : '';
+  if (!responseText || !ambassadorId) return null;
+
+  const rawIcon = typeof raw.ambassadorIcon === 'string' ? raw.ambassadorIcon.trim() : '';
+  const ambassadorIcon: YouthHeritageIconId = VALID_YOUTH_HERITAGE_ICONS.includes(
+    rawIcon as YouthHeritageIconId
+  )
+    ? (rawIcon as YouthHeritageIconId)
+    : 'sadu-star';
+
+  const rawStatus = typeof raw.status === 'string' ? raw.status.trim() : '';
+  const status: YouthSubmissionStatus = VALID_YOUTH_SUBMISSION_STATUSES.includes(
+    rawStatus as YouthSubmissionStatus
+  )
+    ? (rawStatus as YouthSubmissionStatus)
+    : 'pending_review';
+
+  const submissionType: YouthSubmissionType =
+    raw.submissionType === 'request-response'
+      ? 'request-response'
+      : raw.submissionType === 'verified-tip'
+        ? 'verified-tip'
+        : 'heritage-contribution';
+
+  const rawCategory = typeof raw.requestCategory === 'string' ? raw.requestCategory.trim() : '';
+  const requestCategory = VALID_YOUTH_REQUEST_CATEGORIES.includes(
+    rawCategory as YouthRequestCategory
+  )
+    ? (rawCategory as YouthRequestCategory)
+    : undefined;
+
+  const rawCraftId = typeof raw.craftId === 'string' ? (raw.craftId as CraftId) : undefined;
+  const craftId = rawCraftId && rawCraftId in ZERO_CRAFT_SCAN_COUNTS ? rawCraftId : undefined;
+
+  return {
+    id,
+    ambassadorId,
+    ambassadorName:
+      typeof raw.ambassadorName === 'string' && raw.ambassadorName.trim()
+        ? raw.ambassadorName.trim()
+        : ambassadorId,
+    ambassadorIcon,
+    submissionType,
+    ...(typeof raw.requestId === 'string' && raw.requestId.trim()
+      ? { requestId: raw.requestId.trim() }
+      : {}),
+    ...(requestCategory ? { requestCategory } : {}),
+    ...(typeof raw.requestExcerpt === 'string' && raw.requestExcerpt.trim()
+      ? { requestExcerpt: raw.requestExcerpt.trim() }
+      : {}),
+    ...(craftId ? { craftId } : {}),
+    ...(typeof raw.cycleKey === 'string' && raw.cycleKey.trim()
+      ? { cycleKey: raw.cycleKey.trim() }
+      : {}),
+    responseText,
+    weekKey: typeof raw.weekKey === 'string' && raw.weekKey.trim() ? raw.weekKey.trim() : '',
+    coinReward: getSafeCount(raw.coinReward, 100) || 100,
+    status,
+    flagsCount: getSafeCount(raw.flagsCount, 0),
+    coinsAwarded: raw.coinsAwarded === true,
+    createdAt: resolveIsoTimestamp(raw.createdAt, raw.createdAtIso),
+    updatedAt: resolveIsoTimestamp(raw.updatedAt, raw.updatedAtIso),
+  };
+}
+
+export async function submitYouthContributionInFirestore(payload: {
+  ambassadorId: string;
+  submissionType: YouthSubmissionType;
+  requestId?: string;
+  requestCategory?: YouthRequestCategory;
+  requestExcerpt?: string;
+  craftId?: CraftId;
+  cycleKey?: string;
+  responseText: string;
+  weekKey: string;
+  coinReward?: number;
+}): Promise<
+  | { ok: true; submissionId: string; ambassador: YouthAmbassador }
+  | { ok: false; reason: 'weekly-limit-reached' | 'not-found' | 'unavailable'; weeklyCount?: number }
+> {
+  const ambassadorId = normalizeYouthAmbassadorId(payload.ambassadorId);
+  const weekKey = payload.weekKey.trim();
+  const reward = Math.max(50, Math.min(120, Math.floor(payload.coinReward ?? 100)));
+
+  if (!/^RY-\d{4}$/.test(ambassadorId) || !weekKey) {
+    return { ok: false, reason: 'not-found' };
+  }
+
+  try {
+    const db = await getFirestoreClient();
+    if (!db) return { ok: false, reason: 'unavailable' };
+
+    const ambRef = doc(db, YOUTH_AMBASSADORS_COLLECTION, ambassadorId);
+    const ambSnap = await getDocFromServer(ambRef);
+    if (!ambSnap.exists()) {
+      return { ok: false, reason: 'not-found' };
+    }
+
+    const ambassador = parseYouthAmbassadorDoc(
+      ambSnap.id,
+      ambSnap.data() as Record<string, unknown>,
+      true
+    );
+    if (!ambassador) {
+      return { ok: false, reason: 'not-found' };
+    }
+
+    const currentWeeklyCount = getSafeCount(ambassador.weeklySubmissions?.[weekKey], 0);
+    if (currentWeeklyCount >= MAX_WEEKLY_YOUTH_SUBMISSIONS) {
+      return {
+        ok: false,
+        reason: 'weekly-limit-reached',
+        weeklyCount: currentWeeklyCount,
+      };
+    }
+
+    const nowIso = new Date().toISOString();
+    const subRef = await addDoc(collection(db, YOUTH_SUBMISSIONS_COLLECTION), {
+      ambassadorId,
+      ambassadorName: ambassador.displayName,
+      ambassadorIcon: ambassador.heritageIcon,
+      submissionType: payload.submissionType,
+      ...(payload.requestId ? { requestId: payload.requestId } : {}),
+      ...(payload.requestCategory ? { requestCategory: payload.requestCategory } : {}),
+      ...(payload.requestExcerpt ? { requestExcerpt: payload.requestExcerpt.slice(0, 140) } : {}),
+      ...(payload.craftId ? { craftId: payload.craftId } : {}),
+      ...(payload.cycleKey ? { cycleKey: payload.cycleKey.trim() } : {}),
+      responseText: payload.responseText.trim(),
+      weekKey,
+      coinReward: reward,
+      status: 'pending_review',
+      flagsCount: 0,
+      coinsAwarded: false,
+      createdAtIso: nowIso,
+      updatedAtIso: nowIso,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    await setDoc(
+      ambRef,
+      {
+        weeklySubmissions: {
+          [weekKey]: increment(1),
+        },
+        updatedAtIso: nowIso,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+
+    const updatedSnap = await getDocFromServer(ambRef);
+    const updatedAmbassador = updatedSnap.exists()
+      ? parseYouthAmbassadorDoc(updatedSnap.id, updatedSnap.data() as Record<string, unknown>, true)
+      : null;
+
+    return {
+      ok: true,
+      submissionId: subRef.id,
+      ambassador: updatedAmbassador ?? {
+        ...ambassador,
+        weeklySubmissions: {
+          ...(ambassador.weeklySubmissions || {}),
+          [weekKey]: currentWeeklyCount + 1,
+        },
+        updatedAt: nowIso,
+      },
+    };
+  } catch (err) {
+    console.warn('Unable to submit Youth contribution in Firestore:', err);
+    return { ok: false, reason: 'unavailable' };
+  }
+}
+
+export function subscribeToYouthSubmissions(
+  onUpdate: (submissions: YouthSubmission[]) => void
+): () => void {
+  let cancelled = false;
+  let unsubscribeSnapshot: (() => void) | null = null;
+
+  const startSubscription = async () => {
+    try {
+      const db = await getFirestoreClient();
+      if (!db || cancelled) return;
+
+      const q = query(
+        collection(db, YOUTH_SUBMISSIONS_COLLECTION),
+        orderBy('createdAt', 'desc'),
+        limit(80)
+      );
+      unsubscribeSnapshot = onSnapshot(
+        q,
+        (snapshot) => {
+          if (cancelled) return;
+          const parsed = snapshot.docs
+            .map((d) => parseYouthSubmissionDoc(d.id, d.data() as Record<string, unknown>))
+            .filter((item): item is YouthSubmission => item !== null);
+          onUpdate(parsed);
+        },
+        (err) => {
+          console.warn('Firestore Youth submissions listener paused:', err);
+          if (!cancelled) onUpdate([]);
+        }
+      );
+    } catch (err) {
+      console.warn('Unable to subscribe to Youth submissions:', err);
+      if (!cancelled) onUpdate([]);
+    }
+  };
+
+  void startSubscription();
+
+  return () => {
+    cancelled = true;
+    if (unsubscribeSnapshot) {
+      unsubscribeSnapshot();
+      unsubscribeSnapshot = null;
+    }
+  };
+}
+
+export async function flagYouthSubmissionInFirestore(submissionId: string): Promise<boolean> {
+  try {
+    const db = await getFirestoreClient();
+    if (!db) return false;
+    const nowIso = new Date().toISOString();
+    await setDoc(
+      doc(db, YOUTH_SUBMISSIONS_COLLECTION, submissionId),
+      {
+        status: 'flagged',
+        flagsCount: increment(1),
+        flaggedAtIso: nowIso,
+        updatedAtIso: nowIso,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+    return true;
+  } catch (err) {
+    console.warn('Unable to flag Youth submission:', err);
+    return false;
+  }
+}
+
+export async function moderateYouthSubmissionInFirestore(payload: {
+  submissionId: string;
+  action: 'approve' | 'reject' | 'dismiss-flag';
+}): Promise<{ ok: boolean; coinsAwardedNow: number }> {
+  try {
+    const db = await getFirestoreClient();
+    if (!db) return { ok: false, coinsAwardedNow: 0 };
+
+    const subRef = doc(db, YOUTH_SUBMISSIONS_COLLECTION, payload.submissionId);
+    const subSnap = await getDocFromServer(subRef);
+    if (!subSnap.exists()) return { ok: false, coinsAwardedNow: 0 };
+
+    const existing = parseYouthSubmissionDoc(subSnap.id, subSnap.data() as Record<string, unknown>);
+    if (!existing) return { ok: false, coinsAwardedNow: 0 };
+
+    const nowIso = new Date().toISOString();
+
+    if (payload.action === 'approve') {
+      const shouldAwardCoins = !existing.coinsAwarded;
+      await setDoc(
+        subRef,
+        {
+          status: 'approved',
+          coinsAwarded: true,
+          moderatedBy: 'moderator',
+          moderatedAtIso: nowIso,
+          updatedAtIso: nowIso,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+
+      if (shouldAwardCoins) {
+        await setDoc(
+          doc(db, YOUTH_AMBASSADORS_COLLECTION, existing.ambassadorId),
+          {
+            coins: increment(existing.coinReward),
+            tasksCompleted: increment(1),
+            ...(existing.cycleKey
+              ? {
+                  claimedTaskCycles: {
+                    [existing.cycleKey]: nowIso,
+                  },
+                }
+              : {}),
+            updatedAtIso: nowIso,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+      }
+
+      if (existing.requestId) {
+        await setDoc(
+          doc(db, YOUTH_REQUESTS_COLLECTION, existing.requestId),
+          {
+            status: 'answered',
+            approvedResponseCount: increment(1),
+            updatedAtIso: nowIso,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+      }
+
+      return { ok: true, coinsAwardedNow: shouldAwardCoins ? existing.coinReward : 0 };
+    }
+
+    if (payload.action === 'reject') {
+      await setDoc(
+        subRef,
+        {
+          status: 'rejected',
+          moderatedBy: 'moderator',
+          moderatedAtIso: nowIso,
+          updatedAtIso: nowIso,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+      return { ok: true, coinsAwardedNow: 0 };
+    }
+
+    // dismiss-flag
+    await setDoc(
+      subRef,
+      {
+        status: existing.coinsAwarded ? 'approved' : 'pending_review',
+        flagsCount: 0,
+        moderatedBy: 'moderator',
+        moderatedAtIso: nowIso,
+        updatedAtIso: nowIso,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+    return { ok: true, coinsAwardedNow: 0 };
+  } catch (err) {
+    console.warn('Unable to moderate Youth submission:', err);
+    return { ok: false, coinsAwardedNow: 0 };
+  }
+}
+

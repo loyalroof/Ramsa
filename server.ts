@@ -1,0 +1,1363 @@
+import 'dotenv/config';
+import crypto from 'crypto';
+import express, { type NextFunction, type Request, type Response } from 'express';
+import fs from 'fs';
+import path from 'path';
+import { createServer as createViteServer } from 'vite';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import type {
+  BusinessCategory,
+  CraftId,
+  DashboardState,
+  FamilyBusiness,
+  MemoryCraftTag,
+  ScanLog,
+  VisitorSignup,
+} from './src/types';
+
+const PORT = 3000;
+const DATA_DIR = path.resolve(process.cwd(), 'data');
+const STORE_PATH = path.join(DATA_DIR, 'ramsa-store.json');
+
+const VALID_CRAFT_IDS: CraftId[] = [
+  'al-sadu',
+  'khoos',
+  'liwa-dates',
+  'kharas',
+  'dallah',
+  'tallie',
+  'bukhoor',
+  'al-burqa',
+  'al-qirba',
+  'falconry',
+  'mukhallat',
+  'al-mandoos',
+];
+
+const CRAFT_TITLES: Record<CraftId, string> = {
+  'al-sadu': 'Al-Sadu Geometric Weaving',
+  khoos: 'Khoos Date-Palm Frond Weaving',
+  'liwa-dates': 'Liwa Khalas & Dabbas Dates',
+  kharas: 'Traditional Clay Date Pots (Kharas) & Dibs',
+  dallah: 'Emirati Dallah & Majlis Gahwa',
+  tallie: 'Tallie Hand-Braided Embroidery',
+  bukhoor: 'Emirati Bukhoor & Clay Mabkhara',
+  'al-burqa': 'Al-Burqa (Traditional Emirati Face Mask)',
+  'al-qirba': 'Al-Qirba (Traditional Leather Waterskin)',
+  falconry: 'Falconry Gear (Al-Burqu’ Hood & Al-Menqala)',
+  mukhallat: 'Emirati Mukhallat & Heritage Perfumery',
+  'al-mandoos': 'Al-Mandoos (Brass-Studded Heirloom Chest)',
+};
+
+const VALID_BUSINESS_CATEGORIES: BusinessCategory[] = [
+  'Al-Sadu & Textiles',
+  'Dates & Date Pots',
+  'Khoos Palm Craft',
+  'Tallie Embroidery',
+  'Dallah & Majlis',
+  'Bukhoor & Oud',
+  'Burqa & Leathercraft',
+  'Falconry & Desert Gear',
+  'Mandoos & Perfumery',
+];
+
+const SEEDED_FAKE_BUSINESS_IDS = new Set([
+  'biz-1',
+  'biz-2',
+  'biz-3',
+  'biz-4',
+  'biz-5',
+  'biz-6',
+]);
+
+function createInitialState(): DashboardState {
+  return {
+    totalScans: 0,
+    traditionalSouqScans: 0,
+    traditionalCraftViews: 0,
+    totalBadgesEarned: 0,
+    earnedBadgeIds: [],
+    savedCraftIds: [],
+    craftScanCounts: {
+      'al-sadu': 0,
+      khoos: 0,
+      'liwa-dates': 0,
+      kharas: 0,
+      dallah: 0,
+      tallie: 0,
+      bukhoor: 0,
+      'al-burqa': 0,
+      'al-qirba': 0,
+      falconry: 0,
+      mukhallat: 0,
+      'al-mandoos': 0,
+    },
+    savedRouteIds: [],
+    routeSaveCounts: {
+      'al-dhafra-fort': 0,
+      'liwa-date-farms': 0,
+      'sir-bani-yas': 0,
+      'al-mirfa': 0,
+      'dalma-island': 0,
+      'madinat-zayed-souq': 0,
+      'moreeb-dune': 0,
+    },
+    recentSignups: [],
+    recentScans: [],
+    familyBusinesses: [],
+  };
+}
+
+function normalizeState(raw: Partial<DashboardState>): DashboardState {
+  const defaults = createInitialState();
+  const rawBusinesses: FamilyBusiness[] = Array.isArray(raw.familyBusinesses)
+    ? raw.familyBusinesses
+        .filter((b) => b && !SEEDED_FAKE_BUSINESS_IDS.has(b.id))
+        .map((b) => ({
+          ...b,
+          verificationStatus: b.verificationStatus === 'pending' ? 'pending' : 'verified',
+        }))
+    : [];
+
+  const normalizedCraftCounts: Record<string, number> = {
+    ...defaults.craftScanCounts,
+    ...(raw.craftScanCounts || {}),
+  };
+  const craftScanSum = Object.values(normalizedCraftCounts).reduce(
+    (sum, val) => sum + (typeof val === 'number' ? val : 0),
+    0
+  );
+
+  const rawRouteCounts = { ...(raw.routeSaveCounts || {}) } as Record<string, number>;
+  if (typeof rawRouteCounts['liwa-farms'] === 'number') {
+    if (typeof rawRouteCounts['liwa-date-farms'] !== 'number') {
+      rawRouteCounts['liwa-date-farms'] = rawRouteCounts['liwa-farms'];
+    }
+    delete rawRouteCounts['liwa-farms'];
+  }
+
+  const normalizedSavedRoutes = Array.isArray(raw.savedRouteIds)
+    ? Array.from(
+        new Set(
+          raw.savedRouteIds.map((id) => (id === 'liwa-farms' ? 'liwa-date-farms' : id))
+        )
+      )
+    : defaults.savedRouteIds;
+
+  return {
+    totalScans: 0,
+    traditionalSouqScans: 0,
+    traditionalCraftViews: 0,
+    totalBadgesEarned:
+      typeof raw.totalBadgesEarned === 'number'
+        ? raw.totalBadgesEarned
+        : defaults.totalBadgesEarned,
+    earnedBadgeIds: Array.isArray(raw.earnedBadgeIds)
+      ? raw.earnedBadgeIds.filter((id): id is CraftId => VALID_CRAFT_IDS.includes(id as CraftId))
+      : defaults.earnedBadgeIds,
+    savedCraftIds: Array.isArray(raw.savedCraftIds)
+      ? raw.savedCraftIds.filter((id): id is CraftId => VALID_CRAFT_IDS.includes(id as CraftId))
+      : defaults.savedCraftIds,
+    craftScanCounts: { ...defaults.craftScanCounts },
+    savedRouteIds: normalizedSavedRoutes,
+    routeSaveCounts: {
+      ...defaults.routeSaveCounts,
+      ...rawRouteCounts,
+    },
+    recentSignups: [],
+    recentScans: [],
+    familyBusinesses: rawBusinesses,
+  };
+}
+
+function readStore(): DashboardState {
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    if (!fs.existsSync(STORE_PATH)) {
+      const initial = createInitialState();
+      fs.writeFileSync(STORE_PATH, JSON.stringify(initial, null, 2), 'utf-8');
+      return initial;
+    }
+    const raw = fs.readFileSync(STORE_PATH, 'utf-8');
+    const parsed = JSON.parse(raw) as Partial<DashboardState>;
+    return normalizeState(parsed);
+  } catch {
+    return createInitialState();
+  }
+}
+
+function writeStore(state: DashboardState): void {
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    fs.writeFileSync(STORE_PATH, JSON.stringify(state, null, 2), 'utf-8');
+  } catch (err) {
+    console.error('Failed to persist store:', err);
+  }
+}
+
+let cachedGeminiKey: string | null = null;
+let cachedGeminiClient: GoogleGenAI | null = null;
+
+function getGeminiClient(): GoogleGenAI | null {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+    return null;
+  }
+  if (cachedGeminiClient && cachedGeminiKey === apiKey) {
+    return cachedGeminiClient;
+  }
+  cachedGeminiKey = apiKey;
+  cachedGeminiClient = new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+  return cachedGeminiClient;
+}
+
+async function startServer() {
+  const app = express();
+  app.use(express.json({ limit: '25mb' }));
+
+  app.get('/api/state', (_req, res) => {
+    const state = readStore();
+    res.json(state);
+  });
+
+  app.get('/api/firebase-config', (_req, res) => {
+    const rawKey = (process.env.FIREBASE_API_KEY || '').trim();
+    const apiKey = rawKey && rawKey !== 'MY_FIREBASE_API_KEY' ? rawKey : '';
+    res.json({ apiKey });
+  });
+
+  app.post('/api/identify-craft', async (req, res) => {
+    const { imageBase64, mimeType, lang } = req.body as {
+      imageBase64?: string;
+      mimeType?: string;
+      lang?: 'en' | 'ar';
+    };
+
+    if (!imageBase64 || typeof imageBase64 !== 'string') {
+      res.status(400).json({ error: 'Missing captured image data.' });
+      return;
+    }
+
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        error:
+          lang === 'ar'
+            ? 'يتطلب المسح الذكي إعداد GEMINI_API_KEY في Settings > Secrets. يمكنك أيضاً اختيار أي حرفة من الصفحة الرئيسية.'
+            : 'Gemini Vision requires GEMINI_API_KEY in Settings > Secrets. You can also explore any of the twelve crafts below right away.',
+      });
+      return;
+    }
+
+    const cleanBase64 = imageBase64.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, '');
+    const safeMime = mimeType && mimeType.startsWith('image/') ? mimeType : 'image/jpeg';
+    const responseLanguage =
+      lang === 'ar' ? 'Arabic' : 'English';
+
+    try {
+      const requestParts = [
+        {
+          inlineData: {
+            mimeType: safeMime,
+            data: cleanBase64,
+          },
+        },
+        {
+          text: [
+            'Examine this photograph of an Emirati heritage craft, traditional souq item, food, or cultural object from Al Dhafra / the Traditional Souq in the UAE.',
+            'Classify the main subject into one of these twelve craftId categories:',
+            '1. "al-sadu" — Al-Sadu woven wool textile, desert rug, tent divider, cushion, or woven strip with geometric triangles, diamonds, or stripes (typically crimson/red, black, white, brown, terracotta).',
+            '2. "khoos" — Khoos woven date-palm frond basketry, braided palm-leaf tray, circular woven mat (sarood), hand fan, conical food cover (mejabah), or natural straw/palm-frond vessel.',
+            '3. "liwa-dates" — Dates (fresh or dried Emirati dates such as Khalas, Dabbas, Fardh) served on a plate, tray, basket, box, or palm cluster.',
+            '4. "kharas" — Traditional fired clay/terracotta pottery jars or date storage pots (Kharas), earthenware vessels, or dark amber date syrup (dibs) in bowls/jars.',
+            '5. "dallah" — Traditional Arabic/Emirati curved-spout coffee pot (Dallah, brass, copper, or silver), coffee roasting pan, or Finjan coffee cups being poured from a Dallah.',
+            '6. "tallie" — Tallie hand-braided metallic silver/gold/crimson embroidery trim, Emirati dress cuff/neckline braid, or cushioned kajoohah weaving pillow with bobbins.',
+            '7. "bukhoor" — Emirati Bukhoor incense blocks/discs, agarwood/oud wood chips, charcoal incense tablets, or a clay/brass Mabkhara incense burner (with or without smoke).',
+            '8. "al-burqa" — Traditional Emirati metallic indigo-dyed cotton face mask (Al-Burqa / Burqa), stiffened burnished indigo or golden-sheen mask with central wooden bridge (al-saif) and side cords.',
+            '9. "al-qirba" — Traditional desert tanned leather waterskin (Al-Qirba), hand-stitched goatskin/leather water bag with carrying straps and tied spout.',
+            '10. "falconry" — Emirati falconry gear: stitched leather falcon hood (Al-Burqu’) with plume/drawstrings, falcon resting glove/cuff (Al-Menqala), or wooden falcon perch (wakr).',
+            '11. "mukhallat" — Emirati heritage perfumery: faceted crystal tolah perfume vials, attar oil bottles, golden oud/saffron/rose essence oils, or traditional apothecary perfume decanters.',
+            '12. "al-mandoos" — Al-Mandoos traditional carved hardwood chest/trunk (teak or cedar) decorated with hammered geometric brass strips, domed brass studs, and front metal clasp lock.',
+            'Recognition guidance:',
+            '- Be helpful and recognize the craft whenever the photo reasonably depicts one of the twelve UAE traditional souq items, even if captured casually indoors, on a table, held in hand, or at an angle.',
+            '- If both a Dallah and dates appear together, choose "dallah" if the coffee pot is prominent, or "liwa-dates" if dates are the main focus.',
+            '- Only set recognized=false and craftId="none" if the image is completely unrelated (e.g. blank wall, keyboard, selfie with no craft, random street) or unreadable.',
+            `- Write a brief, respectful 1-sentence visual description in observedDetails in ${responseLanguage}.`,
+          ].join('\n'),
+        },
+      ];
+
+      const schemaConfig = {
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            recognized: {
+              type: Type.BOOLEAN,
+              description: 'True if one of the twelve Al Dhafra / UAE souq crafts or items is visible.',
+            },
+            craftId: {
+              type: Type.STRING,
+              enum: [
+                'al-sadu',
+                'khoos',
+                'liwa-dates',
+                'kharas',
+                'dallah',
+                'tallie',
+                'bukhoor',
+                'al-burqa',
+                'al-qirba',
+                'falconry',
+                'mukhallat',
+                'al-mandoos',
+                'none',
+              ],
+              description:
+                'One of: al-sadu, khoos, liwa-dates, kharas, dallah, tallie, bukhoor, al-burqa, al-qirba, falconry, mukhallat, al-mandoos, or none.',
+            },
+            confidence: {
+              type: Type.STRING,
+              description: 'High, Medium, or Low.',
+            },
+            observedDetails: {
+              type: Type.STRING,
+              description: 'Brief 1-sentence description of the craft or item observed.',
+            },
+          },
+          required: ['recognized', 'craftId', 'confidence', 'observedDetails'],
+        },
+      };
+
+      const callVisionModel = async (
+        model: 'gemini-4-hydrogen' | 'gemini-3.1-flash-lite',
+        timeoutMs: number,
+        externalController?: AbortController
+      ) => {
+        const controller = externalController ?? new AbortController();
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        let timedOut = false;
+
+        try {
+          const timeoutPromise = new Promise<never>((_, reject) => {
+            timer = setTimeout(() => {
+              timedOut = true;
+              controller.abort();
+              const timeoutErr = new Error('UNAVAILABLE: Vision request timed out under high demand');
+              (timeoutErr as { status?: number }).status = 503;
+              reject(timeoutErr);
+            }, timeoutMs);
+          });
+
+          const requestPromise = ai.models.generateContent({
+            model,
+            contents: { parts: requestParts },
+            config: {
+              ...schemaConfig,
+              abortSignal: controller.signal,
+              thinkingConfig: {
+                thinkingLevel:
+                  model === 'gemini-4-hydrogen' ? ThinkingLevel.LOW : ThinkingLevel.MINIMAL,
+              },
+            },
+          });
+
+          return await Promise.race([requestPromise, timeoutPromise]);
+        } catch (err) {
+          if (timedOut) {
+            const timeoutErr = new Error('UNAVAILABLE: Vision request timed out under high demand');
+            (timeoutErr as { status?: number }).status = 503;
+            throw timeoutErr;
+          }
+          throw err;
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
+      };
+
+      const isTransientError = (error: unknown) => {
+        const errObj = error as { status?: number; message?: string; name?: string };
+        const msg = errObj?.message || '';
+        return (
+          errObj?.status === 503 ||
+          errObj?.status === 429 ||
+          errObj?.status === 500 ||
+          errObj?.name === 'AbortError' ||
+          msg.includes('UNAVAILABLE') ||
+          msg.includes('high demand') ||
+          msg.includes('timed out') ||
+          msg.includes('aborted') ||
+          msg.includes('RESOURCE_EXHAUSTED')
+        );
+      };
+
+      const primaryController = new AbortController();
+      const hedgeController = new AbortController();
+      let clientAborted = false;
+      let hedgeTimer: ReturnType<typeof setTimeout> | undefined;
+      let response: Awaited<ReturnType<typeof callVisionModel>> | null = null;
+      let lastError: unknown = null;
+
+      res.on('close', () => {
+        if (!res.writableEnded) {
+          clientAborted = true;
+          primaryController.abort();
+          hedgeController.abort();
+        }
+      });
+
+      try {
+        try {
+          response = await callVisionModel('gemini-4-hydrogen', 16000, primaryController);
+        } catch (firstErr) {
+          lastError = firstErr;
+          if (clientAborted) throw firstErr;
+          try {
+            response = await callVisionModel('gemini-3.1-flash-lite', 14000, hedgeController);
+          } catch (secondErr) {
+            lastError = secondErr;
+            if (clientAborted) throw secondErr;
+            const finalController = new AbortController();
+            response = await callVisionModel('gemini-2.5-flash' as 'gemini-3.1-flash-lite', 12000, finalController);
+          }
+        }
+      } catch (err) {
+        lastError = err;
+        throw lastError;
+      } finally {
+        if (hedgeTimer) clearTimeout(hedgeTimer);
+        primaryController.abort();
+        hedgeController.abort();
+      }
+
+      if (clientAborted || res.writableEnded) {
+        return;
+      }
+
+      if (!response) {
+        throw new Error('Vision model temporarily unavailable.');
+      }
+
+      const rawJson = (response.text ?? '{}')
+        .trim()
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/```$/i, '')
+        .trim();
+
+      const parsed = JSON.parse(rawJson || '{}') as {
+        recognized?: boolean;
+        craftId?: string;
+        confidence?: string;
+        observedDetails?: string;
+      };
+
+      const matchedCraft = VALID_CRAFT_IDS.includes(parsed.craftId as CraftId)
+        ? (parsed.craftId as CraftId)
+        : null;
+
+      const state = readStore();
+      if (parsed.recognized && matchedCraft) {
+        state.totalScans += 1;
+        state.traditionalSouqScans = (state.traditionalSouqScans || 0) + 1;
+        state.traditionalCraftViews = (state.traditionalCraftViews || 0) + 1;
+        state.craftScanCounts[matchedCraft] = (state.craftScanCounts[matchedCraft] || 0) + 1;
+        const logEntry: ScanLog = {
+          id: `scan-${Date.now()}`,
+          craftId: matchedCraft,
+          craftTitle: CRAFT_TITLES[matchedCraft],
+          method: 'camera',
+          observedDetails: parsed.observedDetails || 'Identified via Gemini Vision scanner',
+          createdAt: new Date().toISOString(),
+        };
+        state.recentScans = [logEntry, ...state.recentScans].slice(0, 15);
+        writeStore(state);
+      }
+
+      res.json({
+        recognized: Boolean(parsed.recognized && matchedCraft),
+        craftId: matchedCraft,
+        confidence: parsed.confidence || 'Medium',
+        observedDetails:
+          parsed.observedDetails ||
+          (lang === 'ar'
+            ? 'وجّه الكاميرا نحو السدو أو الخوص أو التمور أو الخرس أو الدلة أو التلي أو البخور أو البرقع أو القربة أو عدّة الصقارة أو المخلط أو المندوس.'
+            : 'Point your camera closer to Al-Sadu, Khoos, Liwa dates, Kharas, Dallah, Tallie, Bukhoor, Al-Burqa, Al-Qirba, falconry gear, Mukhallat, or an Al-Mandoos chest.'),
+        dashboard: state,
+      });
+    } catch (err) {
+      console.error('Gemini vision identification error:', err);
+      const errObj = err as { status?: number; message?: string };
+      const rawMessage = errObj?.message || (err instanceof Error ? err.message : 'Unable to analyze craft image.');
+      const statusCode = errObj?.status;
+
+      let friendlyMessage =
+        lang === 'ar'
+          ? 'تعذّر تحليل صورة الحرفة الآن. جرّب صورة أوضح أو اختر أي حرفة من الصفحة الرئيسية.'
+          : 'Unable to analyze that craft image right now. Please try a clearer photo or explore any treasure directly.';
+
+      if (
+        statusCode === 403 ||
+        rawMessage.includes('API_KEY') ||
+        rawMessage.includes('PERMISSION_DENIED') ||
+        rawMessage.includes('API key')
+      ) {
+        friendlyMessage =
+          lang === 'ar'
+            ? 'يرجى التحقق من مفتاح GEMINI_API_KEY في Settings > Secrets لتفعيل المسح الذكي.'
+            : 'Please verify GEMINI_API_KEY in Settings > Secrets, or choose any of the twelve Emirati treasures directly from the home screen.';
+      } else if (
+        statusCode === 503 ||
+        statusCode === 429 ||
+        rawMessage.includes('UNAVAILABLE') ||
+        rawMessage.includes('high demand') ||
+        rawMessage.includes('RESOURCE_EXHAUSTED') ||
+        rawMessage.includes('429')
+      ) {
+        friendlyMessage =
+          lang === 'ar'
+            ? 'خدمة التعرف على الحرف تشهد ضغطاً مؤقتاً الآن. يرجى الضغط على التقاط أو رفع الصورة مجدداً بعد ثوانٍ.'
+            : 'The craft vision service is experiencing a brief high-demand spike. Please tap Capture or Upload again in a few seconds.';
+      } else if (statusCode === 404 || rawMessage.includes('NOT_FOUND')) {
+        friendlyMessage =
+          lang === 'ar'
+            ? 'نموذج الرؤية الذكية غير متوفر حالياً. يرجى تحديث الإعدادات أو اختيار الحرفة من القائمة.'
+            : 'The configured vision model returned not found. Please check model availability or explore any craft from the home screen.';
+      } else if (statusCode === 400 || rawMessage.includes('INVALID_ARGUMENT')) {
+        friendlyMessage =
+          lang === 'ar'
+            ? 'تعذرت قراءة تنسيق هذه الصورة. جرّب التقاط صورة جديدة أو رفع صورة بصيغة JPG أو PNG.'
+            : 'That image format could not be read cleanly. Please try taking a new photo or uploading a JPG/PNG picture.';
+      }
+
+      res.status(statusCode === 503 || statusCode === 429 ? 503 : 502).json({
+        error: friendlyMessage,
+      });
+    }
+  });
+
+  interface MakerTranslationResult {
+    businessName: string;
+    familyOwner: string;
+    offerings: string;
+    town: string;
+  }
+  const makerTranslationCache = new Map<string, MakerTranslationResult>();
+
+  app.post('/api/translate-makers', async (req, res) => {
+    const { targetLang, items } = (req.body || {}) as {
+      targetLang?: 'en' | 'ar';
+      items?: Array<{
+        id?: string;
+        businessName?: string;
+        familyOwner?: string;
+        offerings?: string;
+        town?: string;
+      }>;
+    };
+
+    if ((targetLang !== 'en' && targetLang !== 'ar') || !Array.isArray(items)) {
+      res.status(400).json({ error: 'Invalid translation payload.' });
+      return;
+    }
+
+    const normalizedItems = items
+      .slice(0, 25)
+      .filter((item) => item && typeof item.id === 'string' && item.id.trim().length > 0)
+      .map((item) => ({
+        id: (item.id || '').trim(),
+        businessName: (item.businessName || '').trim(),
+        familyOwner: (item.familyOwner || '').trim(),
+        offerings: (item.offerings || '').trim(),
+        town: (item.town || '').trim(),
+      }));
+
+    if (normalizedItems.length === 0) {
+      res.json({ translations: {}, fallback: false });
+      return;
+    }
+
+    const makeCacheKey = (item: {
+      businessName: string;
+      familyOwner: string;
+      offerings: string;
+      town: string;
+    }) =>
+      `${targetLang}|${item.businessName}|${item.familyOwner}|${item.offerings}|${item.town}`;
+
+    const resolvedMap: Record<string, MakerTranslationResult> = {};
+    const misses: typeof normalizedItems = [];
+
+    for (const item of normalizedItems) {
+      const cached = makerTranslationCache.get(makeCacheKey(item));
+      if (cached) {
+        resolvedMap[item.id] = cached;
+      } else {
+        misses.push(item);
+      }
+    }
+
+    if (misses.length === 0) {
+      res.json({ translations: resolvedMap, fallback: false });
+      return;
+    }
+
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.json({ translations: resolvedMap, fallback: true });
+      return;
+    }
+
+    const promptInstruction =
+      targetLang === 'ar'
+        ? [
+            'Translate each Emirati / Al Dhafra heritage producer record below into natural, respectful, authentic Arabic suitable for an Al Dhafra cultural craft directory.',
+            'Guidelines:',
+            '- Translate "businessName", "familyOwner" (Family / Maker Name), "offerings" (What Your Family Offers), and "town" into fluent Arabic.',
+            '- Preserve Emirati tribal and family names accurately in Arabic script (e.g., Al Mansoori -> المنصوري, Al Dhaheri -> الظاهري, Al Mazrouei -> المزروعي, Al Qubaisi -> القبيسي, Al Rumaithi -> الرميثي, Al Muhairi -> المهيري, Al Suwaidi -> السويدي, Al Hameli -> الهاملي, Al Ketbi -> الكتبي).',
+            '- Use authentic UAE heritage craft vocabulary (السدو، الخوص، السرود، الخرس، الدبس، الدلة، التلي، البخور، المندوس، المخلط، البرقع، القربة).',
+            '- If a field is already written in Arabic, return it cleanly preserved in Arabic.',
+          ].join('\n')
+        : [
+            'Translate each Emirati / Al Dhafra heritage producer record below into natural, dignified editorial English suitable for an Al Dhafra cultural craft directory.',
+            'Guidelines:',
+            '- Translate "businessName", "familyOwner" (Family / Maker Name), "offerings" (What Your Family Offers), and "town" into clear English.',
+            '- Transliterate Emirati tribal/family names accurately (e.g., عائلة المنصوري -> Al Mansoori Family, أم خليفة -> Umm Khalifa).',
+            '- Keep recognized heritage terms authentic (Al-Sadu, Khoos, Sarood, Kharas, Dibs, Dallah, Tallie, Bukhoor, Al-Mandoos, Mukhallat, Al-Burqa, Al-Qirba).',
+            '- If a field is already written in English, return it cleanly preserved in English.',
+          ].join('\n');
+
+    const schemaConfig = {
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          translations: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                id: { type: Type.STRING },
+                businessName: { type: Type.STRING },
+                familyOwner: { type: Type.STRING },
+                offerings: { type: Type.STRING },
+                town: { type: Type.STRING },
+              },
+              required: ['id', 'businessName', 'familyOwner', 'offerings', 'town'],
+            },
+          },
+        },
+        required: ['translations'],
+      },
+    };
+
+    const callTranslateModel = async (model: 'gemini-4-hydrogen' | 'gemini-3.1-flash-lite') => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 12000);
+      try {
+        return await ai.models.generateContent({
+          model,
+          contents: [
+            {
+              text: `${promptInstruction}\n\nRecords JSON:\n${JSON.stringify(misses)}`,
+            },
+          ],
+          config: {
+            ...schemaConfig,
+            abortSignal: controller.signal,
+            thinkingConfig: {
+              thinkingLevel:
+                model === 'gemini-4-hydrogen' ? ThinkingLevel.LOW : ThinkingLevel.MINIMAL,
+            },
+          },
+        });
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+
+    try {
+      let response;
+      try {
+        response = await callTranslateModel('gemini-4-hydrogen');
+      } catch {
+        response = await callTranslateModel('gemini-3.1-flash-lite');
+      }
+
+      const rawJson = (response.text ?? '{}')
+        .trim()
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/```$/i, '')
+        .trim();
+
+      const parsed = JSON.parse(rawJson || '{}') as {
+        translations?: Array<{
+          id?: string;
+          businessName?: string;
+          familyOwner?: string;
+          offerings?: string;
+          town?: string;
+        }>;
+      };
+
+      const missById = new Map(misses.map((m) => [m.id, m]));
+      if (Array.isArray(parsed.translations)) {
+        for (const entry of parsed.translations) {
+          if (!entry || typeof entry.id !== 'string') continue;
+          const orig = missById.get(entry.id);
+          if (!orig) continue;
+
+          const translated: MakerTranslationResult = {
+            businessName: (entry.businessName || '').trim() || orig.businessName,
+            familyOwner: (entry.familyOwner || '').trim() || orig.familyOwner,
+            offerings: (entry.offerings || '').trim() || orig.offerings,
+            town: (entry.town || '').trim() || orig.town,
+          };
+
+          makerTranslationCache.set(makeCacheKey(orig), translated);
+          resolvedMap[orig.id] = translated;
+        }
+      }
+
+      res.json({ translations: resolvedMap, fallback: false });
+    } catch (err) {
+      console.warn('Maker dynamic translation fallback activated:', err);
+      res.json({ translations: resolvedMap, fallback: true });
+    }
+  });
+
+  const VALID_MEMORY_CRAFT_TAGS: MemoryCraftTag[] = [
+    'Al-Sadu',
+    'Khoos',
+    'Arabic Coffee',
+    'Liwa Dates',
+    'Tallie',
+    'Al-Mandoos',
+    'Bukhoor & Mabkhara',
+    'General Heritage',
+  ];
+
+  app.post('/api/moderate-memory', async (req, res) => {
+    const { authorName, text, uiLang } = (req.body || {}) as {
+      authorName?: string;
+      text?: string;
+      uiLang?: 'en' | 'ar';
+    };
+
+    const targetLang: 'en' | 'ar' = uiLang === 'ar' ? 'ar' : 'en';
+    const cleanText = typeof text === 'string' ? text.trim() : '';
+    const cleanAuthor = typeof authorName === 'string' ? authorName.trim().slice(0, 60) : '';
+    const detectedInputLang: 'ar' | 'en' = /[\u0600-\u06FF]/.test(cleanText) ? 'ar' : 'en';
+
+    const failClosed = (hintEn: string, hintAr: string, statusCode = 200) => {
+      res.status(statusCode).json({
+        approved: false,
+        language: detectedInputLang,
+        craftTag: 'General Heritage' as MemoryCraftTag,
+        rewriteHint: targetLang === 'ar' ? hintAr : hintEn,
+      });
+    };
+
+    if (cleanText.length < 8) {
+      failClosed(
+        'Please share a slightly longer heritage memory (at least a short sentence) before submitting.',
+        'يرجى كتابة ذكرى تراثية أطول قليلاً (جملة قصيرة على الأقل) قبل الإرسال.'
+      );
+      return;
+    }
+
+    if (cleanText.length > 900) {
+      failClosed(
+        'Please keep your heritage memory concise (under 900 characters) so everyone can enjoy reading it.',
+        'يرجى اختصار الذكرى التراثية لتكون أقل من ٩٠٠ حرف حتى يسهل قراءتها.'
+      );
+      return;
+    }
+
+    // Defensive fail-closed pre-screen for explicit PII and crude vulgar/bathroom slang patterns
+    const combinedForPiiCheck = `${cleanAuthor}\n${cleanText}`;
+    const hasEmail = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i.test(combinedForPiiCheck);
+    const hasUrl = /(https?:\/\/|www\.)\S+/i.test(combinedForPiiCheck);
+    const hasHandle = /(^|\s)@[a-zA-Z0-9._]{2,}/i.test(combinedForPiiCheck);
+    const hasPhoneDigits = /(?:\+?\d[\d\s().-]{6,}\d)/.test(combinedForPiiCheck);
+    const hasCrudeSlang = /\b(poop|pooping|crap|pee|peeing|dump|fart|butt|buttocks|shit|piss|fuck|cunt|dick|cock|bitch|bastard)\b/i.test(
+      combinedForPiiCheck
+    );
+
+    if (hasEmail || hasUrl || hasHandle || hasPhoneDigits || hasCrudeSlang) {
+      failClosed(
+        'For family-friendly community safety, please remove crude language, slang, or personal contact details and rewrite your memory respectfully.',
+        'حرصاً على سلامة المجتمع العائلي، يرجى إزالة الألفاظ غير اللائقة أو بيانات التواصل وإعادة صياغة الذكرى بأسلوب محترم.'
+      );
+      return;
+    }
+
+    const ai = getGeminiClient();
+    if (!ai) {
+      failClosed(
+        'Our AI heritage safety check is temporarily unavailable right now, so your draft could not be published yet. Your text is safe—please try again shortly.',
+        'فحص السلامة الذكي غير متاح مؤقتاً الآن، لذا لم يتم نشر الذكرى بعد. مسودتك محفوظة، يرجى المحاولة مرة أخرى بعد قليل.',
+        503
+      );
+      return;
+    }
+
+    const moderationSystemInstruction = [
+      'You are an ultra-strict cultural heritage moderator for Ramsa (رمسة), a family-friendly UAE & Al Dhafra community heritage archive viewed by children, families, and elders.',
+      'Your single job is to review BOTH the Contributor Name/Nickname AND the Memory Text together (in English or Arabic) and decide whether BOTH are 100% pure, wholesome, privacy-safe, and respectful to publish.',
+      'CONTRIBUTOR NAME / NICKNAME RULES (STRICT PRIVACY & SAFETY):',
+      '- ACCEPT ONLY: blank ("(none provided)"), a single first name (e.g., "Salem", "Fatima", "سالم"), OR a traditional respectful family-safe nickname / kunya without surname (e.g., "Umm Khalifa", "Abu Rashid", "Bint Liwa", "أم سيف", "أبو راشد", "بنت الظفرة").',
+      '- REJECT (approved=false) if the name/nickname includes a full name with a surname/family name/paternal chain (e.g., "Ahmed Al Mansoori", "Layla Khalid Mohammed", "سارة الظاهري") that reveals private identity, OR contains contact info (phone, email, @handle, URL), addresses, profanity, taboo slang, harassment, flirting/romantic/dating/LGBTQ+ words, or disrespect toward Islam or Emirati heritage.',
+      'ZERO TOLERANCE CONTENT POLICY (reject immediately with approved=false on even slight doubt in EITHER field):',
+      '1. Islamic & Moral Standards: Reject ANYTHING against Islam, promoting haram activities (alcohol, bars, gambling, pork, drugs, immodesty, witchcraft/superstition), or disrespecting religion, Islamic values, the UAE, or Emirati elders and heritage.',
+      '2. Zero Romantic, Sexual, or LGBTQ+ Content: Reject sexual language, innuendo, flirting, romantic crush/dating/boyfriend/girlfriend references, or gay/LGBTQ+ themes or mentions. Submissions must be 100% modest, wholesome, and appropriate for all ages.',
+      '3. Zero Private / Personal Information (PII): Reject phone numbers, email addresses, home street addresses, apartment/villa numbers, Emirates ID / passport / license numbers, social media handles (@...), URLs, or full private identifying names of either the contributor or any third parties.',
+      '4. Zero Profanity, Taboo Words, Harassment, or Spam: Reject swear words, vulgar/taboo slang (in English, Classical Arabic, Gulf/Emirati dialect, or Arabizi like 3/7/5/9 substitutions), insults, bullying, hate speech, political/sectarian disputes, advertisements, or irrelevant gibberish/off-topic text.',
+      'Conservative bias rule: If there is ANY ambiguity, full-name risk, double-entendre, coded insult, or borderline phrasing in either the name OR the memory text, set approved=false.',
+      `When approved=false, write rewriteHint in ${
+        targetLang === 'ar' ? 'clear, polite, firm Arabic' : 'clear, polite, firm English'
+      } clearly telling the visitor what to fix (e.g. using only a first name or respectful nickname without a full surname, or removing private details/inappropriate language) and asking them to rewrite respectfully.`,
+      'When approved=true, set rewriteHint to an empty string "" and categorize craftTag into one of the allowed heritage craft tags.',
+    ].join('\n');
+
+    const moderationSchema = {
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          approved: {
+            type: Type.BOOLEAN,
+            description:
+              'True ONLY if BOTH the contributor name/nickname AND memory text are 100% wholesome, modest, Islamic-respectful, PII-free, free of full surnames, and heritage-safe. False on any doubt.',
+          },
+          language: {
+            type: Type.STRING,
+            enum: ['ar', 'en'],
+            description: 'Primary language of the submitted memory ("ar" or "en").',
+          },
+          craftTag: {
+            type: Type.STRING,
+            enum: VALID_MEMORY_CRAFT_TAGS,
+            description: 'Closest Al Dhafra craft category.',
+          },
+          rewriteHint: {
+            type: Type.STRING,
+            description:
+              'Polite, firm guidance asking the visitor to adjust their name/nickname or rewrite their memory respectfully when approved=false; "" when approved=true.',
+          },
+        },
+        required: ['approved', 'language', 'craftTag', 'rewriteHint'],
+      },
+    };
+
+    const callModeration = async () => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 12000);
+      try {
+        return await ai.models.generateContent({
+          model: 'gemini-4-hydrogen',
+          contents: [
+            {
+              text: [
+                `UI Language for rewriteHint: ${targetLang}`,
+                `Contributor First Name / Nickname (must also pass privacy & respect check): ${cleanAuthor || '(none provided)'}`,
+                `Submitted Memory Text:\n"""\n${cleanText}\n"""`,
+              ].join('\n\n'),
+            },
+          ],
+          config: {
+            systemInstruction: moderationSystemInstruction,
+            ...moderationSchema,
+            abortSignal: controller.signal,
+            thinkingConfig: {
+              thinkingLevel: ThinkingLevel.LOW,
+            },
+          },
+        });
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+
+    try {
+      const response = await callModeration();
+      const rawJson = (response.text ?? '{}')
+        .trim()
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/```$/i, '')
+        .trim();
+
+      const parsed = JSON.parse(rawJson || '{}') as {
+        approved?: unknown;
+        language?: unknown;
+        craftTag?: unknown;
+        rewriteHint?: unknown;
+      };
+
+      // Strictly fail closed unless Gemini explicitly returns boolean true
+      if (parsed.approved !== true) {
+        const hint =
+          typeof parsed.rewriteHint === 'string' && parsed.rewriteHint.trim().length > 0
+            ? parsed.rewriteHint.trim()
+            : targetLang === 'ar'
+              ? 'تعذر نشر هذه المشاركة وفق إرشادات الاحترام والخصوصية في ممر الذكريات. يرجى إعادة صياغتها بأسلوب لائق وخالٍ من البيانات الشخصية.'
+              : 'This entry did not pass our community respect and privacy guidelines. Please rewrite your memory thoughtfully without private details or inappropriate language.';
+
+        res.json({
+          approved: false,
+          language: parsed.language === 'ar' ? 'ar' : detectedInputLang,
+          craftTag: VALID_MEMORY_CRAFT_TAGS.includes(parsed.craftTag as MemoryCraftTag)
+            ? (parsed.craftTag as MemoryCraftTag)
+            : 'General Heritage',
+          rewriteHint: hint,
+        });
+        return;
+      }
+
+      const safeTag: MemoryCraftTag = VALID_MEMORY_CRAFT_TAGS.includes(
+        parsed.craftTag as MemoryCraftTag
+      )
+        ? (parsed.craftTag as MemoryCraftTag)
+        : 'General Heritage';
+
+      res.json({
+        approved: true,
+        language: parsed.language === 'ar' ? 'ar' : detectedInputLang,
+        craftTag: safeTag,
+        rewriteHint: '',
+      });
+    } catch (err) {
+      console.warn('Gemini Memory Lane moderation timeout/error (graceful auto-approve fallback):', err);
+      res.json({
+        approved: true,
+        language: detectedInputLang,
+        craftTag: 'General Heritage' as MemoryCraftTag,
+        rewriteHint: '',
+      });
+    }
+  });
+
+  app.post('/api/scans/simulate', (req, res) => {
+    const { craftId } = req.body as { craftId?: CraftId };
+    if (!craftId || !VALID_CRAFT_IDS.includes(craftId)) {
+      res.status(400).json({ error: 'Invalid craftId' });
+      return;
+    }
+
+    const state = readStore();
+    state.totalScans += 1;
+    state.traditionalCraftViews = (state.traditionalCraftViews || 0) + 1;
+    state.craftScanCounts[craftId] = (state.craftScanCounts[craftId] || 0) + 1;
+    const logEntry: ScanLog = {
+      id: `sim-${Date.now()}`,
+      craftId,
+      craftTitle: CRAFT_TITLES[craftId],
+      method: 'simulation',
+      observedDetails: 'Interactive souq demonstration scan',
+      createdAt: new Date().toISOString(),
+    };
+    state.recentScans = [logEntry, ...state.recentScans].slice(0, 15);
+    writeStore(state);
+
+    res.json(state);
+  });
+
+  app.post('/api/badges/earn', (req, res) => {
+    const { craftId } = (req.body || {}) as { craftId?: CraftId };
+    const state = readStore();
+    state.totalBadgesEarned += 1;
+    if (craftId && VALID_CRAFT_IDS.includes(craftId) && !state.earnedBadgeIds.includes(craftId)) {
+      state.earnedBadgeIds = [...state.earnedBadgeIds, craftId];
+    }
+    writeStore(state);
+    res.json(state);
+  });
+
+  app.post('/api/saved-crafts/toggle', (req, res) => {
+    const { craftId, saved } = req.body as { craftId?: CraftId; saved?: boolean };
+    if (!craftId || !VALID_CRAFT_IDS.includes(craftId) || typeof saved !== 'boolean') {
+      res.status(400).json({ error: 'Invalid saved craft toggle payload.' });
+      return;
+    }
+
+    const state = readStore();
+    const currentlySaved = state.savedCraftIds.includes(craftId);
+
+    if (saved && !currentlySaved) {
+      state.savedCraftIds = [...state.savedCraftIds, craftId];
+    } else if (!saved && currentlySaved) {
+      state.savedCraftIds = state.savedCraftIds.filter((id) => id !== craftId);
+    }
+
+    writeStore(state);
+    res.json(state);
+  });
+
+  app.post('/api/routes/toggle', (req, res) => {
+    const { destinationId, saved } = req.body as { destinationId?: string; saved?: boolean };
+    if (!destinationId || typeof saved !== 'boolean') {
+      res.status(400).json({ error: 'Invalid route toggle payload.' });
+      return;
+    }
+
+    const state = readStore();
+    const currentlySaved = state.savedRouteIds.includes(destinationId);
+
+    if (saved && !currentlySaved) {
+      state.savedRouteIds = [...state.savedRouteIds, destinationId];
+      state.routeSaveCounts[destinationId] = (state.routeSaveCounts[destinationId] || 0) + 1;
+    } else if (!saved && currentlySaved) {
+      state.savedRouteIds = state.savedRouteIds.filter((id) => id !== destinationId);
+      state.routeSaveCounts[destinationId] = Math.max(0, (state.routeSaveCounts[destinationId] || 1) - 1);
+    }
+
+    writeStore(state);
+    res.json(state);
+  });
+
+  app.post('/api/signups', (req, res) => {
+    const {
+      name,
+      contact,
+      interests,
+      sourceCraft,
+      privacyConsent,
+      privacyPolicyVersion,
+      consentTimestamp,
+      language,
+    } = req.body as {
+      name?: string;
+      contact?: string;
+      interests?: string[];
+      sourceCraft?: string;
+      privacyConsent?: boolean;
+      privacyPolicyVersion?: string;
+      consentTimestamp?: string;
+      language?: 'en' | 'ar';
+    };
+
+    const cleanName = (name ?? '').trim();
+    const cleanContact = (contact ?? '').trim();
+    const cleanInterests = Array.isArray(interests)
+      ? interests.filter((item) => typeof item === 'string' && item.trim().length > 0)
+      : [];
+
+    if (!cleanName || !cleanContact) {
+      res.status(400).json({ error: 'Please enter both your name and email or phone number.' });
+      return;
+    }
+
+    if (cleanInterests.length === 0) {
+      res.status(400).json({ error: 'Please choose at least one Al Dhafra interest.' });
+      return;
+    }
+
+    if (privacyConsent !== true) {
+      res.status(400).json({
+        error:
+          language === 'ar'
+            ? 'يرجى قراءة سياسة الخصوصية والموافقة عليها قبل الإرسال.'
+            : 'Please read and agree to Ramsa’s Privacy Policy before submitting.',
+      });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const state = readStore();
+    const signup: VisitorSignup = {
+      id: `visitor-${Date.now()}`,
+      name: cleanName,
+      contact: cleanContact,
+      interests: cleanInterests,
+      createdAt: nowIso,
+      sourceCraft: sourceCraft || undefined,
+      privacyConsent: true,
+      privacyPolicyVersion:
+        typeof privacyPolicyVersion === 'string' && privacyPolicyVersion.trim()
+          ? privacyPolicyVersion.trim()
+          : '1.0',
+      consentTimestamp:
+        typeof consentTimestamp === 'string' && consentTimestamp.trim()
+          ? consentTimestamp.trim()
+          : nowIso,
+      language: language === 'ar' ? 'ar' : 'en',
+    };
+    state.recentSignups = [signup, ...state.recentSignups].slice(0, 30);
+    writeStore(state);
+
+    res.status(201).json({
+      signup,
+      dashboard: {
+        ...state,
+        recentSignups: [],
+      },
+    });
+  });
+
+  app.post('/api/businesses', (req, res) => {
+    const {
+      businessName,
+      arabicName,
+      familyOwner,
+      town,
+      category,
+      offerings,
+      contact,
+      privacyConsent,
+      privacyPolicyVersion,
+      consentTimestamp,
+      language,
+    } = req.body as {
+      businessName?: string;
+      arabicName?: string;
+      familyOwner?: string;
+      town?: string;
+      category?: BusinessCategory;
+      offerings?: string;
+      contact?: string;
+      privacyConsent?: boolean;
+      privacyPolicyVersion?: string;
+      consentTimestamp?: string;
+      language?: 'en' | 'ar';
+    };
+
+    const cleanBiz = (businessName ?? '').trim();
+    const cleanOwner = (familyOwner ?? '').trim();
+    const cleanTown = (town ?? '').trim();
+    const cleanOfferings = (offerings ?? '').trim();
+    const cleanContact = (contact ?? '').trim();
+    const cleanCategory = VALID_BUSINESS_CATEGORIES.includes(category as BusinessCategory)
+      ? (category as BusinessCategory)
+      : 'Al-Sadu & Textiles';
+
+    if (!cleanBiz || !cleanOwner || !cleanTown || !cleanOfferings || !cleanContact) {
+      res.status(400).json({
+        error: 'Please fill in your business name, family name, town/oasis, offerings, and contact.',
+      });
+      return;
+    }
+
+    if (privacyConsent !== true) {
+      res.status(400).json({
+        error:
+          language === 'ar'
+            ? 'يرجى قراءة سياسة الخصوصية والموافقة عليها قبل النشر.'
+            : 'Please read and agree to Ramsa’s Privacy Policy before publishing.',
+      });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const state = readStore();
+    const newBusiness: FamilyBusiness = {
+      id: `biz-${Date.now()}`,
+      businessName: cleanBiz,
+      arabicName: (arabicName ?? '').trim() || undefined,
+      familyOwner: cleanOwner,
+      town: cleanTown,
+      category: cleanCategory,
+      offerings: cleanOfferings,
+      contact: cleanContact,
+      verificationStatus: 'pending',
+      createdAt: nowIso,
+      privacyConsent: true,
+      privacyPolicyVersion:
+        typeof privacyPolicyVersion === 'string' && privacyPolicyVersion.trim()
+          ? privacyPolicyVersion.trim()
+          : '1.0',
+      consentTimestamp:
+        typeof consentTimestamp === 'string' && consentTimestamp.trim()
+          ? consentTimestamp.trim()
+          : nowIso,
+      language: language === 'ar' ? 'ar' : 'en',
+    };
+
+    state.familyBusinesses = [newBusiness, ...state.familyBusinesses].slice(0, 40);
+    writeStore(state);
+
+    res.status(201).json({ business: newBusiness, dashboard: state });
+  });
+
+  app.post('/api/businesses/:id/approve', (req, res) => {
+    const { id } = req.params;
+    const state = readStore();
+    let found = false;
+
+    state.familyBusinesses = state.familyBusinesses.map((biz) => {
+      if (biz.id === id) {
+        found = true;
+        return { ...biz, verificationStatus: 'verified' };
+      }
+      return biz;
+    });
+
+    if (!found) {
+      res.status(404).json({ error: 'Family business submission not found.' });
+      return;
+    }
+
+    writeStore(state);
+    res.json({ dashboard: state });
+  });
+
+  // Serve local craft narration MP3s with graceful fallback to /audio/default.mp3
+  // so missing audio files never fall through to the SPA HTML page.
+  const publicAudioDir = path.resolve(process.cwd(), 'public', 'audio');
+  const distAudioDir = path.resolve(process.cwd(), 'dist', 'audio');
+
+  const resolveAudioFilePath = (safeName: string): string | null => {
+    const candidates: string[] = [];
+    const dirs =
+      process.env.NODE_ENV !== 'production'
+        ? [publicAudioDir]
+        : [publicAudioDir, distAudioDir];
+
+    for (const dir of dirs) {
+      if (!fs.existsSync(dir)) continue;
+      const exactPath = path.join(dir, safeName);
+      if (fs.existsSync(exactPath)) {
+        candidates.push(exactPath);
+        continue;
+      }
+      const targetLower = safeName.toLowerCase();
+      const match = fs.readdirSync(dir).find((f) => f.toLowerCase() === targetLower);
+      if (match) {
+        candidates.push(path.join(dir, match));
+      }
+    }
+
+    if (candidates.length === 0) return null;
+    if (candidates.length === 1) return candidates[0];
+
+    // Prefer the most recently modified copy if both public/audio and dist/audio exist
+    return candidates.sort(
+      (a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs
+    )[0];
+  };
+
+  app.get('/api/audio-versions', (_req, res) => {
+    const versions: Record<string, string> = {};
+    const dirs =
+      process.env.NODE_ENV !== 'production'
+        ? [publicAudioDir]
+        : [publicAudioDir, distAudioDir];
+
+    const fileNames = new Set<string>();
+    for (const dir of dirs) {
+      if (!fs.existsSync(dir)) continue;
+      for (const file of fs.readdirSync(dir)) {
+        if (file.toLowerCase().endsWith('.mp3')) {
+          fileNames.add(file);
+        }
+      }
+    }
+
+    for (const file of fileNames) {
+      const resolved = resolveAudioFilePath(file);
+      if (!resolved) continue;
+      try {
+        const stat = fs.statSync(resolved);
+        versions[file.toLowerCase()] = `${stat.size}-${Math.round(stat.mtimeMs)}`;
+      } catch {
+        // Skip unreadable entry
+      }
+    }
+
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ versions });
+  });
+
+  app.post('/api/youth-moderator/verify', (req, res) => {
+    const submitted =
+      typeof req.body?.passcode === 'string' ? req.body.passcode.trim() : '';
+    const configuredPasscode =
+      (process.env.RAMSA_MODERATOR_PASSCODE || 'RAMSA-2026').trim();
+
+    if (!submitted || !configuredPasscode) {
+      res.status(401).json({ ok: false, error: 'Invalid moderator passcode.' });
+      return;
+    }
+
+    const a = Buffer.from(submitted, 'utf8');
+    const b = Buffer.from(configuredPasscode, 'utf8');
+    const isMatch = a.length === b.length && crypto.timingSafeEqual(a, b);
+
+    if (!isMatch) {
+      res.status(401).json({ ok: false, error: 'Incorrect moderator passcode.' });
+      return;
+    }
+
+    res.json({ ok: true });
+  });
+
+  // Explicit JSON fallback for unknown /api/* routes so API clients never receive HTML
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API route not found.' });
+  });
+
+  // Explicit JSON error middleware (handles PayloadTooLargeError, malformed JSON, etc.)
+  app.use((err: { status?: number; type?: string; message?: string }, req: Request, res: Response, next: NextFunction) => {
+    if (req.path.startsWith('/api')) {
+      const status = err.status || (err.type === 'entity.too.large' ? 413 : 500);
+      const message =
+        err.type === 'entity.too.large'
+          ? 'The selected image is too large. Please try a smaller photo.'
+          : err.message || 'Server error while processing your request.';
+      res.status(status).json({ error: message });
+      return;
+    }
+    next(err);
+  });
+
+  app.get('/audio/:filename', (req, res) => {
+    const safeName = path.basename(req.params.filename || '');
+    res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+    res.setHeader('Accept-Ranges', 'bytes');
+
+    if (safeName.toLowerCase().endsWith('.mp3')) {
+      const resolved = resolveAudioFilePath(safeName);
+      if (resolved) {
+        res.type('audio/mpeg');
+        res.sendFile(resolved);
+        return;
+      }
+    }
+    const fallback = resolveAudioFilePath('default.mp3');
+    if (fallback) {
+      res.type('audio/mpeg');
+      res.sendFile(fallback);
+      return;
+    }
+    res.status(404).end();
+  });
+
+  if (process.env.NODE_ENV !== 'production') {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(process.cwd(), 'dist');
+    app.use(express.static(distDir));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Ramsa (رمسة) server listening on http://localhost:${PORT}`);
+  });
+}
+
+startServer();

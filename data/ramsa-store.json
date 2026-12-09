@@ -1,0 +1,29 @@
+{
+  "totalScans": 0,
+  "totalBadgesEarned": 0,
+  "earnedBadgeIds": [],
+  "savedCraftIds": [],
+  "craftScanCounts": {
+    "al-sadu": 0,
+    "khoos": 0,
+    "liwa-dates": 0,
+    "kharas": 0,
+    "dallah": 0,
+    "tallie": 0,
+    "bukhoor": 0,
+    "al-burqa": 0,
+    "al-qirba": 0,
+    "falconry": 0,
+    "mukhallat": 0,
+    "al-mandoos": 0
+  },
+  "savedRouteIds": [],
+  "routeSaveCounts": {
+    "liwa-date-farms": 0,
+    "al-mirfa": 0,
+    "al-sila": 0
+  },
+  "recentSignups": [],
+  "recentScans": [],
+  "familyBusinesses": []
+}
