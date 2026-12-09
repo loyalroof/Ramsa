@@ -1,38 +1,50 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
   Award,
+  BookOpen,
   Check,
   CheckCircle2,
+  Clock,
   Compass,
   Copy,
+  FileCheck2,
   Flag,
+  Gift,
   Handshake,
+  Info,
   KeyRound,
   Loader2,
   Lock,
   LogIn,
   LogOut,
   Mail,
+  MapPin,
   MessageSquare,
   Send,
-  Share2,
   ShieldCheck,
   Store,
+  Ticket,
+  Trash2,
   Trophy,
   Unlock,
   UserPlus,
+  X,
   XCircle,
 } from 'lucide-react';
+import ramsaLogoImg from '../assets/images/ramsa_logo.png';
 import { CRAFT_LIST, CRAFT_STORIES, PALM_LORE, REGIONAL_DESTINATIONS } from '../data/heritageData';
 import type { Lang } from '../i18n/translations';
 import type {
   CraftId,
   YouthAmbassador,
+  YouthCertificateRequestRecord,
   YouthHelpRequest,
   YouthHeritageIconId,
+  YouthRedemptionRecord,
   YouthRequestCategory,
   YouthSchoolLevel,
   YouthSubmission,
@@ -40,22 +52,35 @@ import type {
 } from '../types';
 import {
   MAX_WEEKLY_YOUTH_SUBMISSIONS,
+  YOUTH_CERTIFICATE_MIN_HOURS,
+  YOUTH_VOLUNTEERING_COIN_COST,
   claimYouthTaskInFirestore,
   createYouthAmbassadorInFirestore,
+  deleteYouthAmbassadorInFirestore,
   flagYouthRequestInFirestore,
   loginYouthAmbassadorInFirestore,
   moderateYouthRequestInFirestore,
   moderateYouthSubmissionInFirestore,
+  normalizeNumericPin,
   normalizeYouthAmbassadorId,
+  redeemYouthVolunteeringHoursInFirestore,
+  requestYouthCertificateInFirestore,
   submitYouthContributionInFirestore,
+  subscribeToDashboardCounters,
+  subscribeToYouthCertificateRequests,
   subscribeToYouthHelpRequests,
   subscribeToYouthLeaderboard,
+  subscribeToYouthRedemptions,
   subscribeToYouthSubmissions,
 } from '../utils/firestoreDashboard';
 import {
   clearYouthAmbassadorSession,
   loadYouthAmbassadorSession,
+  loadYouthFactCheckAttempt,
+  loadYouthQuizAttempt,
   saveYouthAmbassadorSession,
+  saveYouthFactCheckAttempt,
+  saveYouthQuizAttempt,
 } from '../utils/localProgress';
 import { validateStructuredYouthText } from '../utils/youthModeration';
 import { ScrollReveal } from './ScrollReveal';
@@ -63,8 +88,8 @@ import { DatePalmAccent, SaduTrimDivider } from './SaduTrimDivider';
 
 interface RamsaYouthSectionProps {
   lang: Lang;
-  savedCraftIds: CraftId[];
-  onOpenSouq: () => void;
+  exploredCraftIds: CraftId[];
+  onOpenSouq: (craftId?: CraftId) => void;
   onPlayClick: () => void;
   onPlayConfirm: () => void;
   onBackToVisitor: () => void;
@@ -379,7 +404,7 @@ export const YouthHeritageIcon: React.FC<{
 
 export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
   lang,
-  savedCraftIds,
+  exploredCraftIds,
   onOpenSouq,
   onPlayClick,
   onPlayConfirm,
@@ -408,16 +433,22 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
 
   // Copy feedback
   const [copiedId, setCopiedId] = useState(false);
-  const [copiedTip, setCopiedTip] = useState(false);
 
   // Guided task interaction states
-  const [checkedDiscoveryCrafts, setCheckedDiscoveryCrafts] = useState<CraftId[]>(() =>
-    savedCraftIds.slice(0, 3)
-  );
   const [selectedVerifyAnswer, setSelectedVerifyAnswer] = useState<string | null>(null);
   const [verifyFeedback, setVerifyFeedback] = useState<'correct' | 'wrong' | null>(null);
+  const [selectedFactAnswer, setSelectedFactAnswer] = useState<string | null>(null);
+  const [factFeedback, setFactFeedback] = useState<'correct' | 'wrong' | null>(null);
   const [selectedTipIndex, setSelectedTipIndex] = useState<number>(0);
-  const [hasCopiedTipForTask, setHasCopiedTipForTask] = useState(false);
+  const [verifiedTipText, setVerifiedTipText] = useState('');
+  const [tipFormError, setTipFormError] = useState<string | null>(null);
+  const [tipFormSuccess, setTipFormSuccess] = useState<string | null>(null);
+  const [selectedGuideStopId, setSelectedGuideStopId] = useState<string>(
+    REGIONAL_DESTINATIONS[0]?.id ?? 'al-dhafra-fort'
+  );
+  const [routeGuideText, setRouteGuideText] = useState('');
+  const [routeGuideError, setRouteGuideError] = useState<string | null>(null);
+  const [routeGuideSuccess, setRouteGuideSuccess] = useState<string | null>(null);
   const [claimingCycleKey, setClaimingCycleKey] = useState<string | null>(null);
   const [taskBannerMessage, setTaskBannerMessage] = useState<string | null>(null);
 
@@ -441,26 +472,52 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
   const [moderatingItemId, setModeratingItemId] = useState<string | null>(null);
   const [moderatorActionMessage, setModeratorActionMessage] = useState<string | null>(null);
 
+  // Coin redemption & certificate request states
+  const [registeredAmbassadorsCount, setRegisteredAmbassadorsCount] = useState<number | null>(null);
+  const [redemptions, setRedemptions] = useState<YouthRedemptionRecord[]>([]);
+  const [redeemingOptionId, setRedeemingOptionId] = useState<string | null>(null);
+  const [redemptionError, setRedemptionError] = useState<string | null>(null);
+  const [redemptionSuccess, setRedemptionSuccess] = useState<string | null>(null);
+  const [certificateRequests, setCertificateRequests] = useState<YouthCertificateRequestRecord[]>([]);
+  const [requestingCertificate, setRequestingCertificate] = useState(false);
+  const [certificateError, setCertificateError] = useState<string | null>(null);
+  const [certificateSuccess, setCertificateSuccess] = useState<YouthCertificateRequestRecord | null>(null);
+
+  // Self-service account deletion modal states
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  const [deleteConfirmIdentifier, setDeleteConfirmIdentifier] = useState('');
+  const [deleteConfirmPin, setDeleteConfirmPin] = useState('');
+  const [deletingAccount, setDeletingAccount] = useState(false);
+  const [deleteAccountError, setDeleteAccountError] = useState<string | null>(null);
+  const [deletedNotice, setDeletedNotice] = useState<string | null>(null);
+
   const weekKey = getCurrentWeekKey();
   const dayKey = getCurrentDayKey();
   const discoveryCycleKey = `weekly_discovery_${weekKey}`;
   const verifyCycleKey = `weekly_verify_${weekKey}`;
+  const factCheckCycleKey = `daily_factcheck_${dayKey}`;
   const tipCycleKey = `daily_tip_${dayKey}`;
+  const routeGuideCycleKey = `route_guide_${dayKey}`;
 
-  // Sync saved crafts into discovery checklist up to 3
-  useEffect(() => {
-    if (savedCraftIds.length === 0) return;
-    setCheckedDiscoveryCrafts((prev) => {
-      const merged = Array.from(new Set([...prev, ...savedCraftIds])).slice(0, 3);
-      return merged;
-    });
-  }, [savedCraftIds]);
+  // Crafts automatically checked off only when actually opened/explored in Al Dhafra Souq
+  const exploredDiscoveryCrafts = useMemo(
+    () =>
+      CRAFT_LIST.slice(0, 6)
+        .map((c) => c.id)
+        .filter((id) => exploredCraftIds.includes(id)),
+    [exploredCraftIds]
+  );
 
-  // Real-time leaderboard, Souq help requests, and submissions listeners
+  // Real-time leaderboard, registered counter, Souq help requests, and submissions listeners
   useEffect(() => {
     const unsubLeaderboard = subscribeToYouthLeaderboard((items) => {
       setLeaderboard(items);
       setLeaderboardLoaded(true);
+    });
+    const unsubCounters = subscribeToDashboardCounters((counters) => {
+      if (typeof counters.registeredAmbassadors === 'number') {
+        setRegisteredAmbassadorsCount(counters.registeredAmbassadors);
+      }
     });
     const unsubRequests = subscribeToYouthHelpRequests((items) => {
       setYouthRequests(items);
@@ -470,6 +527,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
     });
     return () => {
       unsubLeaderboard();
+      unsubCounters();
       unsubRequests();
       unsubSubmissions();
     };
@@ -502,25 +560,104 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
     };
   }, []);
 
-  // Keep signed-in ambassador synced with real-time leaderboard snapshot
+  // Keep signed-in ambassador synced with real-time leaderboard snapshot (by newest updatedAt)
   const liveSignedInAmbassador = useMemo(() => {
     if (!currentAmbassador) return null;
     const fromFeed = leaderboard.find(
       (item) => item.ambassadorId === currentAmbassador.ambassadorId
     );
     if (!fromFeed) return currentAmbassador;
-    const base = fromFeed.coins >= currentAmbassador.coins ? fromFeed : currentAmbassador;
+
+    const feedUpdatedMs = Date.parse(fromFeed.updatedAt || '') || 0;
+    const localUpdatedMs = Date.parse(currentAmbassador.updatedAt || '') || 0;
+    const chosen = feedUpdatedMs >= localUpdatedMs ? fromFeed : currentAmbassador;
+    const base: YouthAmbassador = {
+      ...chosen,
+      email: chosen.email || currentAmbassador.email,
+      pin: chosen.pin || currentAmbassador.pin,
+    };
+
     const feedWeekly = fromFeed.weeklySubmissions?.[weekKey] ?? 0;
     const localWeekly = currentAmbassador.weeklySubmissions?.[weekKey] ?? 0;
-    if (feedWeekly === localWeekly) return base;
+    const maxWeekly = Math.max(feedWeekly, localWeekly);
+    if ((base.weeklySubmissions?.[weekKey] ?? 0) === maxWeekly) return base;
+
     return {
       ...base,
       weeklySubmissions: {
         ...(base.weeklySubmissions || {}),
-        [weekKey]: Math.max(feedWeekly, localWeekly),
+        [weekKey]: maxWeekly,
       },
     };
   }, [currentAmbassador, leaderboard, weekKey]);
+
+  // Subscribe to signed-in ambassador's logged volunteering redemptions & certificate requests
+  useEffect(() => {
+    if (!liveSignedInAmbassador?.ambassadorId) {
+      setRedemptions([]);
+      setCertificateRequests([]);
+      return;
+    }
+    const unsubRedemptions = subscribeToYouthRedemptions(
+      liveSignedInAmbassador.ambassadorId,
+      (items) => setRedemptions(items)
+    );
+    const unsubCertificates = subscribeToYouthCertificateRequests(
+      liveSignedInAmbassador.ambassadorId,
+      (items) => setCertificateRequests(items)
+    );
+    return () => {
+      unsubRedemptions();
+      unsubCertificates();
+    };
+  }, [liveSignedInAmbassador?.ambassadorId]);
+
+  // Restore single-attempt weekly verification quiz lock for the signed-in ambassador
+  useEffect(() => {
+    const savedAttempt = loadYouthQuizAttempt(liveSignedInAmbassador?.ambassadorId, weekKey);
+    if (savedAttempt) {
+      setSelectedVerifyAnswer(savedAttempt);
+      setVerifyFeedback(savedAttempt === 'correct' ? 'correct' : 'wrong');
+    } else {
+      setSelectedVerifyAnswer(null);
+      setVerifyFeedback(null);
+    }
+  }, [liveSignedInAmbassador?.ambassadorId, weekKey]);
+
+  // Restore single-attempt daily Heritage Fact-Check lock for the signed-in ambassador
+  useEffect(() => {
+    const savedFactAttempt = loadYouthFactCheckAttempt(liveSignedInAmbassador?.ambassadorId, dayKey);
+    if (savedFactAttempt) {
+      setSelectedFactAnswer(savedFactAttempt);
+      setFactFeedback(savedFactAttempt === 'correct' ? 'correct' : 'wrong');
+    } else {
+      setSelectedFactAnswer(null);
+      setFactFeedback(null);
+    }
+  }, [liveSignedInAmbassador?.ambassadorId, dayKey]);
+
+  // Lock background page scroll cleanly and handle Escape while the Account Deletion modal is open
+  useEffect(() => {
+    if (!deleteModalOpen || typeof document === 'undefined') return;
+    const prevHtmlOverflow = document.documentElement.style.overflow;
+    const prevBodyOverflow = document.body.style.overflow;
+    document.documentElement.style.overflow = 'hidden';
+    document.body.style.overflow = 'hidden';
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !deletingAccount) {
+        e.preventDefault();
+        setDeleteModalOpen(false);
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      document.documentElement.style.overflow = prevHtmlOverflow;
+      document.body.style.overflow = prevBodyOverflow;
+    };
+  }, [deleteModalOpen, deletingAccount]);
 
   const currentRank = useMemo(() => {
     if (!liveSignedInAmbassador) return null;
@@ -587,6 +724,74 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
     return prompts[weekNumber % prompts.length];
   }, [weekKey]);
 
+  // Daily Heritage Reflection & Craft Fact-Check prompt derived from PALM_LORE & CRAFT_STORIES
+  const factCheckPrompt = useMemo(() => {
+    const prompts = [
+      {
+        badgeEn: 'Oasis Architecture Fact-Check',
+        badgeAr: 'تحقق من عمارة الواحة',
+        statementEn:
+          'Heritage Fact-Check: "In Liwa Oasis, traditional Arish courtyard structures use bound date-palm fronds (jireed) to circulate desert breezes while shading family looms and clay Kharas jars."',
+        statementAr:
+          'مراجعة حقيقة تراثية: «في واحة ليوا، يُبنى العريش التقليدي من جريد النخل ليمرّر النسيم العليل ويظلّل أنوال السدو وجرار الخرس الفخارية.»',
+        options: [
+          {
+            id: 'correct',
+            en: 'Verified True — Arish courtyards cool looms & preserve Liwa dates cleanly',
+            ar: 'صحيح وموثق — العريش يلطّف حرارة النهار ويحفظ أنوال السدو والتمور',
+          },
+          {
+            id: 'false-opt',
+            en: 'Inaccurate — Arish walls were built from coral rock quarried in desert dunes',
+            ar: 'غير دقيق — العريش بُني من صخور المرجان المستخرجة من الكثبان الرملية',
+          },
+        ],
+      },
+      {
+        badgeEn: 'Liwa Harvest Reflection',
+        badgeAr: 'تأمل موسم ليوا',
+        statementEn:
+          'Heritage Fact-Check: "During spring Tadbeer in Al Dhafra, Liwa palm farmers hand-pollinate female blossoms so summer Khalas and Dabbas clusters ripen evenly."',
+        statementAr:
+          'مراجعة حقيقة تراثية: «خلال موسم التدبير في الظفرة، يلقّح مزارعو ليوا النخيل يدوياً في الربيع لتنضج عذوق الخلاص والدباس بالتساوي.»',
+        options: [
+          {
+            id: 'correct',
+            en: 'Verified True — Hand-pollination (Tadbeer) sustains Liwa’s renowned date varieties',
+            ar: 'صحيح وموثق — التلقيح اليدوي (التدبير) أساس جودة تمور ليوا',
+          },
+          {
+            id: 'false-opt',
+            en: 'Inaccurate — Date clusters in Liwa grow wild without seasonal farmer care',
+            ar: 'غير دقيق — عذوق التمر تنمو دون رعاية أو تلقيح موسمي',
+          },
+        ],
+      },
+      {
+        badgeEn: 'Dallah & Hospitality Etiquette',
+        badgeAr: 'أدب الدلة والضيافة',
+        statementEn:
+          'Heritage Fact-Check: "Traditional Emirati Gahwa is brewed fresh with lightly roasted Arabic beans and green cardamom pods in a brass Dallah—serving visitors in the finjaan."',
+        statementAr:
+          'مراجعة حقيقة تراثية: «تُحضّر القهوة الإماراتية في الدلة النحاسية من البن المحمّص والهيل الأخضر وتُقدّم للضيوف في الفنجان.»',
+        options: [
+          {
+            id: 'correct',
+            en: 'Verified True — Cardamom-infused Dallah coffee anchors Al Dhafra Majlis hospitality',
+            ar: 'صحيح وموثق — قهوة الدلة بالهيل ركن أصيل في ضيافة مجالس الظفرة',
+          },
+          {
+            id: 'false-opt',
+            en: 'Inaccurate — Brass Dallah pots are reserved strictly for boiling date dibs syrup',
+            ar: 'غير دقيق — الدلة النحاسية تُستخدم حصراً لغلي دبس التمر فقط',
+          },
+        ],
+      },
+    ];
+    const dayNumber = Number(dayKey.replace(/-/g, '') || '1');
+    return prompts[dayNumber % prompts.length];
+  }, [dayKey]);
+
   const curatedShareTips = useMemo(() => {
     const palmTip = PALM_LORE[0];
     const secondPalmTip = PALM_LORE[1];
@@ -598,14 +803,14 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
         titleEn: palmTip.titleEn,
         titleAr: palmTip.titleAr,
         textEn: `${palmTip.titleEn}: ${palmTip.bodyEn} — Shared via Ramsa Youth (Al Dhafra)`,
-        textAr: `${palmTip.titleAr}: ${palmTip.bodyAr} — عبر شباب رمسة (الظفرة)`,
+        textAr: `${palmTip.titleAr}: ${palmTip.bodyAr} — عبر سفراء الظفرة`,
       },
       {
         id: 'tip-arish',
         titleEn: secondPalmTip.titleEn,
         titleAr: secondPalmTip.titleAr,
         textEn: `${secondPalmTip.titleEn}: ${secondPalmTip.bodyEn} — Shared via Ramsa Youth (Al Dhafra)`,
-        textAr: `${secondPalmTip.titleAr}: ${secondPalmTip.bodyAr} — عبر شباب رمسة (الظفرة)`,
+        textAr: `${secondPalmTip.titleAr}: ${secondPalmTip.bodyAr} — عبر سفراء الظفرة`,
       },
       {
         id: 'tip-souq',
@@ -624,7 +829,30 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
     ];
   }, []);
 
-  const activeShareTip = curatedShareTips[selectedTipIndex] ?? curatedShareTips[0];
+  const tipStarterPrefixes = useMemo(
+    () =>
+      curatedShareTips.flatMap((tip) => [
+        `${tip.titleEn}: `,
+        `${tip.titleAr}: `,
+      ]),
+    [curatedShareTips]
+  );
+
+  const handleSelectTipTopicChip = (idx: number) => {
+    onPlayClick();
+    setSelectedTipIndex(idx);
+    setTipFormError(null);
+    const chosen = curatedShareTips[idx];
+    if (!chosen) return;
+    const starter = isAr ? `${chosen.titleAr}: ` : `${chosen.titleEn}: `;
+    const trimmed = verifiedTipText.trim();
+    if (
+      !trimmed ||
+      tipStarterPrefixes.some((prefix) => prefix.trim() === trimmed)
+    ) {
+      setVerifiedTipText(starter);
+    }
+  };
 
   const handleCreateProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -687,6 +915,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
         pin: cleanedPin,
       });
       setCurrentAmbassador(result.ambassador);
+      setDeletedNotice(null);
       setDisplayName('');
       setEmailInput('');
       setPinInput('');
@@ -752,6 +981,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
         pin: cleanedPin,
       });
       setCurrentAmbassador(result.ambassador);
+      setDeletedNotice(null);
       setLoginIdInput('');
       setLoginPinInput('');
       onPlayConfirm();
@@ -766,6 +996,119 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
     setCurrentAmbassador(null);
     setAuthError(null);
     setTaskBannerMessage(null);
+    setVerifiedTipText('');
+    setTipFormError(null);
+    setTipFormSuccess(null);
+    setRouteGuideText('');
+    setRouteGuideError(null);
+    setRouteGuideSuccess(null);
+    setRedemptionError(null);
+    setRedemptionSuccess(null);
+    setCertificateError(null);
+    setCertificateSuccess(null);
+    setDeleteModalOpen(false);
+    setDeleteConfirmIdentifier('');
+    setDeleteConfirmPin('');
+    setDeleteAccountError(null);
+  };
+
+  const handleOpenDeleteModal = () => {
+    onPlayClick();
+    setDeleteConfirmIdentifier('');
+    setDeleteConfirmPin('');
+    setDeleteAccountError(null);
+    setDeleteModalOpen(true);
+  };
+
+  const handleConfirmDeleteAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!liveSignedInAmbassador || deletingAccount) return;
+    onPlayClick();
+    setDeleteAccountError(null);
+
+    const cleanedIdentifier = deleteConfirmIdentifier.trim();
+    const cleanedPin = normalizeNumericPin(deleteConfirmPin);
+    if (!cleanedIdentifier || !/^\d{4}$/.test(cleanedPin)) {
+      setDeleteAccountError(
+        isAr
+          ? 'يرجى إدخال معرف السفير (أو اسم العرض) والرمز السري المكوّن من ٤ أرقام.'
+          : 'Please enter your Ambassador ID (or Display Name) and your 4-digit PIN.'
+      );
+      return;
+    }
+
+    setDeletingAccount(true);
+    try {
+      const targetId = liveSignedInAmbassador.ambassadorId;
+      const savedSession = loadYouthAmbassadorSession();
+      const res = await deleteYouthAmbassadorInFirestore({
+        docId: liveSignedInAmbassador.docId,
+        ambassadorId: targetId,
+        displayName: liveSignedInAmbassador.displayName,
+        sessionPin: liveSignedInAmbassador.pin || savedSession?.pin || '',
+        confirmIdentifier: cleanedIdentifier,
+        confirmPin: cleanedPin,
+      });
+
+      if (!res.ok) {
+        if (res.reason !== 'invalid-credentials') {
+          console.error('Account deletion failed:', res.reason, res.errorMessage ?? '');
+        }
+        setDeleteAccountError(
+          res.reason === 'invalid-credentials'
+            ? isAr
+              ? 'معرف السفير / الاسم أو الرمز السري غير مطابق. لم يتم حذف الحساب.'
+              : 'Ambassador ID / Display Name or 4-digit PIN did not match. Account was not deleted.'
+            : isAr
+              ? 'تعذر حذف الحساب الآن. حاول مجدداً.'
+              : 'Unable to delete your account right now. Please try again.'
+        );
+        return;
+      }
+
+      clearYouthAmbassadorSession();
+      setLeaderboard((prev) => prev.filter((item) => item.ambassadorId !== targetId));
+      if (typeof res.registeredAmbassadors === 'number') {
+        setRegisteredAmbassadorsCount(res.registeredAmbassadors);
+      } else {
+        setRegisteredAmbassadorsCount((prev) =>
+          typeof prev === 'number' ? Math.max(0, prev - 1) : prev
+        );
+      }
+      setCurrentAmbassador(null);
+      setDeleteModalOpen(false);
+      setDeleteConfirmIdentifier('');
+      setDeleteConfirmPin('');
+      setRedemptions([]);
+      setCertificateRequests([]);
+      setRedemptionError(null);
+      setRedemptionSuccess(null);
+      setCertificateError(null);
+      setCertificateSuccess(null);
+      setTaskBannerMessage(null);
+      setVerifiedTipText('');
+      setTipFormError(null);
+      setTipFormSuccess(null);
+      setRouteGuideText('');
+      setRouteGuideError(null);
+      setRouteGuideSuccess(null);
+      setDeletedNotice(
+        isAr
+          ? 'تم حذف حساب السفير نهائياً وإزالته من لوحة الشرف وتسجيل الخروج بنجاح.'
+          : 'Your Youth Ambassador account, coin balance, and unredeemed progress have been permanently deleted and signed out.'
+      );
+      onPlayConfirm();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error('Unexpected error during Youth Ambassador account deletion:', msg, err);
+      setDeleteAccountError(
+        isAr
+          ? 'تعذر حذف الحساب الآن. حاول مجدداً.'
+          : 'Unable to delete your account right now. Please try again.'
+      );
+    } finally {
+      setDeletingAccount(false);
+    }
   };
 
   const handleCopyAmbassadorId = async () => {
@@ -780,21 +1123,10 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
     }
   };
 
-  const handleToggleDiscoveryCraft = (craftId: CraftId) => {
-    onPlayClick();
-    setCheckedDiscoveryCrafts((prev) => {
-      if (prev.includes(craftId)) {
-        return prev.filter((id) => id !== craftId);
-      }
-      if (prev.length >= 3) {
-        return [...prev.slice(1), craftId];
-      }
-      return [...prev, craftId];
-    });
-  };
-
   const handleSelectVerifyOption = (optionId: string) => {
+    if (!liveSignedInAmbassador || isVerifyClaimed || selectedVerifyAnswer !== null) return;
     onPlayClick();
+    saveYouthQuizAttempt(liveSignedInAmbassador.ambassadorId, weekKey, optionId);
     setSelectedVerifyAnswer(optionId);
     if (optionId === 'correct') {
       setVerifyFeedback('correct');
@@ -802,19 +1134,6 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
     } else {
       setVerifyFeedback('wrong');
     }
-  };
-
-  const handleCopyVerifiedTip = async () => {
-    onPlayClick();
-    const shareText = isAr ? activeShareTip.textAr : activeShareTip.textEn;
-    try {
-      await navigator.clipboard?.writeText(shareText);
-    } catch {
-      // Allow fallback acknowledgement when clipboard API is restricted
-    }
-    setCopiedTip(true);
-    setHasCopiedTipForTask(true);
-    window.setTimeout(() => setCopiedTip(false), 2000);
   };
 
   const handleClaimTask = async (cycleKey: string, coinReward: number, label: string) => {
@@ -859,38 +1178,42 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
     }
   };
 
+  const handleSelectFactOption = (optionId: string) => {
+    if (!liveSignedInAmbassador || isFactCheckClaimed || selectedFactAnswer !== null) return;
+    onPlayClick();
+    saveYouthFactCheckAttempt(liveSignedInAmbassador.ambassadorId, dayKey, optionId);
+    setSelectedFactAnswer(optionId);
+    if (optionId === 'correct') {
+      setFactFeedback('correct');
+      onPlayConfirm();
+    } else {
+      setFactFeedback('wrong');
+    }
+  };
+
   const claimedCycles = liveSignedInAmbassador?.claimedTaskCycles ?? {};
   const isDiscoveryClaimed = Boolean(claimedCycles[discoveryCycleKey]);
   const isVerifyClaimed = Boolean(claimedCycles[verifyCycleKey]);
+  const isFactCheckClaimed = Boolean(claimedCycles[factCheckCycleKey]);
 
-  const isTipPendingToday = useMemo(() => {
-    if (!liveSignedInAmbassador) return false;
-    return youthSubmissions.some(
-      (s) =>
-        s.ambassadorId === liveSignedInAmbassador.ambassadorId &&
-        s.cycleKey === tipCycleKey &&
-        (s.status === 'pending_review' || s.status === 'pending' || s.status === 'flagged')
-    );
-  }, [liveSignedInAmbassador, youthSubmissions, tipCycleKey]);
-
-  const isTipClaimed = useMemo(() => {
-    if (claimedCycles[tipCycleKey]) return true;
-    if (!liveSignedInAmbassador) return false;
-    return youthSubmissions.some(
-      (s) =>
-        s.ambassadorId === liveSignedInAmbassador.ambassadorId &&
-        s.cycleKey === tipCycleKey &&
-        s.status === 'approved'
-    );
-  }, [claimedCycles, tipCycleKey, liveSignedInAmbassador, youthSubmissions]);
-
-  const weeklySubmissionCount =
+  const weeklyTipCount =
     liveSignedInAmbassador?.weeklySubmissions?.[weekKey] ?? 0;
-  const remainingWeeklySubmissions = Math.max(
+  const remainingWeeklyTips = Math.max(
     0,
-    MAX_WEEKLY_YOUTH_SUBMISSIONS - weeklySubmissionCount
+    MAX_WEEKLY_YOUTH_SUBMISSIONS - weeklyTipCount
   );
-  const weeklyLimitReached = weeklySubmissionCount >= MAX_WEEKLY_YOUTH_SUBMISSIONS;
+  const weeklyTipLimitReached = weeklyTipCount >= MAX_WEEKLY_YOUTH_SUBMISSIONS;
+
+  const pendingTipCountThisWeek = useMemo(() => {
+    if (!liveSignedInAmbassador) return 0;
+    return youthSubmissions.filter(
+      (s) =>
+        s.ambassadorId === liveSignedInAmbassador.ambassadorId &&
+        s.submissionType === 'verified-tip' &&
+        s.weekKey === weekKey &&
+        (s.status === 'pending_review' || s.status === 'pending' || s.status === 'flagged')
+    ).length;
+  }, [liveSignedInAmbassador, youthSubmissions, weekKey]);
 
   const activeVisitorRequests = useMemo(
     () => youthRequests.filter((req) => req.status === 'open' || req.status === 'answered'),
@@ -967,15 +1290,6 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
     setContributionError(null);
     setContributionSuccess(null);
 
-    if (weeklyLimitReached) {
-      setContributionError(
-        isAr
-          ? `وصلت للحد الأسبوعي (${MAX_WEEKLY_YOUTH_SUBMISSIONS} مشاركات في الأسبوع). يمكنك الإرسال مجدداً الأسبوع القادم.`
-          : `You have reached this week's limit (${MAX_WEEKLY_YOUTH_SUBMISSIONS} submissions/week). Check back next week!`
-      );
-      return;
-    }
-
     if (submissionMode === 'request-response' && !selectedVisitorRequest) {
       setContributionError(
         isAr
@@ -1009,19 +1323,11 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
       });
 
       if (!res.ok) {
-        if (res.reason === 'weekly-limit-reached') {
-          setContributionError(
-            isAr
-              ? `وصلت للحد الأسبوعي (${MAX_WEEKLY_YOUTH_SUBMISSIONS}/${MAX_WEEKLY_YOUTH_SUBMISSIONS} لهذا الأسبوع).`
-              : `Weekly cap reached (${MAX_WEEKLY_YOUTH_SUBMISSIONS}/${MAX_WEEKLY_YOUTH_SUBMISSIONS} submissions for ${weekKey}).`
-          );
-        } else {
-          setContributionError(
-            isAr
-              ? 'تعذر إرسال المشاركة الآن. يرجى المحاولة مجدداً.'
-              : 'Unable to submit your heritage contribution right now. Please try again.'
-          );
-        }
+        setContributionError(
+          isAr
+            ? 'تعذر إرسال المشاركة الآن. يرجى المحاولة مجدداً.'
+            : 'Unable to submit your heritage contribution right now. Please try again.'
+        );
         return;
       }
 
@@ -1115,48 +1421,49 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
     }
   };
 
-  const handleSubmitVerifiedTipForModeration = async () => {
-    if (
-      !liveSignedInAmbassador ||
-      claimingCycleKey ||
-      isTipClaimed ||
-      isTipPendingToday
-    ) {
+  const handleSubmitVerifiedTipForModeration = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!liveSignedInAmbassador || claimingCycleKey) {
       return;
     }
     onPlayClick();
     setTaskBannerMessage(null);
+    setTipFormError(null);
+    setTipFormSuccess(null);
 
-    if (weeklyLimitReached) {
-      setTaskBannerMessage(
-        isAr
-          ? `وصلت للحد الأسبوعي (${MAX_WEEKLY_YOUTH_SUBMISSIONS}/${MAX_WEEKLY_YOUTH_SUBMISSIONS}) لهذا الأسبوع (${weekKey}).`
-          : `Weekly limit reached (${MAX_WEEKLY_YOUTH_SUBMISSIONS}/${MAX_WEEKLY_YOUTH_SUBMISSIONS} submissions for ${weekKey}).`
-      );
+    if (weeklyTipLimitReached) {
+      const limitMsg = isAr
+        ? `وصلت للحد الأسبوعي (${MAX_WEEKLY_YOUTH_SUBMISSIONS}/${MAX_WEEKLY_YOUTH_SUBMISSIONS}) لنصائح المسار والتراث هذا الأسبوع (${weekKey}). يفتح مجدداً الأسبوع القادم.`
+        : `Weekly limit reached (${MAX_WEEKLY_YOUTH_SUBMISSIONS}/${MAX_WEEKLY_YOUTH_SUBMISSIONS}) for Verified Tips this week (${weekKey}). Unlocks next week.`;
+      setTipFormError(limitMsg);
+      return;
+    }
+
+    const validation = validateStructuredYouthText(verifiedTipText, 240, 30);
+    if (!validation.ok) {
+      setTipFormError(isAr ? validation.reasonAr : validation.reasonEn);
       return;
     }
 
     setClaimingCycleKey(tipCycleKey);
     try {
-      const tipText = isAr ? activeShareTip.textAr : activeShareTip.textEn;
       const res = await submitYouthContributionInFirestore({
         ambassadorId: liveSignedInAmbassador.ambassadorId,
         submissionType: 'verified-tip',
-        cycleKey: tipCycleKey,
-        responseText: tipText,
+        responseText: validation.cleanText,
         weekKey,
         coinReward: 50,
       });
 
       if (!res.ok) {
         if (res.reason === 'weekly-limit-reached') {
-          setTaskBannerMessage(
+          setTipFormError(
             isAr
               ? `وصلت للحد الأسبوعي (${MAX_WEEKLY_YOUTH_SUBMISSIONS}/${MAX_WEEKLY_YOUTH_SUBMISSIONS} مشاركات في الأسبوع).`
               : `Weekly cap reached (${MAX_WEEKLY_YOUTH_SUBMISSIONS}/${MAX_WEEKLY_YOUTH_SUBMISSIONS} submissions/week).`
           );
         } else {
-          setTaskBannerMessage(
+          setTipFormError(
             isAr
               ? 'تعذر إرسال المعلومة للمراجعة الآن. حاول مجدداً.'
               : 'Unable to submit this verified tip for review right now. Please try again.'
@@ -1166,14 +1473,159 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
       }
 
       setCurrentAmbassador(res.ambassador);
+      setVerifiedTipText('');
       onPlayConfirm();
-      setTaskBannerMessage(
-        isAr
-          ? 'تم إرسال المعلومة الموثقة إلى قائمة المراجعة الإشرافية! ستُضاف +50 عملة رمسة فور اعتماد المشرف.'
-          : 'Submitted to the Moderator Queue! +50 Ramsa Coins will be awarded upon moderator approval.'
-      );
+      const successMsg = isAr
+        ? 'تم إرسال نصيحتك إلى قائمة المراجعة الإشرافية! ستُضاف +50 عملة رمسة فور اعتماد المشرف.'
+        : 'Submitted to the Moderator Queue! +50 Ramsa Coins will be awarded upon moderator approval.';
+      setTipFormSuccess(successMsg);
+      setTaskBannerMessage(successMsg);
     } finally {
       setClaimingCycleKey(null);
+    }
+  };
+
+  const handleRedeemVolunteeringHours = async () => {
+    if (!liveSignedInAmbassador || redeemingOptionId) return;
+    onPlayClick();
+    setRedemptionError(null);
+    setRedemptionSuccess(null);
+
+    if (liveSignedInAmbassador.coins < YOUTH_VOLUNTEERING_COIN_COST) {
+      setRedemptionError(
+        isAr
+          ? `رصيدك الحالي غير كافٍ. تحتاج إلى ${YOUTH_VOLUNTEERING_COIN_COST.toLocaleString()} عملة رمسة.`
+          : `You need ${YOUTH_VOLUNTEERING_COIN_COST.toLocaleString()} Ramsa Coins to redeem 1 Verified Volunteering Hour.`
+      );
+      return;
+    }
+
+    setRedeemingOptionId('vol-1hr');
+    try {
+      const res = await redeemYouthVolunteeringHoursInFirestore({
+        ambassadorId: liveSignedInAmbassador.ambassadorId,
+        coinsCost: YOUTH_VOLUNTEERING_COIN_COST,
+        hoursToCredit: 1,
+        rewardTitle: isAr ? 'ساعة تطوع معتمدة (١ ساعة)' : '1 Verified Volunteering Hour',
+      });
+
+      if (!res.ok) {
+        setRedemptionError(
+          res.reason === 'insufficient-coins'
+            ? isAr
+              ? 'رصيد عملات رمسة غير كافٍ.'
+              : 'Insufficient Ramsa Coins balance.'
+            : isAr
+              ? 'تعذر تسجيل استبدال ساعة التطوع الآن. حاول مجدداً.'
+              : 'Unable to redeem volunteering hour right now. Please try again.'
+        );
+        return;
+      }
+
+      setCurrentAmbassador(res.ambassador);
+      onPlayConfirm();
+      setRedemptionSuccess(
+        isAr
+          ? `تم خصم ${YOUTH_VOLUNTEERING_COIN_COST.toLocaleString()} عملة وإضافة +1 ساعة تطوع معتمدة إلى ملفك!`
+          : `Deducted ${YOUTH_VOLUNTEERING_COIN_COST.toLocaleString()} Ramsa Coins and logged +1 Verified Volunteering Hour to your profile!`
+      );
+    } finally {
+      setRedeemingOptionId(null);
+    }
+  };
+
+  const handleSubmitRouteGuideForModeration = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!liveSignedInAmbassador || claimingCycleKey) return;
+    onPlayClick();
+    setTaskBannerMessage(null);
+    setRouteGuideError(null);
+    setRouteGuideSuccess(null);
+
+    const validation = validateStructuredYouthText(routeGuideText, 240, 25);
+    if (!validation.ok) {
+      setRouteGuideError(isAr ? validation.reasonAr : validation.reasonEn);
+      return;
+    }
+
+    const stopMeta =
+      REGIONAL_DESTINATIONS.find((d) => d.id === selectedGuideStopId) ?? REGIONAL_DESTINATIONS[0];
+    setClaimingCycleKey(routeGuideCycleKey);
+    try {
+      const res = await submitYouthContributionInFirestore({
+        ambassadorId: liveSignedInAmbassador.ambassadorId,
+        submissionType: 'heritage-contribution',
+        requestExcerpt: stopMeta
+          ? isAr
+            ? `إرشاد مسار: ${stopMeta.arabicTitle}`
+            : `Route Guide: ${stopMeta.title}`
+          : undefined,
+        responseText: validation.cleanText,
+        weekKey,
+        coinReward: 80,
+      });
+
+      if (!res.ok) {
+        setRouteGuideError(
+          isAr
+            ? 'تعذر إرسال إرشاد المسار للمراجعة الآن. حاول مجدداً.'
+            : 'Unable to submit this visitor guide for review right now. Please try again.'
+        );
+        return;
+      }
+
+      setCurrentAmbassador(res.ambassador);
+      setRouteGuideText('');
+      onPlayConfirm();
+      const successMsg = isAr
+        ? 'تم إرسال إرشاد المسار للمراجعة الإشرافية! ستُضاف +80 عملة رمسة فور اعتماد المشرف.'
+        : 'Visitor orientation guide sent to the Moderator Queue! +80 Ramsa Coins will be awarded upon approval.';
+      setRouteGuideSuccess(successMsg);
+      setTaskBannerMessage(successMsg);
+    } finally {
+      setClaimingCycleKey(null);
+    }
+  };
+
+  const handleRequestVolunteeringCertificate = async () => {
+    if (!liveSignedInAmbassador || requestingCertificate) return;
+    onPlayClick();
+    setCertificateError(null);
+    setCertificateSuccess(null);
+
+    const hours = liveSignedInAmbassador.volunteeringHours ?? 0;
+    if (hours < YOUTH_CERTIFICATE_MIN_HOURS) {
+      setCertificateError(
+        isAr
+          ? `تحتاج إلى ${YOUTH_CERTIFICATE_MIN_HOURS} ساعات تطوع معتمدة على الأقل قبل طلب الشهادة (رصيدك الحالي: ${hours}).`
+          : `You need at least ${YOUTH_CERTIFICATE_MIN_HOURS} Verified Volunteering Hours stored on your profile to request a certificate (currently ${hours} hrs).`
+      );
+      return;
+    }
+
+    setRequestingCertificate(true);
+    try {
+      const res = await requestYouthCertificateInFirestore({
+        ambassadorId: liveSignedInAmbassador.ambassadorId,
+      });
+
+      if (!res.ok) {
+        setCertificateError(
+          res.reason === 'insufficient-hours'
+            ? isAr
+              ? `تحتاج إلى ${YOUTH_CERTIFICATE_MIN_HOURS} ساعات تطوع معتمدة على الأقل قبل طلب الشهادة.`
+              : `At least ${YOUTH_CERTIFICATE_MIN_HOURS} Verified Volunteering Hours are required before requesting a certificate.`
+            : isAr
+              ? 'تعذر إرسال طلب شهادة التطوع حالياً. حاول مجدداً.'
+              : 'Unable to submit your volunteering certificate request right now. Please try again.'
+        );
+        return;
+      }
+
+      setCertificateSuccess(res.request);
+      onPlayConfirm();
+    } finally {
+      setRequestingCertificate(false);
     }
   };
 
@@ -1191,7 +1643,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
         setModeratorActionMessage(
           action === 'approve'
             ? isAr
-              ? 'تم اعتماد سؤال الزائر ونشره لسفراء شباب رمسة.'
+              ? 'تم اعتماد سؤال الزائر ونشره لسفراء التراث.'
               : 'Visitor question approved and published.'
             : action === 'dismiss-flag'
               ? isAr
@@ -1207,88 +1659,117 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
     }
   };
 
+  const displayAmbassadorCount =
+    registeredAmbassadorsCount !== null ? registeredAmbassadorsCount : leaderboard.length;
+
   return (
-    <section
-      aria-label={isAr ? 'شباب رمسة' : 'Ramsa Youth'}
-      className="max-w-5xl mx-auto px-4 sm:px-6 pt-5 pb-12 space-y-6"
+    <div
+      aria-label={isAr ? 'سفراء تراث الظفرة' : 'Ramsa Youth'}
+      className="space-y-8 pb-24"
     >
       {/* Top Header Banner */}
       <ScrollReveal>
-        <div className="relative overflow-hidden rounded-2xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] shadow-sm">
-          <div className="relative p-5 sm:p-7">
-            <DatePalmAccent className="hidden sm:block absolute top-3 end-4 w-16 h-16 opacity-60 pointer-events-none" />
+        <section
+          aria-labelledby="ramsa-youth-heading"
+          className="print:hidden animate-hero-enter relative rounded-2xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] overflow-hidden"
+        >
+          <DatePalmAccent className="hidden sm:block absolute top-1 right-2 w-32 h-32 opacity-40 pointer-events-none" flip />
 
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-              <div className="min-w-0 space-y-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#6e262c]/10 dark:bg-[#E2858D]/15 text-[#6e262c] dark:text-[#F4A6AD] text-[11px] font-bold uppercase tracking-[0.14em]">
-                    <Handshake className="w-3.5 h-3.5 shrink-0" />
-                    <span>{isAr ? 'شباب رمسة · الظفرة' : 'RAMSA YOUTH · شباب رمسة'}</span>
-                  </span>
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#1E4632]/10 dark:bg-[#7CD4A6]/12 text-[#1E4632] dark:text-[#7CD4A6] text-[11px] font-semibold">
-                    <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                    <span>
-                      {isAr
-                        ? `${leaderboard.length} سفير مسجل`
-                        : `${leaderboard.length} Registered ${leaderboard.length === 1 ? 'Ambassador' : 'Ambassadors'}`}
-                    </span>
-                  </span>
-                </div>
-
-                <h1
-                  className={
-                    isAr
-                      ? 'font-arabic text-xl sm:text-[1.65rem] font-bold text-[#6e262c] dark:text-[#F4A6AD] leading-tight'
-                      : 'font-serif text-2xl sm:text-3xl font-bold text-[#6e262c] dark:text-[#F4A6AD] leading-tight'
-                  }
-                >
-                  {isAr ? (
-                    'شباب رمسة — سفراء تراث الظفرة'
-                  ) : (
-                    <>
-                      <span>Ramsa Youth</span>
-                      <span aria-hidden="true" className="mx-2 opacity-60">
-                        ·
-                      </span>
-                      <span
-                        lang="ar"
-                        className="font-arabic text-[0.76em] font-semibold inline-block align-baseline"
-                        style={{ fontFamily: "'Readex Pro', sans-serif" }}
-                      >
-                        شباب رمسة
-                      </span>
-                    </>
-                  )}
-                </h1>
-
-                <p className="text-xs sm:text-sm text-[#57534E] dark:text-[#CBD5E1] max-w-2xl leading-relaxed">
-                  {isAr
-                    ? 'انضم إلى سفراء تراث الظفرة الشباب، وأنجز مهام السوق الأسبوعية الموجهة لكسب عملات رمسة التراثية والتقدم في لوحة شرف الشهر.'
-                    : 'Create your Al Dhafra Youth Ambassador pass, complete guided heritage challenges without open posting, collect octagonal Ramsa Coins, and climb the live monthly leaderboard.'}
-                </p>
-              </div>
-
-              <button
-                type="button"
-                onClick={onBackToVisitor}
-                className="ramsa-btn-tactile self-start sm:self-center shrink-0 min-h-[42px] px-4 py-2 rounded-xl border border-[#E6E2DC] dark:border-[#2C3A4A] bg-[#FAF9F6] dark:bg-[#0E151D] hover:border-[#6e262c] dark:hover:border-[#E2858D] text-xs font-semibold text-[#1C1917] dark:text-[#F4F1EA] inline-flex items-center gap-2 transition-colors cursor-pointer"
+          <div className="relative p-5 sm:p-8 flex flex-col md:flex-row md:items-end justify-between gap-5">
+            <div className="space-y-2 max-w-2xl">
+              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#9C6631] dark:text-[#D4A36A]">
+                {isAr ? 'سفراء التراث · الظفرة' : 'RAMSA YOUTH · HERITAGE AMBASSADORS'}
+              </p>
+              <h1
+                id="ramsa-youth-heading"
+                className="font-editorial text-3xl sm:text-4xl font-bold text-[#7A1C24] dark:text-[#E2858D] [text-wrap:balance]"
               >
-                {isAr ? (
-                  <ArrowRight className="w-4 h-4 shrink-0" />
-                ) : (
-                  <ArrowLeft className="w-4 h-4 shrink-0" />
-                )}
-                <span>{isAr ? 'العودة لتجربة الزائر' : 'Back to Visitor View'}</span>
-              </button>
+                {isAr ? 'سفراء تراث الظفرة' : 'Ramsa Youth Ambassadors'}
+              </h1>
+              <p className="text-sm sm:text-base text-[#57534E] dark:text-[#9BA8B5] leading-relaxed">
+                {isAr
+                  ? 'انضم إلى سفراء تراث الظفرة، وأنجز مهام السوق الأسبوعية الموجهة لكسب عملات رمسة التراثية والتقدم في لوحة شرف الشهر.'
+                  : 'Create your Al Dhafra Youth Ambassador pass, complete guided heritage challenges without open posting, collect octagonal Ramsa Coins, and climb the live monthly leaderboard.'}
+              </p>
+              <p className="text-xs font-semibold text-[#1E4632] dark:text-[#7CD4A6] tabular-nums pt-0.5 flex items-center gap-1.5">
+                <ShieldCheck className="w-4 h-4 shrink-0" />
+                <span>
+                  {isAr
+                    ? `${displayAmbassadorCount} سفير مسجل معتمد من فريق رمسة`
+                    : `${displayAmbassadorCount} registered ${displayAmbassadorCount === 1 ? 'ambassador' : 'ambassadors'} reviewed by Ramsa`}
+                </span>
+              </p>
             </div>
+
+            <button
+              type="button"
+              onClick={onBackToVisitor}
+              className="ramsa-btn-tactile min-h-[46px] px-5 py-2.5 rounded-xl bg-[#1E4632] dark:bg-[#266346] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 hover:opacity-95 whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
+            >
+              {isAr ? <ArrowRight className="w-4 h-4 shrink-0" /> : <ArrowLeft className="w-4 h-4 shrink-0" />}
+              <span>{isAr ? 'العودة لتجربة الزائر' : 'Back to Visitor View'}</span>
+            </button>
           </div>
 
-          <SaduTrimDivider compact animate={false} />
-        </div>
+          <SaduTrimDivider compact />
+        </section>
+      </ScrollReveal>
+
+      {/* Quick-Jump Section Navigation Bar */}
+      <ScrollReveal className="print:hidden">
+        <nav
+          aria-label={isAr ? 'التنقل السريع بين الأقسام' : 'Quick Jump Navigation'}
+          className="rounded-2xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] shadow-sm p-3 sm:p-4"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            {[
+              { id: 'ambassador-pass-section', labelEn: 'Ambassador Pass', labelAr: 'جواز السفير' },
+              { id: 'weekly-tasks-section', labelEn: 'Weekly & Daily Tasks', labelAr: 'المهام اليومية والأسبوعية' },
+              { id: 'souq-help-section', labelEn: 'Souq Help & Heritage Guides', labelAr: 'إرشاد السوق وتوجيه الحرف' },
+              { id: 'your-submissions-section', labelEn: 'Your Submissions', labelAr: 'مشاركاتك وإرشاداتك' },
+              { id: 'volunteering-section', labelEn: 'Volunteering & Certificate', labelAr: 'ساعات التطوع والشهادة' },
+              { id: 'perks-roadmap-section', labelEn: 'Partner Perks Roadmap', labelAr: 'خارطة مكافآت الشركاء' },
+              { id: 'leaderboard-section', labelEn: 'Leaderboard', labelAr: 'لوحة الشرف' },
+            ].map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  onPlayClick();
+                  const el = document.getElementById(item.id);
+                  if (el) {
+                    el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  }
+                }}
+                className="ramsa-btn-tactile px-3.5 py-2 rounded-xl bg-[#FAF9F6] dark:bg-[#0E151D] border border-[#E6E2DC] dark:border-[#2C3A4A] hover:border-[#7A1C24] dark:hover:border-[#E2858D] text-xs font-semibold text-[#1C1917] dark:text-[#F4F1EA] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <span>{isAr ? item.labelAr : item.labelEn}</span>
+              </button>
+            ))}
+          </div>
+        </nav>
       </ScrollReveal>
 
       {/* Ambassador Onboarding OR Signed-In Ambassador Card */}
-      <ScrollReveal>
+      <div id="ambassador-pass-section" className="scroll-mt-24">
+        <ScrollReveal>
+        {deletedNotice && !liveSignedInAmbassador && (
+          <div className="mb-4 rounded-xl bg-[#FAF9F6] dark:bg-[#0E151D] border border-[#9C6631]/45 px-4 py-3 text-xs font-semibold text-[#1C1917] dark:text-[#F4F1EA] flex items-center justify-between gap-3">
+            <span className="flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-[#1E4632] dark:text-[#7CD4A6] shrink-0" />
+              <span>{deletedNotice}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setDeletedNotice(null)}
+              aria-label={isAr ? 'إغلاق الإشعار' : 'Dismiss notice'}
+              className="p-1 text-[#57534E] hover:text-[#1C1917] dark:text-[#9BA8B5] dark:hover:text-white cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
         {sessionRestoring ? (
           <div className="rounded-2xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] p-6 sm:p-8 flex items-center justify-center gap-3 text-sm text-[#57534E] dark:text-[#CBD5E1]">
             <Loader2 className="w-5 h-5 animate-spin text-[#6e262c] dark:text-[#E2858D]" />
@@ -1297,15 +1778,15 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
         ) : !liveSignedInAmbassador ? (
           <div className="rounded-2xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] shadow-sm overflow-hidden">
             {/* Mode Switch Header */}
-            <div className="p-4 sm:p-6 border-b border-[#E6E2DC] dark:border-[#24313F] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-[#FAF9F6] dark:bg-[#0F1720]">
-              <div className="min-w-0">
-                <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#9C6631] dark:text-[#D4A36A]">
-                  {isAr ? 'جواز سفير رمسة' : 'AMBASSADOR PASS · PROFILE & CROSS-DEVICE SIGN-IN'}
+            <div className="p-5 sm:p-6 border-b border-[#E6E2DC] dark:border-[#24313F] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-[#FAF9F6] dark:bg-[#0F1720]">
+              <div className="min-w-0 space-y-1">
+                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#9C6631] dark:text-[#D4A36A]">
+                  {isAr ? 'جواز سفير التراث · تسجيل ودخول' : 'AMBASSADOR PASS · PROFILE & CROSS-DEVICE SIGN-IN'}
                 </p>
-                <h2 className="font-serif text-lg sm:text-xl font-bold text-[#1C1917] dark:text-[#F4F1EA]">
+                <h2 className="font-editorial text-xl sm:text-2xl font-bold text-[#7A1C24] dark:text-[#E2858D] mt-0.5">
                   {authMode === 'create'
                     ? isAr
-                      ? 'أنشئ ملف سفير شباب رمسة'
+                      ? 'أنشئ ملف سفير التراث'
                       : 'Create Your Youth Ambassador Profile'
                     : isAr
                       ? 'سجّل الدخول بمعرف السفير والرمز السري'
@@ -1321,9 +1802,9 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                     setAuthMode('create');
                     setAuthError(null);
                   }}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
                     authMode === 'create'
-                      ? 'bg-[#6e262c] text-white shadow-xs'
+                      ? 'bg-[#7A1C24] text-white shadow-xs'
                       : 'text-[#57534E] dark:text-[#CBD5E1] hover:text-[#1C1917] dark:hover:text-white'
                   }`}
                 >
@@ -1337,9 +1818,9 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                     setAuthMode('login');
                     setAuthError(null);
                   }}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
                     authMode === 'login'
-                      ? 'bg-[#6e262c] text-white shadow-xs'
+                      ? 'bg-[#7A1C24] text-white shadow-xs'
                       : 'text-[#57534E] dark:text-[#CBD5E1] hover:text-[#1C1917] dark:hover:text-white'
                   }`}
                 >
@@ -1489,7 +1970,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                   <button
                     type="submit"
                     disabled={submittingAuth}
-                    className="ramsa-btn-tactile shrink-0 min-h-[44px] px-5 py-2.5 rounded-xl bg-[#6e262c] hover:bg-[#5c1e24] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+                    className="ramsa-btn-tactile shrink-0 min-h-[44px] px-5 py-2.5 rounded-xl bg-[#7A1C24] dark:bg-[#9C323D] hover:bg-[#5c1e24] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer shadow-xs"
                   >
                     {submittingAuth ? (
                       <Loader2 className="w-4 h-4 animate-spin shrink-0" />
@@ -1525,7 +2006,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                       value={loginIdInput}
                       onChange={(e) => setLoginIdInput(e.target.value.toUpperCase())}
                       placeholder="RY-4821"
-                      className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-[#E6E2DC] dark:border-[#2C3A4A] bg-[#FAF9F6] dark:bg-[#0E151D] text-sm font-mono uppercase text-[#1C1917] dark:text-[#F4F1EA] focus:outline-none focus:border-[#6e262c] dark:focus:border-[#E2858D]"
+                      className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-[#E6E2DC] dark:border-[#2C3A4A] bg-[#FAF9F6] dark:bg-[#0E151D] text-sm font-mono uppercase text-[#1C1917] dark:text-[#F4F1EA] focus:outline-none focus:border-[#7A1C24] dark:focus:border-[#E2858D]"
                       required
                     />
                   </div>
@@ -1543,9 +2024,9 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                       pattern="\d{4}"
                       maxLength={4}
                       value={loginPinInput}
-                      onChange={(e) => setLoginPinInput(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                      onChange={(e) => setLoginPinInput(normalizeNumericPin(e.target.value))}
                       placeholder="••••"
-                      className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-[#E6E2DC] dark:border-[#2C3A4A] bg-[#FAF9F6] dark:bg-[#0E151D] text-sm tracking-[0.3em] text-[#1C1917] dark:text-[#F4F1EA] focus:outline-none focus:border-[#6e262c] dark:focus:border-[#E2858D]"
+                      className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-[#E6E2DC] dark:border-[#2C3A4A] bg-[#FAF9F6] dark:bg-[#0E151D] text-sm tracking-[0.3em] text-[#1C1917] dark:text-[#F4F1EA] focus:outline-none focus:border-[#7A1C24] dark:focus:border-[#E2858D]"
                       required
                     />
                   </div>
@@ -1569,7 +2050,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                   <button
                     type="submit"
                     disabled={submittingAuth}
-                    className="ramsa-btn-tactile shrink-0 min-h-[44px] px-5 py-2.5 rounded-xl bg-[#1E4632] dark:bg-[#266346] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+                    className="ramsa-btn-tactile shrink-0 min-h-[44px] px-5 py-2.5 rounded-xl bg-[#1E4632] dark:bg-[#266346] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer shadow-xs"
                   >
                     {submittingAuth ? (
                       <Loader2 className="w-4 h-4 animate-spin shrink-0" />
@@ -1619,7 +2100,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                         </span>
                       </div>
 
-                      <h2 className="font-serif text-xl sm:text-2xl font-bold text-[#1C1917] dark:text-[#F4F1EA] break-words">
+                      <h2 className="font-editorial text-xl sm:text-2xl font-bold text-[#1C1917] dark:text-[#F4F1EA] break-words">
                         {liveSignedInAmbassador.displayName}
                       </h2>
 
@@ -1632,7 +2113,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                           type="button"
                           onClick={handleCopyAmbassadorId}
                           dir="ltr"
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#FAF9F6] dark:bg-[#0E151D] border border-[#E6E2DC] dark:border-[#2C3A4A] hover:border-[#9C6631] font-mono text-xs font-bold text-[#6e262c] dark:text-[#F4A6AD] transition-colors cursor-pointer"
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#FAF9F6] dark:bg-[#0E151D] border border-[#E6E2DC] dark:border-[#2C3A4A] hover:border-[#9C6631] font-mono text-xs font-bold text-[#7A1C24] dark:text-[#E2858D] transition-colors cursor-pointer"
                           title={isAr ? 'انسخ معرف السفير للدخول من جهاز آخر' : 'Copy Ambassador ID'}
                         >
                           <span>{liveSignedInAmbassador.ambassadorId}</span>
@@ -1651,35 +2132,46 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                     </div>
                   </div>
 
-                  {/* Right: Ramsa Coin Balance + Sign Out */}
+                  {/* Right: Ramsa Coin Balance + Volunteering Hours + Sign Out */}
                   <div className="flex flex-wrap items-center justify-between lg:justify-end gap-3 pt-3 lg:pt-0 border-t lg:border-t-0 border-[#E6E2DC] dark:border-[#24313F]">
                     <div className="flex items-center gap-3 px-4 py-2.5 rounded-xl bg-[#FAF9F6] dark:bg-[#0E151D] border border-[#D4A36A]/45">
                       <RamsaCoinEmblem className="w-9 h-9 sm:w-10 sm:h-10" />
                       <div>
-                        <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#9C6631] dark:text-[#D4A36A]">
+                        <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#9C6631] dark:text-[#D4A36A]">
                           {isAr ? 'رصيد عملات رمسة' : 'RAMSA COINS'}
                         </p>
                         <div className="flex items-baseline gap-2">
-                          <span className="font-serif text-2xl font-bold tabular-nums text-[#6e262c] dark:text-[#F4A6AD]">
+                          <span className="font-editorial text-2xl sm:text-3xl font-bold tabular-nums text-[#7A1C24] dark:text-[#E2858D]">
                             {liveSignedInAmbassador.coins.toLocaleString()}
                           </span>
                           <span className="text-[11px] font-semibold text-[#57534E] dark:text-[#9BA8B5]">
                             {isAr
-                              ? `(${liveSignedInAmbassador.tasksCompleted} مهمة)`
-                              : `(${liveSignedInAmbassador.tasksCompleted} tasks)`}
+                              ? `(${liveSignedInAmbassador.tasksCompleted} مهمة · ${liveSignedInAmbassador.volunteeringHours ?? 0} س تطوع)`
+                              : `(${liveSignedInAmbassador.tasksCompleted} tasks · ${liveSignedInAmbassador.volunteeringHours ?? 0}h vol.)`}
                           </span>
                         </div>
                       </div>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={handleSignOut}
-                      className="min-h-[40px] px-3.5 py-2 rounded-xl border border-[#E6E2DC] dark:border-[#2C3A4A] bg-transparent hover:bg-[#FAF9F6] dark:hover:bg-[#1C2632] text-xs font-semibold text-[#57534E] dark:text-[#CBD5E1] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-                    >
-                      <LogOut className="w-3.5 h-3.5 shrink-0" />
-                      <span>{isAr ? 'تبديل الحساب' : 'Sign Out'}</span>
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleSignOut}
+                        className="min-h-[40px] px-3.5 py-2 rounded-xl border border-[#E6E2DC] dark:border-[#2C3A4A] bg-transparent hover:bg-[#FAF9F6] dark:hover:bg-[#1C2632] text-xs font-semibold text-[#57534E] dark:text-[#CBD5E1] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                      >
+                        <LogOut className="w-3.5 h-3.5 shrink-0" />
+                        <span>{isAr ? 'تبديل الحساب' : 'Sign Out'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleOpenDeleteModal}
+                        className="min-h-[40px] px-3.5 py-2 rounded-xl border border-[#FECACA] dark:border-[#7F1D1D] bg-[#FEF2F2]/70 dark:bg-[#450A0A]/30 hover:bg-[#FEF2F2] dark:hover:bg-[#450A0A]/55 text-xs font-semibold text-[#B91C1C] dark:text-[#FCA5A5] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                        <span>{isAr ? 'حذف حساب السفير' : 'Delete Ambassador Account'}</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
                 <SaduTrimDivider compact animate={false} />
@@ -1688,18 +2180,20 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
           })()
         )}
       </ScrollReveal>
+      </div>
 
       {/* Main 2-Column Workspace: Guided Tasks Checklist + Live Monthly Leaderboard */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Guided Weekly & Ongoing Tasks Checklist (No Open Unmoderated Posting) */}
-        <ScrollReveal className="lg:col-span-7 space-y-4">
-          <div className="rounded-2xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] shadow-sm p-5 sm:p-6 space-y-4">
-            <div className="flex flex-wrap items-start justify-between gap-2">
-              <div className="min-w-0">
-                <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#9C6631] dark:text-[#D4A36A]">
+        <div id="weekly-tasks-section" className="scroll-mt-24 lg:col-span-7 space-y-4">
+          <ScrollReveal>
+          <div className="rounded-2xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] shadow-sm p-5 sm:p-7 space-y-5">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0 space-y-1">
+                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#9C6631] dark:text-[#D4A36A]">
                   {isAr ? 'مهام وتحديات السفراء الموجهة' : 'GUIDED HERITAGE MISSIONS · NO FREE-TEXT POSTING'}
                 </p>
-                <h2 className="font-serif text-xl font-bold text-[#6e262c] dark:text-[#F4A6AD]">
+                <h2 className="font-editorial text-xl sm:text-2xl font-bold text-[#7A1C24] dark:text-[#E2858D] mt-0.5">
                   {isAr ? 'المهام الأسبوعية واليومية' : 'Weekly & Daily Ambassador Tasks'}
                 </h2>
               </div>
@@ -1717,7 +2211,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
               </div>
             )}
 
-            {/* Task 1: Weekly Challenge (+150 Coins) */}
+            {/* Task 1: Weekly Challenge (+30 Coins, verified via Souq exploration) */}
             <div className="rounded-xl bg-[#FAF9F6] dark:bg-[#0E151D] border border-[#E6E2DC] dark:border-[#24313F] p-4 space-y-3">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0 space-y-1">
@@ -1727,7 +2221,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                     </span>
                     <span className="inline-flex items-center gap-1 text-xs font-bold text-[#9C6631] dark:text-[#D4A36A]">
                       <RamsaCoinEmblem className="w-4 h-4" />
-                      <span>+150 {isAr ? 'عملة رمسة' : 'Coins'}</span>
+                      <span>+30 {isAr ? 'عملة رمسة' : 'Coins'}</span>
                     </span>
                   </div>
                   <h3 className="text-sm sm:text-base font-bold text-[#1C1917] dark:text-[#F4F1EA]">
@@ -1737,8 +2231,8 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                   </h3>
                   <p className="text-xs text-[#57534E] dark:text-[#CBD5E1]">
                     {isAr
-                      ? 'استكشف أو حدّد ٣ حرف تقليدية في سوق الظفرة لهذا الأسبوع لتوثيق زيارتك.'
-                      : 'Explore or check off 3 Emirati traditional crafts in Al Dhafra Souq for this week.'}
+                      ? 'اضغط على أي حرفة للانتقال إلى سوق الظفرة، وتُحتسب تلقائياً فور فتحها واستكشافها داخل السوق.'
+                      : 'Click any craft chip to visit Al Dhafra Souq — each craft checks off automatically once opened & explored there.'}
                   </p>
                 </div>
 
@@ -1752,25 +2246,41 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
 
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                 {CRAFT_LIST.slice(0, 6).map((craft) => {
-                  const checked = checkedDiscoveryCrafts.includes(craft.id);
+                  const checked = exploredDiscoveryCrafts.includes(craft.id);
                   return (
                     <button
                       key={craft.id}
                       type="button"
-                      disabled={isDiscoveryClaimed}
-                      onClick={() => handleToggleDiscoveryCraft(craft.id)}
-                      className={`px-2.5 py-2 rounded-lg border text-start text-[11px] font-semibold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-65 disabled:cursor-default ${
+                      onClick={() => {
+                        onPlayClick();
+                        onOpenSouq(craft.id);
+                      }}
+                      title={
+                        checked
+                          ? isAr
+                            ? 'تم استكشافها في سوق الظفرة — اضغط لإعادة الزيارة'
+                            : 'Explored in Al Dhafra Souq — click to revisit'
+                          : isAr
+                            ? 'انتقل إلى سوق الظفرة وافتح الحرفة لتوثيقها'
+                            : 'Go to Al Dhafra Souq and open this craft to explore'
+                      }
+                      className={`px-2.5 py-2 rounded-lg border text-start text-[11px] font-semibold flex items-center justify-between gap-1.5 transition-colors cursor-pointer ${
                         checked
                           ? 'border-[#1E4632] dark:border-[#7CD4A6] bg-[#1E4632]/10 dark:bg-[#7CD4A6]/15 text-[#1E4632] dark:text-[#7CD4A6]'
-                          : 'border-[#E6E2DC] dark:border-[#24313F] bg-[#FFFFFF] dark:bg-[#131B24] text-[#57534E] dark:text-[#CBD5E1]'
+                          : 'border-[#E6E2DC] dark:border-[#24313F] bg-[#FFFFFF] dark:bg-[#131B24] text-[#57534E] dark:text-[#CBD5E1] hover:border-[#9C6631]'
                       }`}
                     >
-                      <CheckCircle2
-                        className={`w-3.5 h-3.5 shrink-0 ${
-                          checked ? 'opacity-100' : 'opacity-30'
-                        }`}
-                      />
-                      <span className="truncate">{isAr ? craft.shortLabelAr : craft.shortLabel}</span>
+                      <span className="inline-flex items-center gap-1.5 min-w-0">
+                        <CheckCircle2
+                          className={`w-3.5 h-3.5 shrink-0 ${
+                            checked ? 'opacity-100' : 'opacity-30'
+                          }`}
+                        />
+                        <span className="truncate">{isAr ? craft.shortLabelAr : craft.shortLabel}</span>
+                      </span>
+                      {!checked && (
+                        <ArrowRight className={`w-3 h-3 shrink-0 opacity-60 ${isAr ? 'rotate-180' : ''}`} />
+                      )}
                     </button>
                   );
                 })}
@@ -1794,13 +2304,13 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                   disabled={
                     !liveSignedInAmbassador ||
                     isDiscoveryClaimed ||
-                    checkedDiscoveryCrafts.length < 3 ||
+                    exploredDiscoveryCrafts.length < 3 ||
                     claimingCycleKey !== null
                   }
                   onClick={() =>
                     handleClaimTask(
                       discoveryCycleKey,
-                      150,
+                      30,
                       isAr ? 'استكشاف ٣ حرف في الظفرة' : 'Craft Discovery Check-in'
                     )
                   }
@@ -1817,14 +2327,14 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                         ? 'تم الاستلام'
                         : 'Completed'
                       : isAr
-                        ? `استلم +150 (${checkedDiscoveryCrafts.length}/3)`
-                        : `Claim +150 (${checkedDiscoveryCrafts.length}/3)`}
+                        ? `استلم +30 (${Math.min(3, exploredDiscoveryCrafts.length)}/3)`
+                        : `Claim +30 (${Math.min(3, exploredDiscoveryCrafts.length)}/3)`}
                   </span>
                 </button>
               </div>
             </div>
 
-            {/* Task 2: Weekly Challenge (+200 Coins) */}
+            {/* Task 2: Weekly Challenge (+40 Coins, locked after weekly attempt) */}
             <div className="rounded-xl bg-[#FAF9F6] dark:bg-[#0E151D] border border-[#E6E2DC] dark:border-[#24313F] p-4 space-y-3">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0 space-y-1">
@@ -1834,7 +2344,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                     </span>
                     <span className="inline-flex items-center gap-1 text-xs font-bold text-[#9C6631] dark:text-[#D4A36A]">
                       <RamsaCoinEmblem className="w-4 h-4" />
-                      <span>+200 {isAr ? 'عملة رمسة' : 'Coins'}</span>
+                      <span>+40 {isAr ? 'عملة رمسة' : 'Coins'}</span>
                     </span>
                   </div>
                   <h3 className="text-sm sm:text-base font-bold text-[#1C1917] dark:text-[#F4F1EA]">
@@ -1847,12 +2357,17 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                   </p>
                 </div>
 
-                {isVerifyClaimed && (
+                {isVerifyClaimed ? (
                   <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#1E4632]/14 dark:bg-[#7CD4A6]/18 text-[#1E4632] dark:text-[#7CD4A6] text-[11px] font-bold shrink-0">
                     <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
                     <span>{isAr ? 'مكتمل هذا الأسبوع' : 'Claimed This Week'}</span>
                   </span>
-                )}
+                ) : selectedVerifyAnswer !== null ? (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#9C6631]/14 dark:bg-[#D4A36A]/18 text-[#855220] dark:text-[#E8BA84] text-[11px] font-bold shrink-0">
+                    <Lock className="w-3.5 h-3.5 shrink-0" />
+                    <span>{isAr ? 'الإجابة مقفلة هذا الأسبوع' : 'Locked This Week'}</span>
+                  </span>
+                ) : null}
               </div>
 
               <div className="space-y-2">
@@ -1864,13 +2379,13 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                     <button
                       key={opt.id}
                       type="button"
-                      disabled={isVerifyClaimed}
+                      disabled={!liveSignedInAmbassador || isVerifyClaimed || selectedVerifyAnswer !== null}
                       onClick={() => handleSelectVerifyOption(opt.id)}
-                      className={`w-full px-3 py-2 rounded-lg border text-start text-xs font-medium transition-colors cursor-pointer disabled:opacity-65 disabled:cursor-default ${
+                      className={`w-full px-3 py-2 rounded-lg border text-start text-xs font-medium transition-colors cursor-pointer disabled:opacity-70 disabled:cursor-not-allowed ${
                         isCorrectChosen
                           ? 'border-[#1E4632] dark:border-[#7CD4A6] bg-[#1E4632]/10 dark:bg-[#7CD4A6]/15 text-[#1E4632] dark:text-[#7CD4A6] font-semibold'
                           : isWrongChosen
-                            ? 'border-[#B91C1C] bg-[#FEF2F2] dark:bg-[#450A0A]/40 text-[#B91C1C] dark:text-[#FCA5A5]'
+                            ? 'border-[#B91C1C] bg-[#FEF2F2] dark:bg-[#450A0A]/40 text-[#B91C1C] dark:text-[#FCA5A5] font-semibold'
                             : 'border-[#E6E2DC] dark:border-[#24313F] bg-[#FFFFFF] dark:bg-[#131B24] text-[#1C1917] dark:text-[#EDEAE4] hover:border-[#9C6631]'
                       }`}
                     >
@@ -1882,17 +2397,21 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                 <span className="text-[11px] font-medium text-[#57534E] dark:text-[#9BA8B5]">
-                  {verifyFeedback === 'correct'
+                  {!liveSignedInAmbassador
                     ? isAr
-                      ? 'إجابة موثقة وصحيحة!'
-                      : 'Verified from Ramsa heritage catalog!'
-                    : verifyFeedback === 'wrong'
+                      ? 'سجّل الدخول أعلاه للإجابة على سؤال هذا الأسبوع (محاولة واحدة أسبوعياً).'
+                      : 'Sign in above to answer this week’s quiz (1 attempt per week).'
+                    : verifyFeedback === 'correct'
                       ? isAr
-                        ? 'تحقق من بطاقة الحرفة واختر الإجابة الدقيقة.'
-                        : 'Try again — match the authentic oasis materials.'
-                      : isAr
-                        ? 'اختر المعلومة الدقيقة لإتمام التحقق.'
-                        : 'Select the verified craft detail to unlock reward.'}
+                        ? 'إجابة موثقة وصحيحة!'
+                        : 'Verified from Ramsa heritage catalog!'
+                      : verifyFeedback === 'wrong'
+                        ? isAr
+                          ? `تم تثبيت إجابتك لهذا الأسبوع (${weekKey}). يمكنك المحاولة في سؤال الأسبوع القادم!`
+                          : `Answer locked for ${weekKey}. Try next week’s craft question!`
+                        : isAr
+                          ? 'اختر بدقة — تُثبّت إجابتك لبقية هذا الأسبوع (محاولة واحدة فقط).'
+                          : 'Choose carefully — your answer locks for the rest of this week (1 attempt).'}
                 </span>
 
                 <button
@@ -1906,7 +2425,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                   onClick={() =>
                     handleClaimTask(
                       verifyCycleKey,
-                      200,
+                      40,
                       isAr ? 'التحقق من تفاصيل الحرفة' : 'Souq Craft Verification'
                     )
                   }
@@ -1923,20 +2442,23 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                         ? 'تم الاستلام'
                         : 'Completed'
                       : isAr
-                        ? 'استلم +200'
-                        : 'Claim +200'}
+                        ? 'استلم +40'
+                        : 'Claim +40'}
                   </span>
                 </button>
               </div>
             </div>
 
-            {/* Task 3: Daily / Ongoing Task (+50 Coins upon Moderator Review) */}
-            <div className="rounded-xl bg-[#FAF9F6] dark:bg-[#0E151D] border border-[#E6E2DC] dark:border-[#24313F] p-4 space-y-3">
+            {/* Task 3: Share a Verified Souq Route Tip or Heritage Fact (Real Editable Form +50 Coins + 3/Week Cap + Moderator Review) */}
+            <form
+              onSubmit={handleSubmitVerifiedTipForModeration}
+              className="rounded-xl bg-[#FAF9F6] dark:bg-[#0E151D] border border-[#E6E2DC] dark:border-[#24313F] p-4 space-y-3"
+            >
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0 space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="px-2 py-0.5 rounded-full bg-[#9C6631]/14 text-[#855220] dark:bg-[#D4A36A]/18 dark:text-[#E8BA84] text-[10px] font-bold uppercase tracking-wider">
-                      {isAr ? 'مهمة يومية · مراجعة إشرافية' : 'Daily Task · Moderator Review'}
+                      {isAr ? 'حد ٣/أسبوع · مراجعة إشرافية' : '3/Week Cap · Moderator Review'}
                     </span>
                     <span className="inline-flex items-center gap-1 text-xs font-bold text-[#9C6631] dark:text-[#D4A36A]">
                       <RamsaCoinEmblem className="w-4 h-4" />
@@ -1952,78 +2474,129 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                   </h3>
                 </div>
 
-                {isTipClaimed ? (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#1E4632]/14 dark:bg-[#7CD4A6]/18 text-[#1E4632] dark:text-[#7CD4A6] text-[11px] font-bold shrink-0">
-                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                    <span>{isAr ? 'معتمد اليوم' : 'Approved Today'}</span>
-                  </span>
-                ) : isTipPendingToday ? (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#9C6631]/14 dark:bg-[#D4A36A]/18 text-[#855220] dark:text-[#E8BA84] text-[11px] font-bold shrink-0">
-                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                    <span>{isAr ? 'قيد المراجعة' : 'Pending Review'}</span>
-                  </span>
-                ) : null}
-              </div>
-
-              <div className="flex flex-wrap gap-1.5">
-                {curatedShareTips.map((tip, idx) => (
-                  <button
-                    key={tip.id}
-                    type="button"
-                    disabled={isTipClaimed || isTipPendingToday}
-                    onClick={() => {
-                      onPlayClick();
-                      setSelectedTipIndex(idx);
-                    }}
-                    className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-60 ${
-                      selectedTipIndex === idx
-                        ? 'border-[#9C6631] dark:border-[#D4A36A] bg-[#9C6631]/12 text-[#855220] dark:text-[#E8BA84]'
-                        : 'border-[#E6E2DC] dark:border-[#24313F] bg-[#FFFFFF] dark:bg-[#131B24] text-[#57534E] dark:text-[#CBD5E1]'
+                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                  {pendingTipCountThisWeek > 0 && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#9C6631]/14 dark:bg-[#D4A36A]/18 text-[#855220] dark:text-[#E8BA84] text-[11px] font-bold">
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        {isAr ? `${pendingTipCountThisWeek} قيد المراجعة` : `${pendingTipCountThisWeek} pending`}
+                      </span>
+                    </span>
+                  )}
+                  <span
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold ${
+                      weeklyTipLimitReached
+                        ? 'bg-[#FEF2F2] text-[#B91C1C] dark:bg-[#450A0A]/50 dark:text-[#FCA5A5]'
+                        : 'bg-[#1E4632]/12 dark:bg-[#7CD4A6]/15 text-[#1E4632] dark:text-[#7CD4A6]'
                     }`}
                   >
-                    {isAr ? tip.titleAr : tip.titleEn}
-                  </button>
-                ))}
-              </div>
-
-              <div className="rounded-lg bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] p-3 text-xs text-[#57534E] dark:text-[#CBD5E1] leading-relaxed">
-                {isAr ? activeShareTip.textAr : activeShareTip.textEn}
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                <button
-                  type="button"
-                  disabled={isTipClaimed || isTipPendingToday}
-                  onClick={handleCopyVerifiedTip}
-                  className="min-h-[38px] px-3.5 py-1.5 rounded-xl border border-[#E6E2DC] dark:border-[#2C3A4A] bg-[#FFFFFF] dark:bg-[#131B24] hover:border-[#9C6631] text-xs font-semibold text-[#1C1917] dark:text-[#F4F1EA] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                >
-                  {copiedTip ? (
-                    <Check className="w-3.5 h-3.5 text-[#1E4632] dark:text-[#7CD4A6]" />
-                  ) : (
-                    <Share2 className="w-3.5 h-3.5 text-[#9C6631] dark:text-[#D4A36A]" />
-                  )}
-                  <span>
-                    {copiedTip
-                      ? isAr
-                        ? 'تم نسخ المعلومة!'
-                        : 'Tip Copied!'
-                      : isAr
-                        ? 'انسخ المعلومة الموثقة'
-                        : 'Copy Verified Tip'}
+                    <span>
+                      {liveSignedInAmbassador
+                        ? isAr
+                          ? `متبقي ${remainingWeeklyTips}/${MAX_WEEKLY_YOUTH_SUBMISSIONS} هذا الأسبوع`
+                          : `${remainingWeeklyTips}/${MAX_WEEKLY_YOUTH_SUBMISSIONS} left this week`
+                        : isAr
+                          ? `الحد: ${MAX_WEEKLY_YOUTH_SUBMISSIONS}/أسبوع`
+                          : `Limit: ${MAX_WEEKLY_YOUTH_SUBMISSIONS}/week`}
+                    </span>
                   </span>
-                </button>
+                </div>
+              </div>
 
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-semibold text-[#57534E] dark:text-[#9BA8B5]">
+                  {isAr ? 'مواضيع مقترحة (اختياري لبداية نصيحتك):' : 'Optional Topic / Starter:'}
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {curatedShareTips.map((tip, idx) => (
+                    <button
+                      key={tip.id}
+                      type="button"
+                      disabled={weeklyTipLimitReached && Boolean(liveSignedInAmbassador)}
+                      onClick={() => handleSelectTipTopicChip(idx)}
+                      className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-60 ${
+                        selectedTipIndex === idx
+                          ? 'border-[#9C6631] dark:border-[#D4A36A] bg-[#9C6631]/12 text-[#855220] dark:text-[#E8BA84]'
+                          : 'border-[#E6E2DC] dark:border-[#24313F] bg-[#FFFFFF] dark:bg-[#131B24] text-[#57534E] dark:text-[#CBD5E1]'
+                      }`}
+                    >
+                      {isAr ? tip.titleAr : tip.titleEn}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label htmlFor="youth-verified-tip-textarea" className="sr-only">
+                  {isAr
+                    ? 'اكتب نصيحة عن مسار سوق الظفرة أو معلومة تراثية'
+                    : 'Write your own Souq route tip or heritage fact'}
+                </label>
+                <textarea
+                  id="youth-verified-tip-textarea"
+                  rows={3}
+                  minLength={30}
+                  maxLength={240}
+                  disabled={!liveSignedInAmbassador || weeklyTipLimitReached}
+                  value={verifiedTipText}
+                  onChange={(e) => {
+                    setVerifiedTipText(e.target.value);
+                    if (tipFormError) setTipFormError(null);
+                    if (tipFormSuccess) setTipFormSuccess(null);
+                  }}
+                  placeholder={
+                    !liveSignedInAmbassador
+                      ? isAr
+                        ? 'سجّل الدخول أعلاه لكتابة وإرسال نصيحتك عن مسار سوق الظفرة أو التراث...'
+                        : 'Sign in above to write and submit your own Souq route tip or heritage fact...'
+                      : isAr
+                        ? 'اكتب نصيحتك الخاصة لزوار سوق الظفرة أو معلومة موثقة عن النخيل والحرف (٣٠ حرفاً على الأقل)...'
+                        : 'Write your own Souq route tip, seasonal harvest advice, or heritage fact (min 30 characters)...'
+                  }
+                  className="w-full px-3 py-2.5 rounded-xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] text-xs sm:text-sm text-[#1C1917] dark:text-[#F4F1EA] placeholder:text-[#57534E]/75 dark:placeholder:text-[#9BA8B5]/70 focus:outline-none focus:border-[#9C6631] disabled:opacity-60"
+                />
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#57534E] dark:text-[#9BA8B5]">
+                  <span>
+                    {isAr
+                      ? 'يتطلب ٣٠ حرفاً على الأقل ويُراجع من المشرف قبل إضافة +50 عملة.'
+                      : 'Minimum 30 characters · Reviewed by a moderator before +50 Coins are awarded.'}
+                  </span>
+                  <span className="tabular-nums font-semibold">
+                    {verifiedTipText.trim().length}/240
+                  </span>
+                </div>
+              </div>
+
+              {tipFormError && (
+                <p className="text-[11px] font-medium text-[#B91C1C] dark:text-[#FCA5A5] bg-[#FEF2F2] dark:bg-[#450A0A]/40 border border-[#FECACA] dark:border-[#7F1D1D] rounded-lg px-3 py-2">
+                  {tipFormError}
+                </p>
+              )}
+
+              {tipFormSuccess && (
+                <p className="text-[11px] font-semibold text-[#1E4632] dark:text-[#7CD4A6] bg-[#1E4632]/10 dark:bg-[#7CD4A6]/12 border border-[#1E4632]/30 rounded-lg px-3 py-2 inline-flex items-center gap-1.5">
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>{tipFormSuccess}</span>
+                </p>
+              )}
+
+              {weeklyTipLimitReached && liveSignedInAmbassador && (
+                <p className="text-[11px] font-medium text-[#B91C1C] dark:text-[#FCA5A5] bg-[#FEF2F2] dark:bg-[#450A0A]/40 border border-[#FECACA] dark:border-[#7F1D1D] rounded-lg px-3 py-2">
+                  {isAr
+                    ? `استخدمت جميع المشاركات الأسبوعية (${MAX_WEEKLY_YOUTH_SUBMISSIONS}/${MAX_WEEKLY_YOUTH_SUBMISSIONS}) لهذا الأسبوع (${weekKey}). تفتح مجدداً الأسبوع القادم.`
+                    : `Weekly limit reached (3/3 used for ${weekKey}). Unlocks automatically next week.`}
+                </p>
+              )}
+
+              <div className="flex justify-end pt-1">
                 <button
-                  type="button"
+                  type="submit"
                   disabled={
                     !liveSignedInAmbassador ||
-                    isTipClaimed ||
-                    isTipPendingToday ||
-                    !hasCopiedTipForTask ||
-                    weeklyLimitReached ||
-                    claimingCycleKey !== null
+                    weeklyTipLimitReached ||
+                    claimingCycleKey !== null ||
+                    verifiedTipText.replace(/\s+/g, ' ').trim().length < 30
                   }
-                  onClick={handleSubmitVerifiedTipForModeration}
                   className="ramsa-btn-tactile min-h-[38px] px-4 py-1.5 rounded-xl bg-[#9C6631] hover:bg-[#855220] text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-45 cursor-pointer disabled:cursor-not-allowed"
                 >
                   {claimingCycleKey === tipCycleKey ? (
@@ -2032,37 +2605,271 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                     <RamsaCoinEmblem className="w-4 h-4" />
                   )}
                   <span>
-                    {isTipClaimed
+                    {weeklyTipLimitReached
                       ? isAr
-                        ? 'تم الاعتماد اليوم'
-                        : 'Approved Today'
-                      : isTipPendingToday
+                        ? 'مقفل حتى الأسبوع القادم (٣/٣)'
+                        : 'Locked Until Next Week (3/3)'
+                      : isAr
+                        ? `إرسال للمراجعة (+50 · متبقي ${remainingWeeklyTips}/${MAX_WEEKLY_YOUTH_SUBMISSIONS})`
+                        : `Submit Tip (+50 · ${remainingWeeklyTips}/${MAX_WEEKLY_YOUTH_SUBMISSIONS} left)`}
+                  </span>
+                </button>
+              </div>
+            </form>
+
+            {/* Task 4: Daily Heritage Reflection & Fact-Check (+35 Coins/day, single attempt per day) */}
+            <div className="rounded-xl bg-[#FAF9F6] dark:bg-[#0E151D] border border-[#E6E2DC] dark:border-[#24313F] p-4 space-y-3">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="px-2 py-0.5 rounded-full bg-[#1E4632]/12 text-[#1E4632] dark:bg-[#7CD4A6]/15 dark:text-[#7CD4A6] text-[10px] font-bold uppercase tracking-wider inline-flex items-center gap-1">
+                      <BookOpen className="w-3 h-3 shrink-0" />
+                      <span>{isAr ? 'مراجعة يومية' : 'Daily Fact-Check'}</span>
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-xs font-bold text-[#9C6631] dark:text-[#D4A36A]">
+                      <RamsaCoinEmblem className="w-4 h-4" />
+                      <span>+35 {isAr ? 'عملة رمسة' : 'Coins'}</span>
+                    </span>
+                  </div>
+                  <h3 className="text-sm sm:text-base font-bold text-[#1C1917] dark:text-[#F4F1EA]">
+                    {isAr
+                      ? 'تدقيق حقيقة تراثية من واحة الظفرة'
+                      : 'Al Dhafra Heritage Reflection & Fact-Check'}
+                  </h3>
+                  <p className="text-xs text-[#57534E] dark:text-[#CBD5E1] leading-relaxed">
+                    {isAr ? factCheckPrompt.statementAr : factCheckPrompt.statementEn}
+                  </p>
+                </div>
+
+                {isFactCheckClaimed ? (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#1E4632]/14 dark:bg-[#7CD4A6]/18 text-[#1E4632] dark:text-[#7CD4A6] text-[11px] font-bold shrink-0">
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                    <span>{isAr ? 'مكتمل اليوم' : 'Claimed Today'}</span>
+                  </span>
+                ) : selectedFactAnswer !== null ? (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#9C6631]/14 dark:bg-[#D4A36A]/18 text-[#855220] dark:text-[#E8BA84] text-[11px] font-bold shrink-0">
+                    <Lock className="w-3.5 h-3.5 shrink-0" />
+                    <span>{isAr ? 'مقفل لليوم' : 'Locked Today'}</span>
+                  </span>
+                ) : null}
+              </div>
+
+              <div className="space-y-2">
+                {factCheckPrompt.options.map((opt) => {
+                  const chosen = selectedFactAnswer === opt.id;
+                  const isCorrectChosen = chosen && opt.id === 'correct';
+                  const isWrongChosen = chosen && opt.id !== 'correct';
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      disabled={!liveSignedInAmbassador || isFactCheckClaimed || selectedFactAnswer !== null}
+                      onClick={() => handleSelectFactOption(opt.id)}
+                      className={`w-full px-3 py-2 rounded-lg border text-start text-xs font-medium transition-colors cursor-pointer disabled:opacity-70 disabled:cursor-not-allowed ${
+                        isCorrectChosen
+                          ? 'border-[#1E4632] dark:border-[#7CD4A6] bg-[#1E4632]/10 dark:bg-[#7CD4A6]/15 text-[#1E4632] dark:text-[#7CD4A6] font-semibold'
+                          : isWrongChosen
+                            ? 'border-[#B91C1C] bg-[#FEF2F2] dark:bg-[#450A0A]/40 text-[#B91C1C] dark:text-[#FCA5A5] font-semibold'
+                            : 'border-[#E6E2DC] dark:border-[#24313F] bg-[#FFFFFF] dark:bg-[#131B24] text-[#1C1917] dark:text-[#EDEAE4] hover:border-[#9C6631]'
+                      }`}
+                    >
+                      {isAr ? opt.ar : opt.en}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <span className="text-[11px] font-medium text-[#57534E] dark:text-[#9BA8B5]">
+                  {!liveSignedInAmbassador
+                    ? isAr
+                      ? 'سجّل الدخول أعلاه لتدقيق حقيقة اليوم (محاولة واحدة يومياً).'
+                      : 'Sign in above for today’s fact-check (1 attempt per day).'
+                    : factFeedback === 'correct'
+                      ? isAr
+                        ? 'تدقيق صحيح وموثق من تراث الظفرة!'
+                        : 'Fact-check verified against Al Dhafra heritage lore!'
+                      : factFeedback === 'wrong'
                         ? isAr
-                          ? 'بانتظار مراجعة المشرف'
-                          : 'Pending Moderator Review'
-                        : weeklyLimitReached
-                          ? isAr
-                            ? `اكتمل الحد (${MAX_WEEKLY_YOUTH_SUBMISSIONS}/${MAX_WEEKLY_YOUTH_SUBMISSIONS})`
-                            : `Weekly Cap (${MAX_WEEKLY_YOUTH_SUBMISSIONS}/${MAX_WEEKLY_YOUTH_SUBMISSIONS})`
-                          : isAr
-                            ? 'إرسال للمراجعة (+50)'
-                            : 'Submit Tip (+50)'}
+                          ? `تم تثبيت محاولة اليوم (${dayKey}). يعود التحدي غداً!`
+                          : `Attempt locked for ${dayKey}. A new fact-check opens tomorrow!`
+                        : isAr
+                          ? 'تحقق من الحقيقة بدقة — محاولة واحدة يومياً.'
+                          : 'Verify carefully — 1 daily attempt.'}
+                </span>
+
+                <button
+                  type="button"
+                  disabled={
+                    !liveSignedInAmbassador ||
+                    isFactCheckClaimed ||
+                    factFeedback !== 'correct' ||
+                    claimingCycleKey !== null
+                  }
+                  onClick={() =>
+                    handleClaimTask(
+                      factCheckCycleKey,
+                      35,
+                      isAr ? 'تدقيق حقيقة تراثية' : 'Heritage Fact-Check'
+                    )
+                  }
+                  className="ramsa-btn-tactile min-h-[38px] px-4 py-1.5 rounded-xl bg-[#1E4632] dark:bg-[#266346] text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-45 cursor-pointer disabled:cursor-not-allowed"
+                >
+                  {claimingCycleKey === factCheckCycleKey ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                  ) : (
+                    <RamsaCoinEmblem className="w-4 h-4" />
+                  )}
+                  <span>
+                    {isFactCheckClaimed
+                      ? isAr
+                        ? 'تم الاستلام'
+                        : 'Completed'
+                      : isAr
+                        ? 'استلم +35'
+                        : 'Claim +35'}
                   </span>
                 </button>
               </div>
             </div>
+
+            {/* Task 5: Visitor Assistance & Al Dhafra Route Orientation Guide (+80 Coins upon Moderator Approval) */}
+            <form
+              onSubmit={handleSubmitRouteGuideForModeration}
+              className="rounded-xl bg-[#FAF9F6] dark:bg-[#0E151D] border border-[#E6E2DC] dark:border-[#24313F] p-4 space-y-3"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="px-2 py-0.5 rounded-full bg-[#6e262c]/12 text-[#6e262c] dark:bg-[#E2858D]/15 dark:text-[#F4A6AD] text-[10px] font-bold uppercase tracking-wider inline-flex items-center gap-1">
+                      <MapPin className="w-3 h-3 shrink-0" />
+                      <span>{isAr ? 'إرشاد الزوار · مراجعة إشرافية' : 'Visitor Guide · Moderator Review'}</span>
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-xs font-bold text-[#9C6631] dark:text-[#D4A36A]">
+                      <RamsaCoinEmblem className="w-4 h-4" />
+                      <span>+80 {isAr ? 'عملة رمسة بعد الاعتماد' : 'Coins upon approval'}</span>
+                    </span>
+                  </div>
+                  <h3 className="text-sm sm:text-base font-bold text-[#1C1917] dark:text-[#F4F1EA]">
+                    {isAr
+                      ? 'إعداد دليل مساعدة زوار ومسار معالم الظفرة'
+                      : 'Submit Visitor Assistance & Al Dhafra Stop Guide'}
+                  </h3>
+                  <p className="text-xs text-[#57534E] dark:text-[#CBD5E1]">
+                    {isAr
+                      ? 'اختر معلماً من الظفرة واكتب نصيحة عملية للعائلات أو الزوار (آداب المجلس، أوقات الزيارة، أو أبرز الحرف هناك).'
+                      : 'Select an Al Dhafra destination below and share a helpful family orientation note—reviewed by a moderator before +80 Coins are credited.'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="youth-route-guide-stop"
+                  className="block text-[11px] font-semibold text-[#1C1917] dark:text-[#EDEAE4]"
+                >
+                  {isAr ? 'وجهة أو محطة في الظفرة:' : 'Al Dhafra Destination / Souq Stop:'}
+                </label>
+                <select
+                  id="youth-route-guide-stop"
+                  value={selectedGuideStopId}
+                  onChange={(e) => setSelectedGuideStopId(e.target.value)}
+                  disabled={!liveSignedInAmbassador}
+                  className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-[#E6E2DC] dark:border-[#2C3A4A] bg-[#FFFFFF] dark:bg-[#131B24] text-xs sm:text-sm text-[#1C1917] dark:text-[#F4F1EA] focus:outline-none focus:border-[#6e262c] disabled:opacity-60"
+                >
+                  {REGIONAL_DESTINATIONS.map((dest) => (
+                    <option key={dest.id} value={dest.id}>
+                      {isAr ? dest.arabicTitle : dest.title}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="space-y-1">
+                <label htmlFor="youth-route-guide-textarea" className="sr-only">
+                  {isAr ? 'نص إرشاد الزوار' : 'Visitor orientation guide text'}
+                </label>
+                <textarea
+                  id="youth-route-guide-textarea"
+                  rows={2}
+                  minLength={25}
+                  maxLength={240}
+                  disabled={!liveSignedInAmbassador}
+                  value={routeGuideText}
+                  onChange={(e) => {
+                    setRouteGuideText(e.target.value);
+                    if (routeGuideError) setRouteGuideError(null);
+                    if (routeGuideSuccess) setRouteGuideSuccess(null);
+                  }}
+                  placeholder={
+                    !liveSignedInAmbassador
+                      ? isAr
+                        ? 'سجّل الدخول أعلاه لإضافة دليل إرشاد للزوار...'
+                        : 'Sign in above to write an orientation guide for Al Dhafra visitors...'
+                      : isAr
+                        ? 'مثال: يُفضّل زيارة حصن الظفرة صباحاً للاستمتاع بالساحة المظلّلة ومتابعة القاعات التفاعلية مع الأطفال (٢٥ حرفاً على الأقل)...'
+                        : 'e.g., Visit Al Dhafra Fort before noon to enjoy shaded courtyard arches and bilingual craft galleries (min 25 chars)...'
+                  }
+                  className="w-full px-3 py-2 rounded-xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] text-xs sm:text-sm text-[#1C1917] dark:text-[#F4F1EA] placeholder:text-[#57534E]/75 dark:placeholder:text-[#9BA8B5]/70 focus:outline-none focus:border-[#6e262c] disabled:opacity-60"
+                />
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#57534E] dark:text-[#9BA8B5]">
+                  <span>
+                    {isAr
+                      ? 'يتطلب ٢٥ حرفاً على الأقل · يُراجع إشرافياً بدون حد أسبوعي.'
+                      : 'Minimum 25 characters · Moderator reviewed · No weekly cap.'}
+                  </span>
+                  <span className="tabular-nums font-semibold">
+                    {routeGuideText.trim().length}/240
+                  </span>
+                </div>
+              </div>
+
+              {routeGuideError && (
+                <p className="text-[11px] font-medium text-[#B91C1C] dark:text-[#FCA5A5] bg-[#FEF2F2] dark:bg-[#450A0A]/40 border border-[#FECACA] dark:border-[#7F1D1D] rounded-lg px-3 py-2">
+                  {routeGuideError}
+                </p>
+              )}
+
+              {routeGuideSuccess && (
+                <p className="text-[11px] font-semibold text-[#1E4632] dark:text-[#7CD4A6] bg-[#1E4632]/10 dark:bg-[#7CD4A6]/12 border border-[#1E4632]/30 rounded-lg px-3 py-2 inline-flex items-center gap-1.5">
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>{routeGuideSuccess}</span>
+                </p>
+              )}
+
+              <div className="flex justify-end pt-1">
+                <button
+                  type="submit"
+                  disabled={
+                    !liveSignedInAmbassador ||
+                    claimingCycleKey !== null ||
+                    routeGuideText.replace(/\s+/g, ' ').trim().length < 25
+                  }
+                  className="ramsa-btn-tactile min-h-[38px] px-4 py-1.5 rounded-xl bg-[#6e262c] hover:bg-[#5c1e24] text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-45 cursor-pointer disabled:cursor-not-allowed"
+                >
+                  {claimingCycleKey === routeGuideCycleKey ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                  ) : (
+                    <RamsaCoinEmblem className="w-4 h-4" />
+                  )}
+                  <span>
+                    {isAr ? 'إرسال الدليل للمراجعة (+80)' : 'Submit Guide (+80 Coins)'}
+                  </span>
+                </button>
+              </div>
+            </form>
           </div>
 
-          {/* Incoming Souq Help Requests & 100-Coin Guided Heritage Submissions (3/Week Cap) */}
-          <div className="rounded-2xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] shadow-sm p-5 sm:p-6 space-y-5">
+          {/* Incoming Souq Help Requests & 100-Coin Guided Heritage Submissions (Uncapped, Moderator Reviewed) */}
+          <div id="souq-help-section" className="scroll-mt-24 rounded-2xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] shadow-sm p-5 sm:p-7 space-y-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0 space-y-1">
-                <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#9C6631] dark:text-[#D4A36A]">
+                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#9C6631] dark:text-[#D4A36A]">
                   {isAr
-                    ? 'إرشاد زوار السوق · ٣ مشاركات أسبوعياً'
+                    ? 'إرشاد زوار السوق · مراجعة إشرافية'
                     : 'SOUQ HELP REQUESTS & GUIDED HERITAGE GUIDE'}
                 </p>
-                <h2 className="font-serif text-xl font-bold text-[#6e262c] dark:text-[#F4A6AD]">
+                <h2 className="font-editorial text-xl sm:text-2xl font-bold text-[#7A1C24] dark:text-[#E2858D] mt-0.5">
                   {isAr
                     ? 'أجب عن أسئلة الزوار أو أضف معلومة تراثية (+100 عملة)'
                     : 'Answer Souq Questions & Submit Heritage Guides (+100 Coins)'}
@@ -2070,16 +2877,12 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
               </div>
 
               <div className="flex items-center gap-2 shrink-0">
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#FAF9F6] dark:bg-[#0E151D] border border-[#D4A36A]/50 text-xs font-bold text-[#6e262c] dark:text-[#F4A6AD]">
-                  <RamsaCoinEmblem className="w-4 h-4" />
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#FAF9F6] dark:bg-[#0E151D] border border-[#D4A36A]/50 text-xs font-bold text-[#1E4632] dark:text-[#7CD4A6]">
+                  <ShieldCheck className="w-4 h-4 shrink-0" />
                   <span>
-                    {liveSignedInAmbassador
-                      ? isAr
-                        ? `${weeklySubmissionCount}/${MAX_WEEKLY_YOUTH_SUBMISSIONS} هذا الأسبوع (${weekKey})`
-                        : `${weeklySubmissionCount}/${MAX_WEEKLY_YOUTH_SUBMISSIONS} this week`
-                      : isAr
-                        ? `الحد: ${MAX_WEEKLY_YOUTH_SUBMISSIONS}/أسبوع`
-                        : `Cap: ${MAX_WEEKLY_YOUTH_SUBMISSIONS}/week`}
+                    {isAr
+                      ? 'مشاركات مفتوحة · مراجعة إشرافية'
+                      : 'Unlimited · Moderator Reviewed'}
                   </span>
                 </span>
               </div>
@@ -2300,7 +3103,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                   id="youth-guided-response-text"
                   rows={3}
                   maxLength={240}
-                  disabled={!liveSignedInAmbassador || weeklyLimitReached || submittingContribution}
+                  disabled={!liveSignedInAmbassador || submittingContribution}
                   value={contributionText}
                   onChange={(e) => setContributionText(e.target.value)}
                   placeholder={
@@ -2331,20 +3134,15 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                     ? isAr
                       ? 'سجّل الدخول أو أنشئ ملف سفير أعلاه لإرسال المشاركات.'
                       : 'Sign in above to submit guided contributions.'
-                    : weeklyLimitReached
-                      ? isAr
-                        ? `تم استنفاد الحد الأسبوعي (${MAX_WEEKLY_YOUTH_SUBMISSIONS}/${MAX_WEEKLY_YOUTH_SUBMISSIONS}) لهذا الأسبوع (${weekKey}).`
-                        : `Weekly limit reached (${MAX_WEEKLY_YOUTH_SUBMISSIONS}/${MAX_WEEKLY_YOUTH_SUBMISSIONS}) for ${weekKey}.`
-                      : isAr
-                        ? `متبقي لك ${remainingWeeklySubmissions} من ${MAX_WEEKLY_YOUTH_SUBMISSIONS} مشاركات هذا الأسبوع.`
-                        : `${remainingWeeklySubmissions} of ${MAX_WEEKLY_YOUTH_SUBMISSIONS} weekly submissions remaining (${weekKey}).`}
+                    : isAr
+                      ? 'مشاركات مفتوحة — تتم مراجعة كل إجابة أو معلومة من قِبل المشرف قبل إضافة +100 عملة رمسة.'
+                      : 'Unlimited submissions — every answer or guide is reviewed by a moderator before +100 Ramsa Coins are awarded.'}
                 </p>
 
                 <button
                   type="submit"
                   disabled={
                     !liveSignedInAmbassador ||
-                    weeklyLimitReached ||
                     submittingContribution ||
                     (submissionMode === 'request-response' && !selectedVisitorRequest)
                   }
@@ -2361,66 +3159,77 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                 </button>
               </div>
             </form>
-
-            {/* Ambassador's Own Recent Submissions Status */}
-            {liveSignedInAmbassador && myRecentSubmissions.length > 0 && (
-              <div className="space-y-2 pt-2 border-t border-[#E6E2DC] dark:border-[#24313F]">
-                <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-[#57534E] dark:text-[#9BA8B5]">
-                  {isAr ? 'حالة مشاركاتك الأخيرة' : 'YOUR RECENT SUBMISSIONS'}
-                </p>
-                <div className="space-y-1.5">
-                  {myRecentSubmissions.map((sub) => (
-                    <div
-                      key={sub.id}
-                      className="rounded-lg bg-[#FAF9F6] dark:bg-[#0E151D] border border-[#E6E2DC] dark:border-[#24313F] px-3 py-2 flex items-center justify-between gap-2 text-xs"
-                    >
-                      <p className="text-[#1C1917] dark:text-[#EDEAE4] truncate">
-                        {sub.responseText}
-                      </p>
-                      <span
-                        className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                          sub.status === 'approved'
-                            ? 'bg-[#1E4632]/14 text-[#1E4632] dark:bg-[#7CD4A6]/18 dark:text-[#7CD4A6]'
-                            : sub.status === 'rejected' || sub.status === 'flagged'
-                              ? 'bg-[#FEF2F2] text-[#B91C1C] dark:bg-[#450A0A]/50 dark:text-[#FCA5A5]'
-                              : 'bg-[#9C6631]/14 text-[#855220] dark:bg-[#D4A36A]/18 dark:text-[#E8BA84]'
-                        }`}
-                      >
-                        {sub.status === 'approved'
-                          ? isAr
-                            ? `معتمد (+${sub.coinReward})`
-                            : `Approved (+${sub.coinReward})`
-                          : sub.status === 'rejected'
-                            ? isAr
-                              ? 'مرفوض'
-                              : 'Rejected'
-                            : sub.status === 'flagged'
-                              ? isAr
-                                ? 'مُبلّغ عنه'
-                                : 'Flagged'
-                              : isAr
-                                ? 'قيد المراجعة'
-                                : 'Pending Review'}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
           </div>
+
+          {/* Ambassador's Own Recent Submissions Status (Standalone Card) */}
+          {liveSignedInAmbassador && myRecentSubmissions.length > 0 && (
+            <div id="your-submissions-section" className="scroll-mt-24 rounded-2xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] shadow-sm p-5 sm:p-7 space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0 space-y-1">
+                  <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#9C6631] dark:text-[#D4A36A]">
+                    {isAr ? 'مشاركاتك وإرشاداتك المرسلة' : 'YOUR RECENT SUBMISSIONS'}
+                  </p>
+                  <h3 className="font-editorial text-lg sm:text-xl font-bold text-[#7A1C24] dark:text-[#E2858D]">
+                    {isAr ? 'حالة مشاركاتك الإشرافية' : 'Moderator Review Status'}
+                  </h3>
+                </div>
+                <ShieldCheck className="w-5 h-5 text-[#9C6631] dark:text-[#D4A36A] shrink-0" />
+              </div>
+
+              <div className="space-y-2">
+                {myRecentSubmissions.map((sub) => (
+                  <div
+                    key={sub.id}
+                    className="rounded-xl bg-[#FAF9F6] dark:bg-[#0E151D] border border-[#E6E2DC] dark:border-[#24313F] px-4 py-3 flex items-center justify-between gap-3 text-xs"
+                  >
+                    <p className="text-[#1C1917] dark:text-[#EDEAE4] truncate font-medium">
+                      {sub.responseText}
+                    </p>
+                    <span
+                      className={`shrink-0 px-2.5 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider ${
+                        sub.status === 'approved'
+                          ? 'bg-[#1E4632]/14 text-[#1E4632] dark:bg-[#7CD4A6]/18 dark:text-[#7CD4A6]'
+                          : sub.status === 'rejected' || sub.status === 'flagged'
+                            ? 'bg-[#FEF2F2] text-[#B91C1C] dark:bg-[#450A0A]/50 dark:text-[#FCA5A5]'
+                            : 'bg-[#9C6631]/14 text-[#855220] dark:bg-[#D4A36A]/18 dark:text-[#E8BA84]'
+                      }`}
+                    >
+                      {sub.status === 'approved'
+                        ? isAr
+                          ? `معتمد (+${sub.coinReward})`
+                          : `Approved (+${sub.coinReward})`
+                        : sub.status === 'rejected'
+                          ? isAr
+                            ? 'مرفوض'
+                            : 'Rejected'
+                          : sub.status === 'flagged'
+                            ? isAr
+                              ? 'مُبلّغ عنه'
+                              : 'Flagged'
+                            : isAr
+                              ? 'قيد المراجعة'
+                              : 'Pending Review'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </ScrollReveal>
+        </div>
 
         {/* Live Monthly Leaderboard & #1 Spotlight */}
-        <ScrollReveal className="lg:col-span-5 space-y-4">
+        <div id="leaderboard-section" className="scroll-mt-24 lg:col-span-5 space-y-4">
+          <ScrollReveal>
           <div className="rounded-2xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] shadow-sm overflow-hidden">
             <div className="p-5 sm:p-6 border-b border-[#E6E2DC] dark:border-[#24313F]">
               <div className="flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#9C6631] dark:text-[#D4A36A]">
+                <div className="min-w-0 space-y-1">
+                  <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#9C6631] dark:text-[#D4A36A]">
                     {isAr ? `لوحة شرف ${monthLabel}` : `LIVE LEADERBOARD · ${monthLabel}`}
                   </p>
-                  <h2 className="font-serif text-xl font-bold text-[#6e262c] dark:text-[#F4A6AD]">
-                    {isAr ? 'ترتيب سفراء شباب رمسة' : 'Monthly Youth Leaderboard'}
+                  <h2 className="font-editorial text-xl sm:text-2xl font-bold text-[#7A1C24] dark:text-[#E2858D] mt-0.5">
+                    {isAr ? 'ترتيب سفراء التراث' : 'Monthly Youth Leaderboard'}
                   </h2>
                 </div>
                 <Trophy className="w-6 h-6 text-[#9C6631] dark:text-[#D4A36A] shrink-0" />
@@ -2430,7 +3239,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
             <div className="p-5 sm:p-6 space-y-4">
               {!leaderboardLoaded ? (
                 <div className="py-8 flex items-center justify-center gap-2 text-xs text-[#57534E] dark:text-[#9BA8B5]">
-                  <Loader2 className="w-4 h-4 animate-spin text-[#6e262c] dark:text-[#E2858D]" />
+                  <Loader2 className="w-4 h-4 animate-spin text-[#7A1C24] dark:text-[#E2858D]" />
                   <span>{isAr ? 'جاري تحميل الترتيب المباشر...' : 'Loading live leaderboard...'}</span>
                 </div>
               ) : leaderboard.length === 0 ? (
@@ -2438,8 +3247,8 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                   <div className="flex justify-center">
                     <RamsaCoinEmblem className="w-11 h-11" />
                   </div>
-                  <h3 className="font-serif text-base font-bold text-[#1C1917] dark:text-[#F4F1EA]">
-                    {isAr ? 'كن أول سفير لشباب رمسة!' : 'Be the First Ramsa Youth Ambassador!'}
+                  <h3 className="font-editorial text-base sm:text-lg font-bold text-[#1C1917] dark:text-[#F4F1EA]">
+                    {isAr ? 'كن أول سفير للتراث!' : 'Be the First Ramsa Youth Ambassador!'}
                   </h3>
                   <p className="text-xs text-[#57534E] dark:text-[#9BA8B5] leading-relaxed">
                     {isAr
@@ -2453,7 +3262,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                   {topAmbassador && (
                     <div className="relative overflow-hidden rounded-xl bg-gradient-to-br from-[#FAF9F6] via-[#F7EFE4] to-[#EFE2CE] dark:from-[#1B1713] dark:via-[#241B14] dark:to-[#191511] border border-[#D4A36A]/65 p-4 space-y-3 shadow-xs">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#6e262c] text-white text-[10px] font-bold uppercase tracking-wider">
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#7A1C24] text-white text-[10px] font-bold uppercase tracking-wider">
                           <Trophy className="w-3 h-3 shrink-0" />
                           <span>
                             {isAr ? '#١ سفير الشهر في الظفرة' : '#1 Ambassador of the Month'}
@@ -2473,7 +3282,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                             />
                           </div>
                           <div className="min-w-0">
-                            <p className="font-serif text-base font-bold text-[#1C1917] dark:text-[#F4F1EA] truncate">
+                            <p className="font-editorial text-base font-bold text-[#1C1917] dark:text-[#F4F1EA] truncate">
                               {topAmbassador.displayName}
                             </p>
                             <p className="text-[11px] font-medium text-[#57534E] dark:text-[#CBD5E1] truncate">
@@ -2484,7 +3293,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
 
                         <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FFFFFF]/90 dark:bg-[#131B24]/90 border border-[#D4A36A]/50 shrink-0">
                           <RamsaCoinEmblem className="w-5 h-5" />
-                          <span className="font-serif text-lg font-bold tabular-nums text-[#6e262c] dark:text-[#F4A6AD]">
+                          <span className="font-editorial text-lg font-bold tabular-nums text-[#7A1C24] dark:text-[#E2858D]">
                             {topAmbassador.coins.toLocaleString()}
                           </span>
                         </div>
@@ -2567,12 +3376,470 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
             <Compass className="w-4 h-4 text-[#1E4632] dark:text-[#7CD4A6] shrink-0 mt-0.5" />
             <p className="leading-relaxed">
               {isAr
-                ? 'جميع أنشطة شباب رمسة منظمة وآمنة ومرتبطة مباشرة بكتالوج التراث الإماراتي الموثق في الظفرة.'
+                ? 'جميع أنشطة سفراء التراث منظمة وآمنة ومرتبطة مباشرة بكتالوج التراث الإماراتي الموثق في الظفرة.'
                 : 'All Ramsa Youth missions are structured, guided heritage activities verified against Al Dhafra’s official craft catalog.'}
             </p>
           </div>
         </ScrollReveal>
       </div>
+      </div>
+
+      {/* Dedicated Volunteering Hours & Certificate Section (10-Hour Minimum) */}
+      <div id="volunteering-section" className="scroll-mt-24">
+        <ScrollReveal>
+        <section
+          id="youth-volunteering-studio"
+          aria-label={isAr ? 'ساعات التطوع وشهادة سفراء رمسة' : 'Volunteering Hours & Official Certificate'}
+          className="rounded-2xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#D4A36A]/55 dark:border-[#9C6631]/45 shadow-sm overflow-hidden"
+        >
+          <SaduTrimDivider compact animate={false} />
+
+          <div className="p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-[#FAF9F6] dark:bg-[#0F1720] border-b border-[#E6E2DC] dark:border-[#24313F]">
+            <div className="min-w-0 space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#9C6631] dark:text-[#D4A36A] inline-flex items-center gap-1.5">
+                  <Clock className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {isAr ? 'برنامج ساعات التطوع والشهادة' : 'VOLUNTEERING HOURS & CERTIFICATE STUDIO'}
+                  </span>
+                </p>
+              </div>
+              <h2 className="font-editorial text-xl sm:text-2xl font-bold text-[#6e262c] dark:text-[#F4A6AD]">
+                {isAr
+                  ? 'استبدال العملات بساعات التطوع وطلب الشهادة (١٠ ساعات)'
+                  : 'Verified Volunteering Hours & Certificate (10-Hour Minimum)'}
+              </h2>
+              <p className="text-xs sm:text-sm text-[#57534E] dark:text-[#CBD5E1] max-w-2xl">
+                {isAr
+                  ? `حوّل كل ١٬٠٠٠ عملة رمسة إلى ساعة تطوع معتمدة في ملفك، واطلب شهادتك الرسمية بمجرد إتمام ${YOUTH_CERTIFICATE_MIN_HOURS} ساعات تطوع.`
+                  : `Convert 1,000 Ramsa Coins into 1 stored Volunteering Hour anytime, and unlock your official Verified Volunteering Certificate at ${YOUTH_CERTIFICATE_MIN_HOURS} hours.`}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {liveSignedInAmbassador ? (
+                <>
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#D4A36A]/55 text-xs font-bold text-[#6e262c] dark:text-[#F4A6AD]">
+                    <RamsaCoinEmblem className="w-4 h-4" />
+                    <span className="tabular-nums">
+                      {liveSignedInAmbassador.coins.toLocaleString()}{' '}
+                      {isAr ? 'عملة متاحة' : 'Coins available'}
+                    </span>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#1E4632]/12 dark:bg-[#7CD4A6]/14 border border-[#1E4632]/25 text-xs font-bold text-[#1E4632] dark:text-[#7CD4A6]">
+                    <Clock className="w-3.5 h-3.5 shrink-0" />
+                    <span className="tabular-nums">
+                      {liveSignedInAmbassador.volunteeringHours ?? 0}/{YOUTH_CERTIFICATE_MIN_HOURS}{' '}
+                      {isAr ? 'ساعة تطوع' : 'Volunteering Hrs'}
+                    </span>
+                  </span>
+                </>
+              ) : (
+                <span className="text-[11px] font-semibold px-3 py-1.5 rounded-full bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#2C3A4A] text-[#57534E] dark:text-[#9BA8B5]">
+                  {isAr ? 'سجّل الدخول أعلاه لاستبدال عملاتك' : 'Sign in above to redeem & track hours'}
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="p-5 sm:p-6 space-y-5">
+            {/* Visual Progress Bar Toward 10-Hour Verified Volunteering Certificate */}
+            {(() => {
+              const storedHours = liveSignedInAmbassador?.volunteeringHours ?? 0;
+              const progressPct = Math.min(100, Math.round((storedHours / YOUTH_CERTIFICATE_MIN_HOURS) * 100));
+              const hoursLeft = Math.max(0, YOUTH_CERTIFICATE_MIN_HOURS - storedHours);
+              return (
+                <div className="rounded-xl bg-[#FAF9F6] dark:bg-[#0E151D] border border-[#E6E2DC] dark:border-[#24313F] p-4 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-bold text-[#1C1917] dark:text-[#F4F1EA]">
+                      {isAr
+                        ? `التقدّم نحو شهادة التطوع المعتمدة (${YOUTH_CERTIFICATE_MIN_HOURS} ساعات كحد أدنى)`
+                        : `Progress Toward Official Volunteering Certificate (${YOUTH_CERTIFICATE_MIN_HOURS}-Hour Minimum)`}
+                    </span>
+                    <span className="font-bold tabular-nums text-[#6e262c] dark:text-[#F4A6AD]">
+                      {storedHours} / {YOUTH_CERTIFICATE_MIN_HOURS} {isAr ? 'ساعة' : 'hrs'} ({progressPct}%)
+                    </span>
+                  </div>
+                  <div className="w-full h-2.5 rounded-full bg-[#E6E2DC] dark:bg-[#24313F] overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-[#6e262c] via-[#9C6631] to-[#1E4632] transition-all duration-300"
+                      style={{ width: `${progressPct}%` }}
+                    />
+                  </div>
+                  <p className="text-[11px] text-[#57534E] dark:text-[#9BA8B5]">
+                    {!liveSignedInAmbassador
+                      ? isAr
+                        ? `تحتاج إلى ${YOUTH_CERTIFICATE_MIN_HOURS} ساعات تطوع محفوظة (أي ١٠٬٠٠٠ عملة رمسة إجمالاً) لفتح طلب الشهادة.`
+                        : `Earn 1,000 Coins per Volunteering Hour and collect ${YOUTH_CERTIFICATE_MIN_HOURS} stored hours to unlock your official certificate.`
+                      : hoursLeft === 0
+                        ? isAr
+                          ? 'مبارك! استوفيت الحد الأدنى (١٠ ساعات تطوع) ويمكنك إرسال طلب الشهادة الآن.'
+                          : 'Milestone reached! You have met the 10-hour minimum and can request your Volunteering Certificate below.'
+                        : isAr
+                          ? `متبقي ${hoursLeft} ${hoursLeft === 1 ? 'ساعة' : 'ساعات'} تطوع معتمدة للوصول إلى حد الشهادة (${YOUTH_CERTIFICATE_MIN_HOURS} ساعات).`
+                          : `${hoursLeft} more Volunteering ${hoursLeft === 1 ? 'Hour' : 'Hours'} needed to reach the ${YOUTH_CERTIFICATE_MIN_HOURS}-hour certificate milestone.`}
+                  </p>
+                </div>
+              );
+            })()}
+
+            {redemptionError && (
+              <p className="text-xs font-medium text-[#B91C1C] dark:text-[#FCA5A5] bg-[#FEF2F2] dark:bg-[#450A0A]/40 border border-[#FECACA] dark:border-[#7F1D1D] rounded-xl px-3.5 py-2.5">
+                {redemptionError}
+              </p>
+            )}
+            {redemptionSuccess && (
+              <p className="text-xs font-semibold text-[#1E4632] dark:text-[#7CD4A6] bg-[#1E4632]/10 dark:bg-[#7CD4A6]/14 border border-[#1E4632]/30 rounded-xl px-3.5 py-2.5 flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>{redemptionSuccess}</span>
+              </p>
+            )}
+
+            {certificateError && (
+              <p className="text-xs font-medium text-[#B91C1C] dark:text-[#FCA5A5] bg-[#FEF2F2] dark:bg-[#450A0A]/40 border border-[#FECACA] dark:border-[#7F1D1D] rounded-xl px-3.5 py-2.5">
+                {certificateError}
+              </p>
+            )}
+            {certificateSuccess && (
+              <div className="rounded-xl bg-[#1E4632]/10 dark:bg-[#7CD4A6]/14 border border-[#1E4632]/30 px-4 py-3 text-xs text-[#1E4632] dark:text-[#7CD4A6] space-y-1">
+                <p className="font-bold flex items-center gap-2">
+                  <FileCheck2 className="w-4 h-4 shrink-0" />
+                  <span>
+                    {isAr
+                      ? 'تم تسجيل طلب شهادة التطوع بنجاح!'
+                      : 'Volunteering Certificate Request Submitted!'}
+                  </span>
+                </p>
+                <p className="opacity-90">
+                  {isAr
+                    ? `رقم المرجع: ${certificateSuccess.id} · الساعات المسجلة: ${certificateSuccess.volunteeringHours} ساعة · سيتم التواصل على ${certificateSuccess.email || certificateSuccess.ambassadorId}.`
+                    : `Reference ID: ${certificateSuccess.id} · Logged Hours: ${certificateSuccess.volunteeringHours} hrs · Recorded for ${certificateSuccess.displayName} (${certificateSuccess.email || certificateSuccess.ambassadorId}).`}
+                </p>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {/* Card 1: Redeem 1,000 Ramsa Coins = 1 Verified Volunteering Hour */}
+              {(() => {
+                const userCoins = liveSignedInAmbassador?.coins ?? 0;
+                const canAfford =
+                  Boolean(liveSignedInAmbassador) && userCoins >= YOUTH_VOLUNTEERING_COIN_COST;
+                const missing = Math.max(0, YOUTH_VOLUNTEERING_COIN_COST - userCoins);
+                const isRedeeming = redeemingOptionId === 'vol-1hr';
+
+                return (
+                  <div className="rounded-xl bg-[#FAF9F6] dark:bg-[#0E151D] border border-[#D4A36A]/45 dark:border-[#24313F] p-4 flex flex-col justify-between gap-3">
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#1E4632]/12 dark:bg-[#7CD4A6]/15 text-[#1E4632] dark:text-[#7CD4A6] text-[10px] font-bold">
+                          <Clock className="w-3 h-3 shrink-0" />
+                          <span>{isAr ? '+١ ساعة تطوع' : '+1 Volunteering Hour'}</span>
+                        </span>
+                        <span className="inline-flex items-center gap-1 text-xs font-bold text-[#6e262c] dark:text-[#F4A6AD]">
+                          <RamsaCoinEmblem className="w-4 h-4" />
+                          <span>
+                            {YOUTH_VOLUNTEERING_COIN_COST.toLocaleString()}{' '}
+                            {isAr ? 'عملة' : 'Coins'}
+                          </span>
+                        </span>
+                      </div>
+
+                      <h3 className="font-editorial text-base sm:text-lg font-bold text-[#1C1917] dark:text-[#F4F1EA]">
+                        {isAr
+                          ? '١٬٠٠٠ عملة رمسة = ساعة تطوع معتمدة'
+                          : '1,000 Ramsa Coins = 1 Volunteering Hour'}
+                      </h3>
+                      <p className="text-xs text-[#57534E] dark:text-[#CBD5E1] leading-relaxed">
+                        {isAr
+                          ? 'يخصم ١٬٠٠٠ عملة رمسة فورياً ويضيف +١ ساعة تطوع معتمدة إلى رصيدك المحفوظ نحو حد الشهادة (١٠ ساعات).'
+                          : 'Atomically deducts 1,000 Ramsa Coins and stores +1 Verified Volunteering Hour toward your 10-hour certificate minimum.'}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#E6E2DC] dark:border-[#24313F]">
+                      <span className="text-[11px] font-medium text-[#57534E] dark:text-[#9BA8B5]">
+                        {!liveSignedInAmbassador
+                          ? isAr
+                            ? 'يتطلب تسجيل الدخول'
+                            : 'Sign in required'
+                          : canAfford
+                            ? isAr
+                              ? 'جاهز للاستبدال'
+                              : 'Ready to redeem'
+                            : isAr
+                              ? `ينقصك ${missing.toLocaleString()} عملة`
+                              : `${missing.toLocaleString()} more coins needed`}
+                      </span>
+
+                      <button
+                        type="button"
+                        disabled={!canAfford || redeemingOptionId !== null}
+                        onClick={handleRedeemVolunteeringHours}
+                        className="ramsa-btn-tactile min-h-[38px] px-4 py-1.5 rounded-xl bg-[#1E4632] dark:bg-[#266346] text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-45 cursor-pointer disabled:cursor-not-allowed"
+                      >
+                        {isRedeeming ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                        ) : (
+                          <Clock className="w-3.5 h-3.5 shrink-0" />
+                        )}
+                        <span>{isAr ? 'استبدال ساعة تطوع' : 'Redeem 1 Hour'}</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* Card 2: Request Volunteering Certificate (Requires 10+ Hours) */}
+              {(() => {
+                const storedHours = liveSignedInAmbassador?.volunteeringHours ?? 0;
+                const canRequestCert =
+                  Boolean(liveSignedInAmbassador) && storedHours >= YOUTH_CERTIFICATE_MIN_HOURS;
+                const remainingHours = Math.max(0, YOUTH_CERTIFICATE_MIN_HOURS - storedHours);
+
+                return (
+                  <div className="rounded-xl bg-[#FAF9F6] dark:bg-[#0E151D] border border-[#D4A36A]/45 dark:border-[#24313F] p-4 flex flex-col justify-between gap-3">
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#6e262c]/12 dark:bg-[#E2858D]/18 text-[#6e262c] dark:text-[#F4A6AD] text-[10px] font-bold">
+                          <FileCheck2 className="w-3 h-3 shrink-0" />
+                          <span>
+                            {isAr
+                              ? `حد أدنى ${YOUTH_CERTIFICATE_MIN_HOURS} ساعات`
+                              : `Min ${YOUTH_CERTIFICATE_MIN_HOURS} Hours`}
+                          </span>
+                        </span>
+                        <span className="text-xs font-bold tabular-nums text-[#1E4632] dark:text-[#7CD4A6]">
+                          {storedHours}/{YOUTH_CERTIFICATE_MIN_HOURS}{' '}
+                          {isAr ? 'ساعة محفوظة' : 'hrs stored'}
+                        </span>
+                      </div>
+
+                      <h3 className="font-editorial text-base sm:text-lg font-bold text-[#1C1917] dark:text-[#F4F1EA]">
+                        {isAr
+                          ? 'طلب شهادة التطوع التراثية المعتمدة'
+                          : 'Verified Volunteering Certificate Request'}
+                      </h3>
+                      <p className="text-xs text-[#57534E] dark:text-[#CBD5E1] leading-relaxed">
+                        {isAr
+                          ? `عند وصولك إلى ${YOUTH_CERTIFICATE_MIN_HOURS} ساعات تطوع معتمدة على الأقل في ملفك، أرسل طلباً لتوثيق ساعاتك وإصدار شهادتك الرسمية.`
+                          : `Once you reach at least ${YOUTH_CERTIFICATE_MIN_HOURS} stored Volunteering Hours, submit an official certificate request recorded with your Ambassador ID, hours, and email.`}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#E6E2DC] dark:border-[#24313F]">
+                      <span className="text-[11px] font-medium text-[#57534E] dark:text-[#9BA8B5]">
+                        {!liveSignedInAmbassador
+                          ? isAr
+                            ? 'يتطلب تسجيل الدخول'
+                            : 'Sign in required'
+                          : canRequestCert
+                            ? isAr
+                              ? `مؤهل (${storedHours} ساعة)`
+                              : `Eligible (${storedHours} hrs)`
+                            : isAr
+                              ? `يتطلب ${YOUTH_CERTIFICATE_MIN_HOURS} ساعات (متبقي ${remainingHours})`
+                              : `Requires ${YOUTH_CERTIFICATE_MIN_HOURS} hrs (${remainingHours} more needed)`}
+                      </span>
+
+                      <button
+                        type="button"
+                        disabled={!canRequestCert || requestingCertificate}
+                        onClick={handleRequestVolunteeringCertificate}
+                        className="ramsa-btn-tactile min-h-[38px] px-4 py-1.5 rounded-xl bg-[#6e262c] hover:bg-[#5c1e24] text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-45 cursor-pointer disabled:cursor-not-allowed"
+                      >
+                        {requestingCertificate ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                        ) : (
+                          <FileCheck2 className="w-3.5 h-3.5 shrink-0" />
+                        )}
+                        <span>
+                          {isAr
+                            ? 'طلب شهادة التطوع'
+                            : 'Request Volunteering Certificate'}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+
+            {/* Signed-in Ambassador's Logged Volunteering Credits & Certificate Requests */}
+            {liveSignedInAmbassador &&
+              (certificateRequests.length > 0 || redemptions.length > 0) && (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t border-[#E6E2DC] dark:border-[#24313F]">
+                  {redemptions.length > 0 && (
+                    <div className="space-y-2">
+                      <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-[#57534E] dark:text-[#9BA8B5]">
+                        {isAr
+                          ? 'سجل ساعات التطوع المسجلة'
+                          : 'LOGGED VOLUNTEERING REDEMPTIONS'}
+                      </p>
+                      <div className="space-y-1.5">
+                        {redemptions.slice(0, 5).map((rec) => (
+                          <div
+                            key={rec.id}
+                            className="rounded-lg bg-[#FAF9F6] dark:bg-[#0E151D] border border-[#E6E2DC] dark:border-[#24313F] px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <CheckCircle2 className="w-3.5 h-3.5 text-[#1E4632] dark:text-[#7CD4A6] shrink-0" />
+                              <span className="font-semibold text-[#1C1917] dark:text-[#EDEAE4] truncate">
+                                {rec.rewardTitle}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0 text-[11px]">
+                              <span className="font-bold text-[#1E4632] dark:text-[#7CD4A6]">
+                                +{rec.hoursCredited}{' '}
+                                {isAr ? 'س' : rec.hoursCredited === 1 ? 'hr' : 'hrs'}
+                              </span>
+                              <span className="text-[#57534E] dark:text-[#9BA8B5]">
+                                (-{rec.coinsSpent.toLocaleString()} {isAr ? 'عملة' : 'coins'})
+                              </span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {certificateRequests.length > 0 && (
+                    <div className="space-y-2">
+                      <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-[#57534E] dark:text-[#9BA8B5]">
+                        {isAr
+                          ? 'طلبات شهادات التطوع المرسلة'
+                          : 'SUBMITTED CERTIFICATE REQUESTS'}
+                      </p>
+                      <div className="space-y-1.5">
+                        {certificateRequests.slice(0, 5).map((req) => (
+                          <div
+                            key={req.id}
+                            className="rounded-lg bg-[#FAF9F6] dark:bg-[#0E151D] border border-[#E6E2DC] dark:border-[#24313F] px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <FileCheck2 className="w-3.5 h-3.5 text-[#6e262c] dark:text-[#F4A6AD] shrink-0" />
+                              <span className="font-semibold text-[#1C1917] dark:text-[#EDEAE4] truncate">
+                                {req.volunteeringHours}{' '}
+                                {isAr
+                                  ? 'ساعة تطوع'
+                                  : req.volunteeringHours === 1
+                                    ? 'Volunteering Hr'
+                                    : 'Volunteering Hrs'}
+                              </span>
+                            </div>
+                            <span className="px-2 py-0.5 rounded-full bg-[#1E4632]/12 dark:bg-[#7CD4A6]/15 text-[#1E4632] dark:text-[#7CD4A6] text-[10px] font-bold">
+                              {req.status === 'issued'
+                                ? isAr
+                                  ? 'تم الإصدار'
+                                  : 'Issued'
+                                : isAr
+                                  ? 'قيد التجهيز'
+                                  : 'Logged / Pending'}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+          </div>
+
+          <SaduTrimDivider compact animate={false} />
+        </section>
+      </ScrollReveal>
+      </div>
+
+      {/* Dedicated Community & Partner Perks Roadmap Section */}
+      <div id="perks-roadmap-section" className="scroll-mt-24">
+        <ScrollReveal>
+        <div className="rounded-2xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] shadow-sm overflow-hidden">
+          <div className="p-5 sm:p-6 space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0 space-y-1">
+                <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#9C6631] dark:text-[#D4A36A] inline-flex items-center gap-1.5">
+                  <Gift className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {isAr ? 'مزايا الشركاء والمجتمع' : 'COMMUNITY & PARTNER PERKS ROADMAP'}
+                  </span>
+                </p>
+                <h2 className="font-editorial text-lg sm:text-xl font-bold text-[#6e262c] dark:text-[#F4A6AD]">
+                  {isAr
+                    ? 'قسائم السوق وورش العمل التراثية (قريباً)'
+                    : 'Local Souq Coupons, Workshop Passes & Sponsor Perks'}
+                </h2>
+              </div>
+            </div>
+
+            {/* Transparent Monetary Policy Notice */}
+            <div className="rounded-xl bg-[#FAF9F6] dark:bg-[#0E151D] border border-[#D4A36A]/45 px-4 py-3 flex items-start gap-2.5 text-xs text-[#57534E] dark:text-[#CBD5E1]">
+              <Info className="w-4 h-4 text-[#9C6631] dark:text-[#D4A36A] shrink-0 mt-0.5" />
+              <p className="leading-relaxed">
+                {isAr
+                  ? `ملاحظة شفافة: المكافآت النقدية أو المالية غير متاحة حالياً. يمكنك استبدال عملات رمسة الآن بساعات تطوع معتمدة (١٬٠٠٠ عملة = ١ ساعة) وصولاً إلى شهادة التطوع الرسمية (${YOUTH_CERTIFICATE_MIN_HOURS} ساعات)، كما نعمل حالياً مع شركاء الظفرة لتوفير قسائم السوق وورش العمل قريباً.`
+                  : `Transparent Notice: Monetary or cash rewards are not currently available. Coins can be redeemed today for Verified Volunteering Hours (1,000 Coins = 1 hr toward the ${YOUTH_CERTIFICATE_MIN_HOURS}-hour certificate), while local Souq partner coupons, cultural workshop passes, and sponsor recognition perks are upcoming features we are actively working toward.`}
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {[
+                {
+                  id: 'perk-souq',
+                  titleEn: 'Local Souq Coupons',
+                  titleAr: 'قسائم سوق الظفرة المحلي',
+                  descEn:
+                    'Upcoming artisan discounts & refreshments at participating Al Dhafra family maker stalls.',
+                  descAr:
+                    'خصومات ومزايا مستقبلية لدى الأسر المنتجة والحرفيين المشاركين في سوق الظفرة.',
+                  icon: Ticket,
+                },
+                {
+                  id: 'perk-workshop',
+                  titleEn: 'Cultural Workshop Passes',
+                  titleAr: 'بطاقات ورش العمل التراثية',
+                  descEn:
+                    'Hands-on community sessions in Al-Sadu weaving, Khoos braiding, and Emirati hospitality.',
+                  descAr:
+                    'دعوات لحضور ورش تطبيقية في نسج السدو وسف الخوص والضيافة الإماراتية.',
+                  icon: Compass,
+                },
+                {
+                  id: 'perk-badge',
+                  titleEn: 'Sponsor Recognition Badges',
+                  titleAr: 'شارات تكريم الرعاة والمجتمع',
+                  descEn:
+                    'Official Al Dhafra Youth Heritage Steward recognition honors backed by cultural partners.',
+                  descAr:
+                    'شارات تقدير رسمية لسفراء التراث بالتعاون مع الشركاء والجهات الثقافية الداعمة.',
+                  icon: Award,
+                },
+              ].map((perk) => {
+                const IconComp = perk.icon;
+                return (
+                  <div
+                    key={perk.id}
+                    className="rounded-xl bg-[#FAF9F6] dark:bg-[#0E151D] border border-dashed border-[#D4A36A]/50 p-3.5 space-y-2 opacity-95"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <IconComp className="w-4 h-4 text-[#9C6631] dark:text-[#D4A36A] shrink-0" />
+                      <span className="px-2 py-0.5 rounded-full bg-[#9C6631]/14 text-[#855220] dark:bg-[#D4A36A]/18 dark:text-[#E8BA84] text-[10px] font-bold">
+                        {isAr ? 'قريباً' : 'Coming Soon'}
+                      </span>
+                    </div>
+                    <h3 className="text-xs sm:text-sm font-bold text-[#1C1917] dark:text-[#F4F1EA]">
+                      {isAr ? perk.titleAr : perk.titleEn}
+                    </h3>
+                    <p className="text-[11px] text-[#57534E] dark:text-[#9BA8B5] leading-relaxed">
+                      {isAr ? perk.descAr : perk.descEn}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          <SaduTrimDivider compact animate={false} />
+        </div>
+      </ScrollReveal>
 
       {/* Passcode-Protected Ramsa Moderator Queue */}
       <ScrollReveal>
@@ -2586,7 +3853,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                   <Lock className="w-3.5 h-3.5" />
                 )}
                 <span>
-                  {isAr ? 'بوابة إشراف شباب رمسة' : 'RAMSA MODERATOR QUEUE'}
+                  {isAr ? 'بوابة إشراف سفراء التراث' : 'RAMSA MODERATOR QUEUE'}
                 </span>
               </p>
               <h2 className="font-serif text-lg sm:text-xl font-bold text-[#1C1917] dark:text-[#F4F1EA]">
@@ -2891,6 +4158,168 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
           <SaduTrimDivider compact animate={false} />
         </div>
       </ScrollReveal>
-    </section>
+      </div>
+
+      {/* Self-Service Account Deletion Warning & Credential Confirmation Modal (Portaled above sticky header & bottom nav + Ramsa Sadu Heritage Styling) */}
+      {deleteModalOpen &&
+        liveSignedInAmbassador &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="presentation"
+            dir={isAr ? 'rtl' : 'ltr'}
+            lang={lang}
+            onClick={(e) => {
+              if (e.target === e.currentTarget && !deletingAccount) {
+                setDeleteModalOpen(false);
+              }
+            }}
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-black/50 backdrop-blur-xs"
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="youth-delete-account-title"
+              onClick={(e) => e.stopPropagation()}
+              className="max-h-[82vh] overflow-y-auto w-full max-w-md overscroll-contain rounded-2xl bg-[#FFFFFF] dark:bg-[#131B24] border-2 border-[#7A1C24]/50 dark:border-[#9C6631]/60 shadow-2xl text-[#1C1917] dark:text-[#EDEAE4]"
+            >
+              <SaduTrimDivider compact animate={false} />
+
+              <div className="p-5 bg-[#FAF9F6] dark:bg-[#0F1720] border-b border-[#E6E2DC] dark:border-[#24313F] flex items-start justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-[#6e262c]/12 dark:bg-[#E2858D]/15 border border-[#6e262c]/30 dark:border-[#E2858D]/30 flex items-center justify-center shrink-0 mt-0.5">
+                    <RamsaCoinEmblem className="w-6 h-6" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#9C6631] dark:text-[#D4A36A]">
+                      {isAr ? 'جواز سفير رمسة · إجراء نهائي' : 'RAMSA AMBASSADOR PASS · PERMANENT ACTION'}
+                    </p>
+                    <h3
+                      id="youth-delete-account-title"
+                      className="font-editorial text-lg sm:text-xl font-bold text-[#6e262c] dark:text-[#F4A6AD] mt-0.5"
+                    >
+                      {isAr ? 'حذف حساب السفير' : 'Delete Ambassador Account'}
+                    </h3>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={deletingAccount}
+                  onClick={() => setDeleteModalOpen(false)}
+                  aria-label={isAr ? 'إغلاق' : 'Close dialog'}
+                  className="p-1.5 rounded-lg border border-[#E6E2DC] dark:border-[#2C3A4A] bg-[#FFFFFF] dark:bg-[#131B24] text-[#57534E] dark:text-[#CBD5E1] hover:border-[#6e262c] hover:text-[#6e262c] cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <form onSubmit={handleConfirmDeleteAccount} className="p-5 space-y-4">
+                <div className="rounded-xl bg-[#6e262c]/8 dark:bg-[#7A1C24]/25 border border-[#7A1C24]/30 dark:border-[#E2858D]/30 px-3.5 py-3 flex items-start gap-2.5">
+                  <AlertTriangle className="w-4 h-4 text-[#7A1C24] dark:text-[#F4A6AD] shrink-0 mt-0.5" />
+                  <p className="text-xs text-[#6e262c] dark:text-[#F5EFE6] leading-relaxed font-medium">
+                    {isAr
+                      ? 'تحذير: سيؤدي حذف حسابك إلى إزالة ملف السفير الخاص بك، ورصيد عملات رمسة، وساعات التطوع والتقدّم غير المستبدل نهائياً من قاعدة البيانات ولوحة الشرف. لا يمكن التراجع عن هذا الإجراء.'
+                      : 'Warning: Deleting your account permanently removes your Youth Ambassador profile, Ramsa Coins balance, stored volunteering progress, and leaderboard rank. This action cannot be undone.'}
+                  </p>
+                </div>
+
+                <div className="rounded-xl bg-[#FAF9F6] dark:bg-[#0E151D] border border-[#D4A36A]/45 px-3.5 py-2.5 text-xs text-[#57534E] dark:text-[#CBD5E1]">
+                  {isAr
+                    ? `للتأكيد، أعد إدخال معرف السفير (${liveSignedInAmbassador.ambassadorId}) أو اسم العرض (${liveSignedInAmbassador.displayName}) مع الرمز السري المكون من ٤ أرقام.`
+                    : `To confirm, re-enter your Ambassador ID (${liveSignedInAmbassador.ambassadorId}) or Display Name (${liveSignedInAmbassador.displayName}) along with your 4-digit PIN.`}
+                </div>
+
+                <div className="space-y-3">
+                  <div>
+                    <label
+                      htmlFor="youth-delete-confirm-identifier"
+                      className="block text-xs font-semibold text-[#1C1917] dark:text-[#EDEAE4] mb-1.5"
+                    >
+                      {isAr ? 'معرف السفير أو اسم العرض' : 'Ambassador ID or Display Name'}
+                    </label>
+                    <input
+                      id="youth-delete-confirm-identifier"
+                      type="text"
+                      value={deleteConfirmIdentifier}
+                      onChange={(e) => setDeleteConfirmIdentifier(e.target.value)}
+                      placeholder={
+                        isAr
+                          ? `${liveSignedInAmbassador.ambassadorId} أو ${liveSignedInAmbassador.displayName}`
+                          : `${liveSignedInAmbassador.ambassadorId} or ${liveSignedInAmbassador.displayName}`
+                      }
+                      className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-[#E6E2DC] dark:border-[#2C3A4A] bg-[#FAF9F6] dark:bg-[#0E151D] text-sm text-[#1C1917] dark:text-[#F4F1EA] focus:outline-none focus:border-[#7A1C24] dark:focus:border-[#D4A36A]"
+                      required
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="youth-delete-confirm-pin"
+                      className="block text-xs font-semibold text-[#1C1917] dark:text-[#EDEAE4] mb-1.5"
+                    >
+                      {isAr ? 'الرمز السري (٤ أرقام)' : '4-Digit PIN'}
+                    </label>
+                    <input
+                      id="youth-delete-confirm-pin"
+                      type="password"
+                      inputMode="numeric"
+                      pattern="\d{4}"
+                      maxLength={4}
+                      value={deleteConfirmPin}
+                      onChange={(e) =>
+                        setDeleteConfirmPin(normalizeNumericPin(e.target.value))
+                      }
+                      placeholder="••••"
+                      className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-[#E6E2DC] dark:border-[#2C3A4A] bg-[#FAF9F6] dark:bg-[#0E151D] text-sm tracking-[0.3em] text-[#1C1917] dark:text-[#F4F1EA] focus:outline-none focus:border-[#7A1C24] dark:focus:border-[#D4A36A]"
+                      required
+                    />
+                  </div>
+                </div>
+
+                {deleteAccountError && (
+                  <p className="text-xs font-medium text-[#B91C1C] dark:text-[#FCA5A5] bg-[#FEF2F2] dark:bg-[#450A0A]/40 border border-[#FECACA] dark:border-[#7F1D1D] rounded-xl px-3 py-2">
+                    {deleteAccountError}
+                  </p>
+                )}
+
+                <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2 border-t border-[#E6E2DC] dark:border-[#24313F]">
+                  <button
+                    type="button"
+                    disabled={deletingAccount}
+                    onClick={() => setDeleteModalOpen(false)}
+                    className="ramsa-btn-tactile min-h-[40px] px-4 py-2 rounded-xl border border-[#E6E2DC] dark:border-[#2C3A4A] bg-[#FAF9F6] dark:bg-[#0E151D] hover:border-[#9C6631] text-xs font-semibold text-[#57534E] dark:text-[#CBD5E1] cursor-pointer"
+                  >
+                    {isAr ? 'إلغاء' : 'Cancel'}
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={deletingAccount}
+                    className="ramsa-btn-tactile min-h-[40px] px-4 py-2 rounded-xl bg-[#7A1C24] hover:bg-[#5c1e24] text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
+                  >
+                    {deletingAccount ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    ) : (
+                      <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    <span>
+                      {deletingAccount
+                        ? isAr
+                          ? 'جاري الحذف النهائي...'
+                          : 'Deleting...'
+                        : isAr
+                          ? 'حذف الحساب نهائياً'
+                          : 'Permanently Delete Account'}
+                    </span>
+                  </button>
+                </div>
+              </form>
+
+              <SaduTrimDivider compact animate={false} />
+            </div>
+          </div>,
+          document.body
+        )}
+    </div>
   );
 };

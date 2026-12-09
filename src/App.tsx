@@ -252,6 +252,10 @@ export default function App() {
     () => initialLocalProgress.current?.craftCursor || 'default'
   );
   const [postcardCraftId, setPostcardCraftId] = useState<CraftId>('al-sadu');
+  const [exploredCraftIds, setExploredCraftIds] = useState<CraftId[]>(
+    () => initialLocalProgress.current?.exploredCraftIds ?? []
+  );
+  const [souqFocusedCraftId, setSouqFocusedCraftId] = useState<CraftId | null>(null);
 
   const dashboardRef = useRef<DashboardState>(dashboard);
   dashboardRef.current = dashboard;
@@ -309,6 +313,22 @@ export default function App() {
     };
     initialLocalProgress.current = merged;
     saveLocalUserProgress(merged);
+  };
+
+  const handleExploreCraftInSouq = (craftId: CraftId) => {
+    setExploredCraftIds((prev) => {
+      if (prev.includes(craftId)) return prev;
+      const next = [...prev, craftId];
+      const existingLocal = initialLocalProgress.current;
+      persistLocalProgressUpdate({
+        earnedBadgeIds: existingLocal?.earnedBadgeIds ?? dashboard.earnedBadgeIds,
+        savedCraftIds: existingLocal?.savedCraftIds ?? dashboard.savedCraftIds,
+        savedRouteIds: existingLocal?.savedRouteIds ?? dashboard.savedRouteIds,
+        savedBusinessIds: existingLocal?.savedBusinessIds ?? dashboard.savedBusinessIds,
+        exploredCraftIds: next,
+      });
+      return next;
+    });
   };
 
   const syncNewlyUnlockedMilestones = (nextEarnedIds: CraftId[]) => {
@@ -1865,6 +1885,10 @@ export default function App() {
             lang={lang}
             businesses={mergedDashboard.familyBusinesses}
             savedBusinessIds={dashboard.savedBusinessIds || []}
+            focusedCraftId={souqFocusedCraftId}
+            exploredCraftIds={exploredCraftIds}
+            onExploreCraft={handleExploreCraftInSouq}
+            onClearFocusedCraft={() => setSouqFocusedCraftId(null)}
             onToggleSaveBusiness={handleToggleSaveBusiness}
             onNavigatePostBusiness={navigateToFamilyFootprint}
             onNavigateKeepRamsa={navigateToKeepRamsa}
@@ -1921,11 +1945,12 @@ export default function App() {
         ) : activeTab === 'youth' ? (
           <RamsaYouthSection
             lang={lang}
-            savedCraftIds={dashboard.savedCraftIds}
-            onOpenSouq={() => {
+            exploredCraftIds={exploredCraftIds}
+            onOpenSouq={(craftId) => {
               clearKeepRamsaTimer();
               setScannerOpen(false);
               setActiveCraftId(null);
+              setSouqFocusedCraftId(craftId ?? null);
               setActiveTab('souq');
               window.scrollTo(0, 0);
             }}

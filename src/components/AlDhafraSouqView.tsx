@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bookmark,
   BookmarkCheck,
+  BookOpen,
   Check,
   CheckCircle2,
   ExternalLink,
@@ -19,10 +20,11 @@ import {
   Store,
   X,
 } from 'lucide-react';
-import { AL_DHAFRA_TOWN_AR, BUSINESS_CATEGORY_AR } from '../data/heritageData';
+import { AL_DHAFRA_TOWN_AR, BUSINESS_CATEGORY_AR, CRAFT_LIST, CRAFT_STORIES } from '../data/heritageData';
 import type { Lang } from '../i18n/translations';
 import type {
   BusinessCategory,
+  CraftId,
   FamilyBusiness,
   YouthHelpRequest,
   YouthRequestCategory,
@@ -145,6 +147,10 @@ interface AlDhafraSouqViewProps {
   lang: Lang;
   businesses: FamilyBusiness[];
   savedBusinessIds: string[];
+  focusedCraftId?: CraftId | null;
+  exploredCraftIds?: CraftId[];
+  onExploreCraft?: (craftId: CraftId) => void;
+  onClearFocusedCraft?: () => void;
   onToggleSaveBusiness: (businessId: string, nextSaved: boolean) => void;
   onNavigatePostBusiness: () => void;
   onNavigateKeepRamsa: () => void;
@@ -157,6 +163,10 @@ export const AlDhafraSouqView: React.FC<AlDhafraSouqViewProps> = ({
   lang,
   businesses,
   savedBusinessIds,
+  focusedCraftId = null,
+  exploredCraftIds = [],
+  onExploreCraft,
+  onClearFocusedCraft,
   onToggleSaveBusiness,
   onNavigatePostBusiness,
   onNavigateKeepRamsa,
@@ -169,6 +179,17 @@ export const AlDhafraSouqView: React.FC<AlDhafraSouqViewProps> = ({
   const [activeFilter, setActiveFilter] = useState<SouqFilterId>('all');
   const [copiedBizId, setCopiedBizId] = useState<string | null>(null);
   const [activeBizId, setActiveBizId] = useState<string | null>(null);
+  const [openedCraftId, setOpenedCraftId] = useState<CraftId | null>(null);
+  const craftExplorerRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (!focusedCraftId) return;
+    setOpenedCraftId((prev) => (prev === focusedCraftId ? null : prev));
+    const timer = window.setTimeout(() => {
+      craftExplorerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 80);
+    return () => window.clearTimeout(timer);
+  }, [focusedCraftId]);
 
   // Ask a Youth Ambassador state
   const [youthRequests, setYouthRequests] = useState<YouthHelpRequest[]>([]);
@@ -902,6 +923,161 @@ export const AlDhafraSouqView: React.FC<AlDhafraSouqViewProps> = ({
           </div>
         </section>
       )}
+
+      {/* Interactive Souq Craft Heritage Explorer (for genuine craft discovery) */}
+      <ScrollReveal>
+        <section
+          ref={craftExplorerRef}
+          aria-label={isAr ? 'استكشف الحرف التقليدية في السوق' : 'Explore Traditional Crafts in the Souq'}
+          className={`relative overflow-hidden rounded-2xl bg-[#FFFFFF] dark:bg-[#131B24] border shadow-sm transition-colors ${
+            focusedCraftId
+              ? 'border-[#9C6631] dark:border-[#D4A36A] ring-2 ring-[#9C6631]/20'
+              : 'border-[#E6E2DC] dark:border-[#24313F]'
+          }`}
+        >
+          <div className="p-5 sm:p-7 space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0 space-y-1">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#1E4632]/10 dark:bg-[#7CD4A6]/15 text-[#1E4632] dark:text-[#7CD4A6] text-[11px] font-bold uppercase tracking-[0.14em]">
+                  <BookOpen className="w-3.5 h-3.5 shrink-0" />
+                  <span>{isAr ? 'استكشاف الحرف التراثية' : 'SOUQ CRAFT DISCOVERY'}</span>
+                </span>
+                <h2 className="font-editorial text-xl sm:text-2xl font-bold text-[#7A1C24] dark:text-[#E2858D]">
+                  {isAr ? 'افتح واستكشف حرف الظفرة التقليدية' : 'Open & Explore Al Dhafra Traditional Crafts'}
+                </h2>
+                <p className="text-xs sm:text-sm text-[#57534E] dark:text-[#9BA8B5] max-w-2xl">
+                  {isAr
+                    ? 'اختر أي حرفة أدناه لفتح قصتها وتفاصيلها داخل السوق وتوثيق استكشافك تلقائياً في شباب رمسة.'
+                    : 'Tap any traditional craft below to read its Al Dhafra heritage story and automatically log it as explored for Ramsa Youth.'}
+                </p>
+              </div>
+              {focusedCraftId && onClearFocusedCraft && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onPlayClick();
+                    onClearFocusedCraft();
+                  }}
+                  className="text-xs font-semibold text-[#57534E] dark:text-[#9BA8B5] hover:text-[#1C1917] dark:hover:text-[#EDEAE4] px-2.5 py-1 rounded-lg border border-[#E6E2DC] dark:border-[#24313F] cursor-pointer"
+                >
+                  {isAr ? 'إلغاء التمييز' : 'Clear highlight'}
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {CRAFT_LIST.slice(0, 6).map((craft) => {
+                const story = CRAFT_STORIES[craft.id];
+                const isExplored = exploredCraftIds.includes(craft.id);
+                const isOpened = openedCraftId === craft.id;
+                const isFocused = focusedCraftId === craft.id && !isOpened;
+                return (
+                  <button
+                    key={craft.id}
+                    type="button"
+                    onClick={() => {
+                      onPlayClick();
+                      setOpenedCraftId(craft.id);
+                      onExploreCraft?.(craft.id);
+                      if (focusedCraftId === craft.id) {
+                        onClearFocusedCraft?.();
+                      }
+                    }}
+                    className={`rounded-xl border p-3 text-start flex items-center gap-3 transition-all cursor-pointer ${
+                      isOpened
+                        ? 'border-[#1E4632] dark:border-[#7CD4A6] bg-[#1E4632]/10 dark:bg-[#7CD4A6]/12'
+                        : isFocused
+                          ? 'border-[#9C6631] dark:border-[#D4A36A] bg-[#9C6631]/10 dark:bg-[#D4A36A]/12 ring-2 ring-[#9C6631]/25'
+                          : isExplored
+                            ? 'border-[#1E4632]/45 dark:border-[#7CD4A6]/45 bg-[#FAF9F6] dark:bg-[#0B1117]'
+                            : 'border-[#E6E2DC] dark:border-[#24313F] bg-[#FAF9F6] dark:bg-[#0B1117] hover:border-[#9C6631]'
+                    }`}
+                  >
+                    <img
+                      src={craft.imageUrl}
+                      alt={isAr ? craft.shortLabelAr : craft.shortLabel}
+                      referrerPolicy="no-referrer"
+                      className="w-12 h-12 rounded-lg object-cover shrink-0 border border-[#E6E2DC] dark:border-[#24313F]"
+                    />
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="font-amiri text-sm font-bold text-[#1C1917] dark:text-[#EDEAE4] truncate">
+                          {isAr ? craft.shortLabelAr : craft.shortLabel}
+                        </span>
+                        {isExplored ? (
+                          <CheckCircle2 className="w-4 h-4 text-[#1E4632] dark:text-[#7CD4A6] shrink-0" />
+                        ) : isFocused ? (
+                          <span className="px-1.5 py-0.5 rounded bg-[#9C6631] text-white text-[9px] font-bold uppercase shrink-0">
+                            {isAr ? 'افتح' : 'Open'}
+                          </span>
+                        ) : null}
+                      </div>
+                      <p className="text-[11px] text-[#57534E] dark:text-[#9BA8B5] truncate">
+                        {isAr ? story.oasisOriginAr : story.oasisOrigin}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {openedCraftId && CRAFT_STORIES[openedCraftId] && (() => {
+              const story = CRAFT_STORIES[openedCraftId];
+              return (
+                <div className="rounded-xl bg-[#FAF9F6] dark:bg-[#0B1117] border border-[#1E4632]/40 dark:border-[#7CD4A6]/35 p-4 sm:p-5 space-y-3">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <img
+                        src={story.imageUrl}
+                        alt={isAr ? story.arabicTitle : story.title}
+                        referrerPolicy="no-referrer"
+                        className="w-14 h-14 rounded-xl object-cover shrink-0 border border-[#E6E2DC] dark:border-[#24313F]"
+                      />
+                      <div className="min-w-0 space-y-0.5">
+                        <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-[#1E4632] dark:text-[#7CD4A6]">
+                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                          <span>
+                            {isAr ? 'تم توثيق استكشاف الحرفة' : 'Craft Explored in Souq'}
+                          </span>
+                        </span>
+                        <h3 className="font-editorial text-lg sm:text-xl font-bold text-[#7A1C24] dark:text-[#E2858D]">
+                          {isAr ? story.arabicTitle : story.title}
+                        </h3>
+                        <p className="text-xs font-medium text-[#9C6631] dark:text-[#D4A36A]">
+                          {isAr ? story.oasisOriginAr : story.oasisOrigin}
+                        </p>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onPlayClick();
+                        setOpenedCraftId(null);
+                      }}
+                      aria-label={isAr ? 'إغلاق التفاصيل' : 'Close craft story'}
+                      className="p-1.5 rounded-lg border border-[#E6E2DC] dark:border-[#24313F] text-[#57534E] dark:text-[#9BA8B5] hover:text-[#1C1917] dark:hover:text-[#EDEAE4] cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <p className="text-xs sm:text-sm leading-relaxed text-[#1C1917] dark:text-[#EDEAE4]">
+                    {isAr ? story.storyParagraphsAr[0] : story.storyParagraphs[0]}
+                  </p>
+                  <p className="text-xs leading-relaxed text-[#57534E] dark:text-[#9BA8B5]">
+                    <span className="font-semibold text-[#1C1917] dark:text-[#EDEAE4]">
+                      {isAr ? 'المواد التقليدية: ' : 'Materials: '}
+                    </span>
+                    {isAr ? story.materialsAr : story.materials}
+                  </p>
+                </div>
+              );
+            })()}
+          </div>
+          <SaduTrimDivider compact animate={false} />
+        </section>
+      </ScrollReveal>
 
       {/* Ask a Youth Ambassador (Structured Souq Help Requests) */}
       <ScrollReveal>

@@ -257,6 +257,7 @@ export type YouthSchoolLevel =
 export type YouthTaskFrequency = 'weekly' | 'daily';
 
 export interface YouthAmbassador {
+  docId?: string;
   ambassadorId: string;
   displayName: string;
   email?: string;
@@ -265,6 +266,7 @@ export interface YouthAmbassador {
   pin: string;
   coins: number;
   tasksCompleted: number;
+  volunteeringHours?: number;
   claimedTaskCycles: Record<string, string>;
   weeklySubmissions?: Record<string, number>;
   createdAt: string;
@@ -328,3 +330,26 @@ export interface YouthSubmission {
   createdAt: string;
   updatedAt: string;
 }
+
+export interface YouthRedemptionRecord {
+  id: string;
+  ambassadorId: string;
+  ambassadorName: string;
+  redemptionType: 'volunteering-hours';
+  rewardTitle: string;
+  hoursCredited: number;
+  coinsSpent: number;
+  status: 'logged';
+  createdAt: string;
+}
+
+export interface YouthCertificateRequestRecord {
+  id: string;
+  ambassadorId: string;
+  displayName: string;
+  email: string;
+  volunteeringHours: number;
+  status: 'pending' | 'issued';
+  createdAt: string;
+}
+

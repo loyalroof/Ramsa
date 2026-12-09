@@ -20,15 +20,16 @@ export type YouthTextValidationResult =
 
 export function validateStructuredYouthText(
   rawText: string,
-  maxLength = 240
+  maxLength = 240,
+  minLength = 8
 ): YouthTextValidationResult {
   const cleanText = rawText.replace(/\s+/g, ' ').trim();
 
-  if (cleanText.length < 8) {
+  if (cleanText.length < minLength) {
     return {
       ok: false,
-      reasonEn: 'Please write at least 8 characters so visitors and ambassadors can understand clearly.',
-      reasonAr: 'يرجى كتابة ٨ أحرف على الأقل ليتمكن الزوار والسفراء من الفهم بوضوح.',
+      reasonEn: `Please write at least ${minLength} characters so visitors and ambassadors can understand clearly.`,
+      reasonAr: `يرجى كتابة ${minLength} حرفاً على الأقل ليتمكن الزوار والسفراء من الفهم بوضوح.`,
     };
   }
 

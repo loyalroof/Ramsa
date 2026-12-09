@@ -4,6 +4,7 @@ import type { CraftCursorId, CraftId, MilestoneTier } from '../types';
 export interface LocalUserProgress {
   earnedBadgeIds: CraftId[];
   savedCraftIds: CraftId[];
+  exploredCraftIds?: CraftId[];
   savedRouteIds: string[];
   savedBusinessIds?: string[];
   unlockedMilestones?: MilestoneTier[];
@@ -123,6 +124,7 @@ export function loadLocalUserProgress(): LocalUserProgress | null {
     return {
       earnedBadgeIds: sanitizeCraftIds(parsed.earnedBadgeIds),
       savedCraftIds: sanitizeCraftIds(parsed.savedCraftIds),
+      exploredCraftIds: sanitizeCraftIds(parsed.exploredCraftIds),
       savedRouteIds: sanitizeRouteIds(parsed.savedRouteIds),
       savedBusinessIds: sanitizeStringIds(parsed.savedBusinessIds),
       unlockedMilestones: sanitizeMilestones(parsed.unlockedMilestones),
@@ -163,9 +165,11 @@ export function saveLocalUserProgress(progress: LocalUserProgress): void {
       return;
     }
     const cleanBusinessIds = sanitizeStringIds(progress.savedBusinessIds);
+    const cleanExploredCraftIds = sanitizeCraftIds(progress.exploredCraftIds);
     const cleanPayload: LocalUserProgress = {
       earnedBadgeIds: sanitizeCraftIds(progress.earnedBadgeIds),
       savedCraftIds: sanitizeCraftIds(progress.savedCraftIds),
+      ...(cleanExploredCraftIds.length > 0 ? { exploredCraftIds: cleanExploredCraftIds } : {}),
       savedRouteIds: sanitizeRouteIds(progress.savedRouteIds),
       ...(cleanBusinessIds.length > 0 ? { savedBusinessIds: cleanBusinessIds } : {}),
       ...(progress.unlockedMilestones && progress.unlockedMilestones.length > 0
@@ -288,6 +292,85 @@ export function clearYouthAmbassadorSession(): void {
   try {
     if (typeof window === 'undefined' || !window.localStorage) return;
     window.localStorage.removeItem(YOUTH_SESSION_KEY);
+  } catch {
+    // Gracefully ignore blocked storage
+  }
+}
+
+const YOUTH_QUIZ_ATTEMPTS_KEY = 'ramsa_youth_quiz_attempts_v1';
+
+export function loadYouthQuizAttempt(ambassadorId: string | undefined, weekKey: string): string | null {
+  if (!ambassadorId || !weekKey) return null;
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    const raw = window.localStorage.getItem(YOUTH_QUIZ_ATTEMPTS_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Record<string, string> | null;
+    if (!parsed || typeof parsed !== 'object') return null;
+    const key = `${ambassadorId.trim().toUpperCase()}::${weekKey.trim()}`;
+    const value = parsed[key];
+    return typeof value === 'string' && value.trim() ? value.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveYouthQuizAttempt(
+  ambassadorId: string | undefined,
+  weekKey: string,
+  optionId: string
+): void {
+  if (!ambassadorId || !weekKey || !optionId) return;
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    const raw = window.localStorage.getItem(YOUTH_QUIZ_ATTEMPTS_KEY);
+    const parsed = (raw ? JSON.parse(raw) : {}) as Record<string, string>;
+    const safeMap = parsed && typeof parsed === 'object' ? { ...parsed } : {};
+    const key = `${ambassadorId.trim().toUpperCase()}::${weekKey.trim()}`;
+    if (safeMap[key]) return; // Preserve first weekly attempt lock
+    safeMap[key] = optionId.trim();
+    window.localStorage.setItem(YOUTH_QUIZ_ATTEMPTS_KEY, JSON.stringify(safeMap));
+  } catch {
+    // Gracefully ignore blocked storage
+  }
+}
+
+const YOUTH_FACTCHECK_ATTEMPTS_KEY = 'ramsa_youth_factcheck_attempts_v1';
+
+export function loadYouthFactCheckAttempt(
+  ambassadorId: string | undefined,
+  dayKey: string
+): string | null {
+  if (!ambassadorId || !dayKey) return null;
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    const raw = window.localStorage.getItem(YOUTH_FACTCHECK_ATTEMPTS_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Record<string, string> | null;
+    if (!parsed || typeof parsed !== 'object') return null;
+    const key = `${ambassadorId.trim().toUpperCase()}::${dayKey.trim()}`;
+    const value = parsed[key];
+    return typeof value === 'string' && value.trim() ? value.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveYouthFactCheckAttempt(
+  ambassadorId: string | undefined,
+  dayKey: string,
+  optionId: string
+): void {
+  if (!ambassadorId || !dayKey || !optionId) return;
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    const raw = window.localStorage.getItem(YOUTH_FACTCHECK_ATTEMPTS_KEY);
+    const parsed = (raw ? JSON.parse(raw) : {}) as Record<string, string>;
+    const safeMap = parsed && typeof parsed === 'object' ? { ...parsed } : {};
+    const key = `${ambassadorId.trim().toUpperCase()}::${dayKey.trim()}`;
+    if (safeMap[key]) return; // Preserve first daily attempt lock
+    safeMap[key] = optionId.trim();
+    window.localStorage.setItem(YOUTH_FACTCHECK_ATTEMPTS_KEY, JSON.stringify(safeMap));
   } catch {
     // Gracefully ignore blocked storage
   }
