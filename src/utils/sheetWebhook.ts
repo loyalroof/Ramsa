@@ -254,6 +254,7 @@ export async function fetchVerifiedMakersFromSheet(): Promise<FamilyBusiness[]> 
         offeringsEn: offeringsEn || undefined,
         contact: contact || 'Al Dhafra Heritage Collective',
         verificationStatus: 'verified',
+        verified: true,
         createdAt,
       });
     });

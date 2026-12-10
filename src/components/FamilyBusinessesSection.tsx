@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, Clock, Eye, MapPin, PhoneCall, Plus, ShieldCheck, Store, X } from 'lucide-react';
+import { Check, Clock, Copy, Eye, MapPin, PhoneCall, Plus, ShieldCheck, Store, X } from 'lucide-react';
 import {
   AL_DHAFRA_TOWNS,
   AL_DHAFRA_TOWN_AR,
@@ -18,12 +18,17 @@ import { DatePalmAccent } from './SaduTrimDivider';
 import { PrivacyConsentCheckbox } from './PrivacyConsentCheckbox';
 import { PrivacyPolicyModal } from './PrivacyPolicyModal';
 import { ScrollReveal } from './ScrollReveal';
+import { CheckBusinessStatusCard } from './CheckBusinessStatusCard';
 import { renderTextWithLtrPhones } from '../utils/formatPhoneBidi';
+import { isVerifiedFamilyBusiness } from '../utils/businessStatus';
 import { normalizeMakerStatKey } from '../utils/firestoreDashboard';
+import type { CachedBusinessSubmission } from '../utils/localProgress';
 
 interface FamilyBusinessesSectionProps {
   lang?: Lang;
   businesses: FamilyBusiness[];
+  cachedSubmissions?: CachedBusinessSubmission[];
+  lastSubmittedBusinessId?: string;
   onPlayClick: () => void;
   onCreateBusiness: (
     payload: {
@@ -35,10 +40,11 @@ interface FamilyBusinessesSectionProps {
       offerings: string;
       contact: string;
     } & PrivacyConsentMetadata
-  ) => Promise<void>;
+  ) => Promise<{ submissionId?: string; businessName?: string } | void>;
   defaultFormOpen?: boolean;
   openFormSignal?: number;
   highlighted?: boolean;
+  hideDirectory?: boolean;
   showStats?: boolean;
   makerStats?: Record<string, MakerInteractionStats>;
   onMakerProfileView?: (business: FamilyBusiness) => void;
@@ -61,11 +67,14 @@ function buildMakerCacheKey(biz: FamilyBusiness, lang: Lang): string {
 export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = ({
   lang = 'en',
   businesses,
+  cachedSubmissions,
+  lastSubmittedBusinessId,
   onPlayClick,
   onCreateBusiness,
   defaultFormOpen = false,
   openFormSignal = 0,
   highlighted = false,
+  hideDirectory = false,
   showStats = false,
   makerStats,
   onMakerProfileView,
@@ -96,6 +105,8 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [submittedSubmissionId, setSubmittedSubmissionId] = useState<string | null>(null);
+  const [copiedSubmissionId, setCopiedSubmissionId] = useState(false);
 
   const [dynamicTranslations, setDynamicTranslations] = useState<
     Record<string, DynamicMakerTranslation>
@@ -103,11 +114,12 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
   const attemptedTranslationKeysRef = useRef<Set<string>>(new Set());
   const inFlightTranslationKeysRef = useRef<Set<string>>(new Set());
 
-  const verifiedBusinesses = businesses.filter(
-    (biz) => (biz.verificationStatus ?? 'verified') === 'verified'
+  const verifiedBusinesses = businesses.filter((biz) =>
+    isVerifiedFamilyBusiness(biz)
   );
 
   useEffect(() => {
+    if (hideDirectory) return;
     const itemsToTranslate: Array<{
       id: string;
       cacheKey: string;
@@ -245,7 +257,7 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
       controller.abort();
       requestKeys.forEach((key) => inFlightTranslationKeysRef.current.delete(key));
     };
-  }, [lang, verifiedBusinesses, dynamicTranslations]);
+  }, [lang, verifiedBusinesses, dynamicTranslations, hideDirectory]);
 
   const filteredBusinesses =
     selectedCategory === 'All'
@@ -277,8 +289,9 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
 
     setSubmitting(true);
     try {
-      await onCreateBusiness({
-        businessName: businessName.trim(),
+      const submittedName = businessName.trim();
+      const created = await onCreateBusiness({
+        businessName: submittedName,
         arabicName: arabicName.trim() || undefined,
         familyOwner: familyOwner.trim(),
         town,
@@ -290,10 +303,16 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
         consentTimestamp: new Date().toISOString(),
         language: lang,
       });
+      const refId =
+        created && typeof created === 'object' && typeof created.submissionId === 'string'
+          ? created.submissionId
+          : null;
+      setSubmittedSubmissionId(refId);
+      setCopiedSubmissionId(false);
       setSuccessMsg(
         lang === 'ar'
-          ? `شكراً لكم — تم إرسال طلب «${businessName.trim()}» إلى فريق مجتمع الظفرة للتحقق من رقم الهاتف وتفاصيل الموقع قبل نشره في الدليل.`
-          : `Thank you — your application for «${businessName.trim()}» was sent to our Al Dhafra community team for phone and location verification before going live.`
+          ? `شكراً لكم — تم إرسال طلب «${submittedName}» وهو الآن بانتظار المراجعة والتحقق قبل ظهوره في دليل سوق الظفرة.`
+          : `Thank you — your application for «${submittedName}» is now pending review and verification before appearing in the public Al Dhafra Souq directory.`
       );
       setBusinessName('');
       setArabicName('');
@@ -377,15 +396,57 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
       {successMsg && (
         <div
           role="status"
-          className="rounded-xl bg-[#FAF9F6] dark:bg-[#0B1117] border border-[#9C6631]/40 dark:border-[#D4A36A]/50 px-4 py-3.5 text-sm text-[#1C1917] dark:text-[#EDEAE4] space-y-1.5"
+          className="rounded-xl bg-[#FAF9F6] dark:bg-[#0B1117] border border-[#D97706]/40 dark:border-[#F59E0B]/45 px-4 py-4 text-sm text-[#1C1917] dark:text-[#EDEAE4] space-y-3"
         >
-          <div className="inline-flex items-center gap-1.5 rounded-md bg-[#9C6631]/12 dark:bg-[#D4A36A]/18 border border-[#9C6631]/30 dark:border-[#D4A36A]/35 px-2 py-0.5 text-[11px] font-semibold text-[#9C6631] dark:text-[#D4A36A]">
-            <Clock className="w-3.5 h-3.5 shrink-0" />
-            <span>
-              {lang === 'ar' ? 'قيد التحقق المجتمعي' : 'Pending Verification'}
-            </span>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="inline-flex items-center gap-1.5 rounded-full bg-[#D97706]/12 dark:bg-[#F59E0B]/18 border border-[#D97706]/35 dark:border-[#F59E0B]/40 px-2.5 py-0.5 text-xs font-bold text-[#B45309] dark:text-[#FBBF24]">
+              <Clock className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                {lang === 'ar' ? 'قيد المراجعة والتحقق' : 'Pending Verification'}
+              </span>
+            </div>
           </div>
+
           <p className="font-medium leading-relaxed">{successMsg}</p>
+
+          {submittedSubmissionId && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] px-3.5 py-2.5">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="font-semibold uppercase tracking-wider text-[#57534E] dark:text-[#9BA8B5]">
+                  {lang === 'ar' ? 'رمز التقديم المرجعي:' : 'Submission ID:'}
+                </span>
+                <code
+                  dir="ltr"
+                  className="font-mono text-sm font-bold text-[#7A1C24] dark:text-[#E2858D] tracking-wide"
+                >
+                  {submittedSubmissionId}
+                </code>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  onPlayClick();
+                  navigator.clipboard?.writeText(submittedSubmissionId).catch(() => {});
+                  setCopiedSubmissionId(true);
+                  window.setTimeout(() => setCopiedSubmissionId(false), 2200);
+                }}
+                className="ramsa-btn-tactile min-h-[36px] px-3 py-1 rounded-lg border border-[#1E4632]/35 dark:border-[#7CD4A6]/40 bg-[#1E4632]/8 dark:bg-[#7CD4A6]/12 text-xs font-semibold text-[#1E4632] dark:text-[#7CD4A6] inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                {copiedSubmissionId ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 shrink-0" />
+                    <span>{lang === 'ar' ? 'تم النسخ!' : 'Copied!'}</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5 shrink-0" />
+                    <span>{lang === 'ar' ? 'نسخ الرمز' : 'Copy ID'}</span>
+                  </>
+                )}
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -604,7 +665,17 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
         onPlayClick={onPlayClick}
       />
 
-      <div className="flex flex-wrap items-center gap-2">
+      <CheckBusinessStatusCard
+        lang={lang}
+        businesses={businesses}
+        cachedSubmissions={cachedSubmissions}
+        prefillQuery={submittedSubmissionId ?? lastSubmittedBusinessId ?? undefined}
+        onPlayClick={onPlayClick}
+      />
+
+      {!hideDirectory && (
+        <>
+          <div className="flex flex-wrap items-center gap-2">
         {(['All', ...BUSINESS_CATEGORIES] as const).map((cat) => {
           const active = selectedCategory === cat;
           const catLabel =
@@ -860,6 +931,8 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
           );
         })}
       </div>
+      )}
+        </>
       )}
     </section>
   );

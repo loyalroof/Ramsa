@@ -1,15 +1,10 @@
 import React from 'react';
 import { CRAFT_LIST, REGIONAL_DESTINATIONS } from '../data/heritageData';
 import { UI_COPY, type Lang } from '../i18n/translations';
-import type {
-  BusinessCategory,
-  DashboardState,
-  FamilyBusiness,
-  PrivacyConsentMetadata,
-} from '../types';
+import type { DashboardState } from '../types';
 import { DatePalmAccent, SaduTrimDivider } from './SaduTrimDivider';
-import { FamilyBusinessesSection } from './FamilyBusinessesSection';
 import { ScrollReveal } from './ScrollReveal';
+import { isVerifiedFamilyBusiness } from '../utils/businessStatus';
 
 interface LocalMakerDashboardProps {
   lang: Lang;
@@ -17,19 +12,6 @@ interface LocalMakerDashboardProps {
   onRefresh: () => void;
   onJumpToVisitor: () => void;
   onPlayClick: () => void;
-  onMakerProfileView?: (business: FamilyBusiness) => void;
-  onMakerContactClick?: (business: FamilyBusiness) => void;
-  onCreateBusiness: (
-    payload: {
-      businessName: string;
-      arabicName?: string;
-      familyOwner: string;
-      town: string;
-      category: BusinessCategory;
-      offerings: string;
-      contact: string;
-    } & PrivacyConsentMetadata
-  ) => Promise<void>;
 }
 
 function formatRelativeTime(isoString: string, lang: Lang): string {
@@ -56,14 +38,11 @@ export const LocalMakerDashboard: React.FC<LocalMakerDashboardProps> = ({
   dashboard,
   onRefresh,
   onJumpToVisitor,
-  onPlayClick,
-  onMakerProfileView,
-  onMakerContactClick,
-  onCreateBusiness,
+  onPlayClick: _onPlayClick,
 }) => {
   const copy = UI_COPY[lang];
-  const verifiedBusinesses = dashboard.familyBusinesses.filter(
-    (b) => (b.verificationStatus ?? 'verified') === 'verified'
+  const verifiedBusinesses = dashboard.familyBusinesses.filter((b) =>
+    isVerifiedFamilyBusiness(b)
   );
   const totalRouteSaves = Object.values(dashboard.routeSaveCounts || {}).reduce(
     (sum, val) => sum + (typeof val === 'number' && Number.isFinite(val) ? val : 0),
@@ -372,18 +351,6 @@ export const LocalMakerDashboard: React.FC<LocalMakerDashboardProps> = ({
         })()}
       </section>
       </ScrollReveal>
-
-      <FamilyBusinessesSection
-        lang={lang}
-        businesses={dashboard.familyBusinesses}
-        onPlayClick={onPlayClick}
-        onCreateBusiness={onCreateBusiness}
-        defaultFormOpen={true}
-        showStats={true}
-        makerStats={dashboard.makerStats}
-        onMakerProfileView={onMakerProfileView}
-        onMakerContactClick={onMakerContactClick}
-      />
     </div>
   );
 };

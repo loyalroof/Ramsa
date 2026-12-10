@@ -81,7 +81,10 @@ export const MyDhafraRouteView: React.FC<MyDhafraRouteViewProps> = ({
   const savedDestinations = REGIONAL_DESTINATIONS.filter((d) => savedRouteIds.includes(d.id));
   const unsavedDestinations = REGIONAL_DESTINATIONS.filter((d) => !savedRouteIds.includes(d.id));
   const savedBusinesses = verifiedBusinesses.filter(
-    (biz) => (biz.verificationStatus ?? 'verified') === 'verified' && savedBusinessIds.includes(biz.id)
+    (biz) =>
+      biz.verified !== false &&
+      biz.verificationStatus === 'verified' &&
+      savedBusinessIds.includes(biz.id)
   );
   const fullRouteUrl = getMultiStopRouteUrl(savedDestinations.map((d) => d.mapsQuery));
 

@@ -14,6 +14,12 @@ import type {
   ScanLog,
   VisitorSignup,
 } from './src/types';
+import {
+  doesBusinessMatchLookupQuery,
+  generateBusinessSubmissionId,
+  normalizeCheckStatusBucket,
+  normalizeVerificationStatus,
+} from './src/utils/businessStatus';
 
 const PORT = 3000;
 const DATA_DIR = path.resolve(process.cwd(), 'data');
@@ -113,10 +119,18 @@ function normalizeState(raw: Partial<DashboardState>): DashboardState {
   const rawBusinesses: FamilyBusiness[] = Array.isArray(raw.familyBusinesses)
     ? raw.familyBusinesses
         .filter((b) => b && !SEEDED_FAKE_BUSINESS_IDS.has(b.id))
-        .map((b) => ({
-          ...b,
-          verificationStatus: b.verificationStatus === 'pending' ? 'pending' : 'verified',
-        }))
+        .map((b) => {
+          const status = normalizeVerificationStatus(
+            b.verificationStatus,
+            b.verified,
+            'verified'
+          );
+          return {
+            ...b,
+            verificationStatus: status,
+            verified: typeof b.verified === 'boolean' ? b.verified : status === 'verified',
+          };
+        })
     : [];
 
   const normalizedCraftCounts: Record<string, number> = {
@@ -1104,6 +1118,53 @@ async function startServer() {
     });
   });
 
+  app.get('/api/businesses/status', (req, res) => {
+    const rawQuery = typeof req.query.query === 'string' ? req.query.query.trim() : '';
+    if (!rawQuery || rawQuery.length < 3) {
+      res.status(400).json({
+        error: 'Please enter a valid Submission ID (e.g., RAMSA-XXXX) or phone number.',
+      });
+      return;
+    }
+
+    const state = readStore();
+    const dismissedSet = new Set(
+      Array.isArray(state.dismissedBusinessKeys) ? state.dismissedBusinessKeys : []
+    );
+    const sorted = [...state.familyBusinesses]
+      .filter((biz) => {
+        const key = `${biz.businessName.trim().toLowerCase()}|${biz.contact.trim().toLowerCase()}`;
+        return !dismissedSet.has(key);
+      })
+      .sort(
+        (a, b) =>
+          (new Date(b.createdAt).getTime() || 0) - (new Date(a.createdAt).getTime() || 0)
+      );
+    const match = sorted.find((biz) => doesBusinessMatchLookupQuery(biz, rawQuery));
+    if (!match) {
+      res.json({ found: false });
+      return;
+    }
+
+    const bucket = normalizeCheckStatusBucket(match.verificationStatus, match.verified);
+    res.json({
+      found: true,
+      result: {
+        businessName: match.businessName,
+        arabicName: match.arabicName,
+        familyOwner: match.familyOwner,
+        town: match.town,
+        category: match.category,
+        submissionId: match.submissionId,
+        verificationStatus: bucket,
+        verified: bucket === 'verified',
+        declineNote: match.declineNote,
+        createdAt: match.createdAt,
+        moderatedAt: match.moderatedAt,
+      },
+    });
+  });
+
   app.post('/api/businesses', (req, res) => {
     const {
       businessName,
@@ -1113,6 +1174,7 @@ async function startServer() {
       category,
       offerings,
       contact,
+      submissionId: incomingSubmissionId,
       privacyConsent,
       privacyPolicyVersion,
       consentTimestamp,
@@ -1125,6 +1187,7 @@ async function startServer() {
       category?: BusinessCategory;
       offerings?: string;
       contact?: string;
+      submissionId?: string;
       privacyConsent?: boolean;
       privacyPolicyVersion?: string;
       consentTimestamp?: string;
@@ -1157,10 +1220,17 @@ async function startServer() {
       return;
     }
 
+    const cleanSubmissionId =
+      typeof incomingSubmissionId === 'string' &&
+      /^RAMSA-[A-Z0-9]{4,}$/i.test(incomingSubmissionId.trim())
+        ? incomingSubmissionId.trim().toUpperCase()
+        : generateBusinessSubmissionId();
+
     const nowIso = new Date().toISOString();
     const state = readStore();
     const newBusiness: FamilyBusiness = {
       id: `biz-${Date.now()}`,
+      submissionId: cleanSubmissionId,
       businessName: cleanBiz,
       arabicName: (arabicName ?? '').trim() || undefined,
       familyOwner: cleanOwner,
@@ -1169,6 +1239,7 @@ async function startServer() {
       offerings: cleanOfferings,
       contact: cleanContact,
       verificationStatus: 'pending',
+      verified: false,
       createdAt: nowIso,
       privacyConsent: true,
       privacyPolicyVersion:
@@ -1182,27 +1253,148 @@ async function startServer() {
       language: language === 'ar' ? 'ar' : 'en',
     };
 
+    const newKey = `${cleanBiz.toLowerCase()}|${cleanContact.toLowerCase()}`;
+    if (Array.isArray(state.dismissedBusinessKeys)) {
+      state.dismissedBusinessKeys = state.dismissedBusinessKeys.filter((k) => k !== newKey);
+    }
     state.familyBusinesses = [newBusiness, ...state.familyBusinesses].slice(0, 40);
     writeStore(state);
 
-    res.status(201).json({ business: newBusiness, dashboard: state });
+    res.status(201).json({
+      business: newBusiness,
+      submissionId: newBusiness.submissionId,
+      dashboard: state,
+    });
   });
 
   app.post('/api/businesses/:id/approve', (req, res) => {
     const { id } = req.params;
     const state = readStore();
+    const nowIso = new Date().toISOString();
     let found = false;
 
     state.familyBusinesses = state.familyBusinesses.map((biz) => {
       if (biz.id === id) {
         found = true;
-        return { ...biz, verificationStatus: 'verified' };
+        return {
+          ...biz,
+          verificationStatus: 'verified',
+          verified: true,
+          declineNote: undefined,
+          moderatedAt: nowIso,
+        };
       }
       return biz;
     });
 
     if (!found) {
       res.status(404).json({ error: 'Family business submission not found.' });
+      return;
+    }
+
+    writeStore(state);
+    res.json({ dashboard: state });
+  });
+
+  app.post('/api/businesses/:id/verification', (req, res) => {
+    const { id } = req.params;
+    const nextStatus = normalizeVerificationStatus(
+      req.body?.verificationStatus,
+      undefined,
+      'verified'
+    );
+    const declineNote =
+      typeof req.body?.declineNote === 'string'
+        ? req.body.declineNote.trim().slice(0, 280)
+        : '';
+    const state = readStore();
+    const nowIso = new Date().toISOString();
+    let found = false;
+
+    state.familyBusinesses = state.familyBusinesses.map((biz) => {
+      if (biz.id === id) {
+        found = true;
+        return {
+          ...biz,
+          verificationStatus: nextStatus,
+          verified: nextStatus === 'verified',
+          declineNote: nextStatus === 'verified' ? undefined : declineNote || undefined,
+          moderatedAt: nowIso,
+        };
+      }
+      return biz;
+    });
+
+    if (!found) {
+      res.status(404).json({ error: 'Family business submission not found.' });
+      return;
+    }
+
+    writeStore(state);
+    res.json({ dashboard: state });
+  });
+
+  app.post('/api/businesses/remove', (req, res) => {
+    const { id, submissionId, businessKey } = req.body as {
+      id?: string;
+      submissionId?: string;
+      businessKey?: string;
+    };
+    const cleanId = typeof id === 'string' ? id.trim() : '';
+    const cleanSubId = typeof submissionId === 'string' ? submissionId.trim().toUpperCase() : '';
+    const cleanKey = typeof businessKey === 'string' ? businessKey.trim().toLowerCase() : '';
+
+    const state = readStore();
+    state.familyBusinesses = state.familyBusinesses.filter((biz) => {
+      if (cleanId && biz.id === cleanId) return false;
+      if (cleanSubId && biz.submissionId?.trim().toUpperCase() === cleanSubId) return false;
+      const bizKey = `${biz.businessName.trim().toLowerCase()}|${biz.contact.trim().toLowerCase()}`;
+      if (cleanKey && bizKey === cleanKey) return false;
+      return true;
+    });
+
+    if (cleanKey) {
+      const existingDismissed = Array.isArray(state.dismissedBusinessKeys)
+        ? state.dismissedBusinessKeys
+        : [];
+      state.dismissedBusinessKeys = Array.from(new Set([cleanKey, ...existingDismissed])).slice(0, 200);
+    }
+
+    writeStore(state);
+    res.json({ ok: true, dashboard: state });
+  });
+
+  app.delete('/api/businesses/:id', (req, res) => {
+    const { id } = req.params;
+    const state = readStore();
+    state.familyBusinesses = state.familyBusinesses.filter((biz) => biz.id !== id);
+    writeStore(state);
+    res.json({ ok: true, dashboard: state });
+  });
+
+  app.post('/api/signups/:id/moderate', (req, res) => {
+    const { id } = req.params;
+    const rawStatus = typeof req.body?.moderationStatus === 'string' ? req.body.moderationStatus.trim().toLowerCase() : '';
+    if (rawStatus !== 'approved' && rawStatus !== 'rejected' && rawStatus !== 'pending') {
+      res.status(400).json({ error: 'Invalid moderation status.' });
+      return;
+    }
+    const state = readStore();
+    let found = false;
+
+    state.recentSignups = state.recentSignups.map((signup) => {
+      if (signup.id === id) {
+        found = true;
+        return {
+          ...signup,
+          moderationStatus: rawStatus as 'pending' | 'approved' | 'rejected',
+        };
+      }
+      return signup;
+    });
+
+    if (!found) {
+      res.status(404).json({ error: 'Visitor message not found.' });
       return;
     }
 

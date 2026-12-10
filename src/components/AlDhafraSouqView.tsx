@@ -26,6 +26,7 @@ import type {
   BusinessCategory,
   CraftId,
   FamilyBusiness,
+  PrivacyConsentMetadata,
   YouthHelpRequest,
   YouthRequestCategory,
   YouthSubmission,
@@ -38,8 +39,11 @@ import {
 } from '../utils/firestoreDashboard';
 import { renderTextWithLtrPhones } from '../utils/formatPhoneBidi';
 import { sanitizeYouthRequesterName, validateStructuredYouthText } from '../utils/youthModeration';
+import type { CachedBusinessSubmission } from '../utils/localProgress';
 import { DatePalmAccent, SaduTrimDivider } from './SaduTrimDivider';
 import { ScrollReveal } from './ScrollReveal';
+import { FamilyBusinessesSection } from './FamilyBusinessesSection';
+import { isVerifiedFamilyBusiness } from '../utils/businessStatus';
 
 export type SouqFilterId = 'all' | 'dates' | 'textiles' | 'gear' | 'perfumery';
 
@@ -149,6 +153,21 @@ interface AlDhafraSouqViewProps {
   savedBusinessIds: string[];
   focusedCraftId?: CraftId | null;
   exploredCraftIds?: CraftId[];
+  lastSubmittedBusinessId?: string;
+  cachedBusinessSubmissions?: CachedBusinessSubmission[];
+  openFamilyFormSignal?: number;
+  highlightFamilySection?: boolean;
+  onCreateBusiness: (
+    payload: {
+      businessName: string;
+      arabicName?: string;
+      familyOwner: string;
+      town: string;
+      category: BusinessCategory;
+      offerings: string;
+      contact: string;
+    } & PrivacyConsentMetadata
+  ) => Promise<{ submissionId?: string; businessName?: string } | void>;
   onExploreCraft?: (craftId: CraftId) => void;
   onClearFocusedCraft?: () => void;
   onToggleSaveBusiness: (businessId: string, nextSaved: boolean) => void;
@@ -165,6 +184,11 @@ export const AlDhafraSouqView: React.FC<AlDhafraSouqViewProps> = ({
   savedBusinessIds,
   focusedCraftId = null,
   exploredCraftIds = [],
+  lastSubmittedBusinessId,
+  cachedBusinessSubmissions,
+  openFamilyFormSignal = 0,
+  highlightFamilySection = false,
+  onCreateBusiness,
   onExploreCraft,
   onClearFocusedCraft,
   onToggleSaveBusiness,
@@ -282,10 +306,7 @@ export const AlDhafraSouqView: React.FC<AlDhafraSouqViewProps> = ({
   const inFlightTranslationKeysRef = useRef<Set<string>>(new Set());
 
   const verifiedBusinesses = useMemo(
-    () =>
-      businesses.filter(
-        (biz) => (biz.verificationStatus ?? 'verified') === 'verified'
-      ),
+    () => businesses.filter((biz) => isVerifiedFamilyBusiness(biz)),
     [businesses]
   );
 
@@ -734,12 +755,13 @@ export const AlDhafraSouqView: React.FC<AlDhafraSouqViewProps> = ({
                       setActiveBizId(biz.id);
                       onMakerProfileView?.(biz);
                     }}
-                    className={`ramsa-card-tactile h-full rounded-2xl bg-[#FFFFFF] dark:bg-[#131B24] border p-5 sm:p-6 flex flex-col justify-between gap-4 cursor-pointer transition-colors ${
+                    className={`ramsa-card-tactile relative h-full rounded-2xl bg-[#FFFFFF] dark:bg-[#131B24] border overflow-hidden flex flex-col justify-between cursor-pointer transition-colors ${
                       isFocused
                         ? 'border-[#9C6631] dark:border-[#D4A36A]'
                         : 'border-[#E6E2DC] dark:border-[#24313F]'
                     }`}
                   >
+                    <div className="p-5 sm:p-6 flex-1 flex flex-col justify-between gap-4">
                     <div className="space-y-3">
                       {/* Top row: Category + Town metadata + Save/Bookmark button */}
                       <div className="flex items-start justify-between gap-3">
@@ -888,34 +910,9 @@ export const AlDhafraSouqView: React.FC<AlDhafraSouqViewProps> = ({
                       )}
                     </div>
 
-                    {/* Authentic Woven Sadu Border Pattern along bottom edge */}
-                    <div className="absolute bottom-0 left-0 right-0 h-3 rounded-b-2xl overflow-hidden bg-[#6e262c]">
-                      <svg viewBox="0 0 120 12" preserveAspectRatio="none" className="w-full h-full block">
-                        <rect width="120" height="12" fill="#6e262c" />
-                        <rect x="0" y="2.5" width="120" height="7" fill="#1f1916" />
-                        <rect x="0" y="4" width="120" height="4" fill="#d89b48" />
-                        {/* Repeating Chevron / Diamond Weave */}
-                        <polygon points="0,6 6,0 12,6 6,12" fill="#c86450" />
-                        <polygon points="12,6 18,0 24,6 18,12" fill="#f5efe6" />
-                        <polygon points="24,6 30,0 36,6 30,12" fill="#c86450" />
-                        <polygon points="36,6 42,0 48,6 42,12" fill="#f5efe6" />
-                        <polygon points="48,6 54,0 60,6 54,12" fill="#c86450" />
-                        <polygon points="60,6 66,0 72,6 66,12" fill="#f5efe6" />
-                        <polygon points="72,6 78,0 84,6 78,12" fill="#c86450" />
-                        <polygon points="84,6 90,0 96,6 90,12" fill="#f5efe6" />
-                        <polygon points="96,6 102,0 108,6 102,12" fill="#c86450" />
-                        <polygon points="108,6 114,0 120,6 114,12" fill="#f5efe6" />
-                        <polygon points="6,6 12,0 18,6 12,12" fill="#6e262c" />
-                        <polygon points="18,6 24,0 30,6 24,12" fill="#6e262c" />
-                        <polygon points="30,6 36,0 42,6 36,12" fill="#6e262c" />
-                        <polygon points="42,6 48,0 54,6 48,12" fill="#6e262c" />
-                        <polygon points="54,6 60,0 66,6 60,12" fill="#6e262c" />
-                        <polygon points="66,6 72,0 78,6 72,12" fill="#6e262c" />
-                        <polygon points="78,6 84,0 90,6 84,12" fill="#6e262c" />
-                        <polygon points="90,6 96,0 102,6 96,12" fill="#6e262c" />
-                        <polygon points="102,6 108,0 114,6 108,12" fill="#6e262c" />
-                      </svg>
                     </div>
+
+                    <SaduTrimDivider compact animate={false} />
                   </article>
                 </ScrollReveal>
               );
@@ -1277,6 +1274,19 @@ export const AlDhafraSouqView: React.FC<AlDhafraSouqViewProps> = ({
           <SaduTrimDivider compact animate={false} />
         </section>
       </ScrollReveal>
+
+      {/* Al Dhafra Family Footprint: Post Family Business & Check Submission Status */}
+      <FamilyBusinessesSection
+        lang={lang}
+        businesses={businesses}
+        cachedSubmissions={cachedBusinessSubmissions}
+        lastSubmittedBusinessId={lastSubmittedBusinessId}
+        openFormSignal={openFamilyFormSignal}
+        highlighted={highlightFamilySection}
+        hideDirectory={true}
+        onPlayClick={onPlayClick}
+        onCreateBusiness={onCreateBusiness}
+      />
     </div>
   );
 };

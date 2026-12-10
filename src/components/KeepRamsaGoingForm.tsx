@@ -87,7 +87,7 @@ export const KeepRamsaGoingForm: React.FC<KeepRamsaGoingFormProps> = ({
   const approvedMakers = useMemo(
     () =>
       verifiedMakers.filter(
-        (m) => (m.verificationStatus ?? 'verified') === 'verified'
+        (m) => m.verified !== false && m.verificationStatus === 'verified'
       ),
     [verifiedMakers]
   );

@@ -97,8 +97,11 @@ export interface PrivacyConsentMetadata {
   language: 'en' | 'ar';
 }
 
+export type BusinessVerificationStatus = 'verified' | 'pending' | 'declined' | 'unverified';
+
 export interface FamilyBusiness {
   id: string;
+  submissionId?: string;
   businessName: string;
   arabicName?: string;
   businessNameEn?: string;
@@ -111,12 +114,29 @@ export interface FamilyBusiness {
   offeringsAr?: string;
   offeringsEn?: string;
   contact: string;
-  verificationStatus?: 'verified' | 'pending';
+  verificationStatus?: BusinessVerificationStatus;
+  verified?: boolean;
+  declineNote?: string;
+  moderatedAt?: string;
   createdAt: string;
   privacyConsent?: boolean;
   privacyPolicyVersion?: string;
   consentTimestamp?: string;
   language?: 'en' | 'ar';
+}
+
+export interface BusinessStatusLookupResult {
+  businessName: string;
+  arabicName?: string;
+  familyOwner: string;
+  town: string;
+  category: BusinessCategory;
+  submissionId?: string;
+  verificationStatus: 'verified' | 'pending' | 'declined';
+  verified: boolean;
+  declineNote?: string;
+  createdAt: string;
+  moderatedAt?: string;
 }
 
 export interface VisitorSignup {
@@ -126,6 +146,7 @@ export interface VisitorSignup {
   interests: string[];
   createdAt: string;
   sourceCraft?: string;
+  moderationStatus?: 'pending' | 'approved' | 'rejected';
   privacyConsent?: boolean;
   privacyPolicyVersion?: string;
   consentTimestamp?: string;
@@ -197,6 +218,7 @@ export interface DashboardState {
   recentSignups: VisitorSignup[];
   recentScans: ScanLog[];
   familyBusinesses: FamilyBusiness[];
+  dismissedBusinessKeys?: string[];
   makerProfileViews?: number;
   makerContactClicks?: number;
   routeVisitClicks?: number;

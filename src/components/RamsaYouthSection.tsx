@@ -30,10 +30,8 @@ import {
   Ticket,
   Trash2,
   Trophy,
-  Unlock,
   UserPlus,
   X,
-  XCircle,
 } from 'lucide-react';
 import ramsaLogoImg from '../assets/images/ramsa_logo.png';
 import { CRAFT_LIST, CRAFT_STORIES, PALM_LORE, REGIONAL_DESTINATIONS } from '../data/heritageData';
@@ -59,8 +57,6 @@ import {
   deleteYouthAmbassadorInFirestore,
   flagYouthRequestInFirestore,
   loginYouthAmbassadorInFirestore,
-  moderateYouthRequestInFirestore,
-  moderateYouthSubmissionInFirestore,
   normalizeNumericPin,
   normalizeYouthAmbassadorId,
   redeemYouthVolunteeringHoursInFirestore,
@@ -463,14 +459,6 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
   const [contributionError, setContributionError] = useState<string | null>(null);
   const [contributionSuccess, setContributionSuccess] = useState<string | null>(null);
   const [flaggingRequestId, setFlaggingRequestId] = useState<string | null>(null);
-
-  // Passcode-protected Moderator Queue states
-  const [moderatorPasscode, setModeratorPasscode] = useState('');
-  const [verifyingModerator, setVerifyingModerator] = useState(false);
-  const [moderatorUnlocked, setModeratorUnlocked] = useState(false);
-  const [moderatorError, setModeratorError] = useState<string | null>(null);
-  const [moderatingItemId, setModeratingItemId] = useState<string | null>(null);
-  const [moderatorActionMessage, setModeratorActionMessage] = useState<string | null>(null);
 
   // Coin redemption & certificate request states
   const [registeredAmbassadorsCount, setRegisteredAmbassadorsCount] = useState<number | null>(null);
@@ -1244,26 +1232,6 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
       .slice(0, 5);
   }, [liveSignedInAmbassador, youthSubmissions]);
 
-  const pendingOrFlaggedSubmissions = useMemo(
-    () =>
-      youthSubmissions.filter(
-        (s) =>
-          s.status === 'pending_review' ||
-          s.status === 'pending' ||
-          s.status === 'flagged' ||
-          s.flagsCount > 0
-      ),
-    [youthSubmissions]
-  );
-
-  const pendingOrFlaggedRequests = useMemo(
-    () =>
-      youthRequests.filter(
-        (r) => r.status === 'pending_review' || r.status === 'flagged' || r.flagsCount > 0
-      ),
-    [youthRequests]
-  );
-
   const handleFlagVisitorRequest = async (requestId: string) => {
     onPlayClick();
     setFlaggingRequestId(requestId);
@@ -1341,83 +1309,6 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
       );
     } finally {
       setSubmittingContribution(false);
-    }
-  };
-
-  const handleUnlockModeratorQueue = async (e: React.FormEvent) => {
-    e.preventDefault();
-    onPlayClick();
-    setModeratorError(null);
-    setModeratorActionMessage(null);
-
-    const cleaned = moderatorPasscode.trim();
-    if (!cleaned) {
-      setModeratorError(
-        isAr ? 'يرجى إدخال رمز المشرف.' : 'Please enter the moderator passcode.'
-      );
-      return;
-    }
-
-    setVerifyingModerator(true);
-    try {
-      const resp = await fetch('/api/youth-moderator/verify', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ passcode: cleaned }),
-      });
-      const data = (await resp.json().catch(() => ({}))) as { ok?: boolean; error?: string };
-      if (!resp.ok || !data.ok) {
-        setModeratorError(
-          isAr
-            ? 'رمز المشرف غير صحيح.'
-            : data.error || 'Incorrect moderator passcode.'
-        );
-        return;
-      }
-
-      setModeratorUnlocked(true);
-      setModeratorPasscode('');
-      onPlayConfirm();
-    } catch {
-      setModeratorError(
-        isAr
-          ? 'تعذر التحقق من الرمز حالياً.'
-          : 'Unable to verify moderator passcode right now.'
-      );
-    } finally {
-      setVerifyingModerator(false);
-    }
-  };
-
-  const handleModerateSubmission = async (
-    submissionId: string,
-    action: 'approve' | 'reject' | 'dismiss-flag'
-  ) => {
-    onPlayClick();
-    setModeratingItemId(submissionId);
-    setModeratorActionMessage(null);
-    try {
-      const res = await moderateYouthSubmissionInFirestore({ submissionId, action });
-      if (res.ok) {
-        onPlayConfirm();
-        if (action === 'approve') {
-          setModeratorActionMessage(
-            isAr
-              ? `تم اعتماد المشاركة${res.coinsAwardedNow > 0 ? ` وإضافة +${res.coinsAwardedNow} عملة رمسة للسفير` : ''}.`
-              : `Approved submission${res.coinsAwardedNow > 0 ? ` and awarded +${res.coinsAwardedNow} Ramsa Coins` : ''}.`
-          );
-        } else if (action === 'reject') {
-          setModeratorActionMessage(
-            isAr ? 'تم رفض المشاركة.' : 'Submission rejected.'
-          );
-        } else {
-          setModeratorActionMessage(
-            isAr ? 'تمت إزالة البلاغ عن المشاركة.' : 'Submission flag dismissed.'
-          );
-        }
-      }
-    } finally {
-      setModeratingItemId(null);
     }
   };
 
@@ -1629,43 +1520,13 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
     }
   };
 
-  const handleModerateRequest = async (
-    requestId: string,
-    action: 'approve' | 'dismiss-flag' | 'reject'
-  ) => {
-    onPlayClick();
-    setModeratingItemId(requestId);
-    setModeratorActionMessage(null);
-    try {
-      const ok = await moderateYouthRequestInFirestore({ requestId, action });
-      if (ok) {
-        onPlayConfirm();
-        setModeratorActionMessage(
-          action === 'approve'
-            ? isAr
-              ? 'تم اعتماد سؤال الزائر ونشره لسفراء التراث.'
-              : 'Visitor question approved and published.'
-            : action === 'dismiss-flag'
-              ? isAr
-                ? 'تمت إزالة البلاغ وإعادة عرض السؤال في السوق.'
-                : 'Flag dismissed and visitor question restored.'
-              : isAr
-                ? 'تم رفض السؤال وإخفاؤه.'
-                : 'Visitor question rejected and hidden.'
-        );
-      }
-    } finally {
-      setModeratingItemId(null);
-    }
-  };
-
   const displayAmbassadorCount =
     registeredAmbassadorsCount !== null ? registeredAmbassadorsCount : leaderboard.length;
 
   return (
     <div
       aria-label={isAr ? 'سفراء تراث الظفرة' : 'Ramsa Youth'}
-      className="space-y-8 pb-24"
+      className="space-y-8"
     >
       {/* Top Header Banner */}
       <ScrollReveal>
@@ -1909,6 +1770,10 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                     <input
                       id="youth-pin-create"
                       type="password"
+                      autoComplete="one-time-code"
+                      autoCapitalize="off"
+                      autoCorrect="off"
+                      spellCheck={false}
                       inputMode="numeric"
                       pattern="\d{4}"
                       maxLength={4}
@@ -2020,6 +1885,10 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                     <input
                       id="youth-login-pin"
                       type="password"
+                      autoComplete="one-time-code"
+                      autoCapitalize="off"
+                      autoCorrect="off"
+                      spellCheck={false}
                       inputMode="numeric"
                       pattern="\d{4}"
                       maxLength={4}
@@ -2182,12 +2051,12 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
       </ScrollReveal>
       </div>
 
-      {/* Main 2-Column Workspace: Guided Tasks Checklist + Live Monthly Leaderboard */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Guided Weekly & Ongoing Tasks Checklist (No Open Unmoderated Posting) */}
-        <div id="weekly-tasks-section" className="scroll-mt-24 lg:col-span-7 space-y-4">
+      {/* Full-Width Stacked Sections with Consistent Vertical Spacing */}
+      <div className="space-y-6 sm:space-y-8">
+        {/* Guided Weekly & Ongoing Tasks Checklist */}
+        <div id="weekly-tasks-section" className="scroll-mt-24">
           <ScrollReveal>
-          <div className="rounded-2xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] shadow-sm p-5 sm:p-7 space-y-5">
+          <div className="rounded-2xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] shadow-sm p-5 sm:p-7 space-y-6">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0 space-y-1">
                 <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#9C6631] dark:text-[#D4A36A]">
@@ -2211,657 +2080,663 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
               </div>
             )}
 
-            {/* Task 1: Weekly Challenge (+30 Coins, verified via Souq exploration) */}
-            <div className="rounded-xl bg-[#FAF9F6] dark:bg-[#0E151D] border border-[#E6E2DC] dark:border-[#24313F] p-4 space-y-3">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div className="min-w-0 space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="px-2 py-0.5 rounded-full bg-[#6e262c]/12 text-[#6e262c] dark:bg-[#E2858D]/15 dark:text-[#F4A6AD] text-[10px] font-bold uppercase tracking-wider">
-                      {isAr ? 'تحدي أسبوعي' : 'Weekly Challenge'}
-                    </span>
-                    <span className="inline-flex items-center gap-1 text-xs font-bold text-[#9C6631] dark:text-[#D4A36A]">
-                      <RamsaCoinEmblem className="w-4 h-4" />
-                      <span>+30 {isAr ? 'عملة رمسة' : 'Coins'}</span>
-                    </span>
-                  </div>
-                  <h3 className="text-sm sm:text-base font-bold text-[#1C1917] dark:text-[#F4F1EA]">
-                    {isAr
-                      ? 'تسجيل استكشاف حرف وصنّاع الظفرة (٣ حرف)'
-                      : 'Al Dhafra Craft & Maker Discovery Check-in'}
-                  </h3>
-                  <p className="text-xs text-[#57534E] dark:text-[#CBD5E1]">
-                    {isAr
-                      ? 'اضغط على أي حرفة للانتقال إلى سوق الظفرة، وتُحتسب تلقائياً فور فتحها واستكشافها داخل السوق.'
-                      : 'Click any craft chip to visit Al Dhafra Souq — each craft checks off automatically once opened & explored there.'}
-                  </p>
-                </div>
-
-                {isDiscoveryClaimed && (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#1E4632]/14 dark:bg-[#7CD4A6]/18 text-[#1E4632] dark:text-[#7CD4A6] text-[11px] font-bold shrink-0">
-                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                    <span>{isAr ? 'مكتمل هذا الأسبوع' : 'Claimed This Week'}</span>
-                  </span>
-                )}
-              </div>
-
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                {CRAFT_LIST.slice(0, 6).map((craft) => {
-                  const checked = exploredDiscoveryCrafts.includes(craft.id);
-                  return (
-                    <button
-                      key={craft.id}
-                      type="button"
-                      onClick={() => {
-                        onPlayClick();
-                        onOpenSouq(craft.id);
-                      }}
-                      title={
-                        checked
-                          ? isAr
-                            ? 'تم استكشافها في سوق الظفرة — اضغط لإعادة الزيارة'
-                            : 'Explored in Al Dhafra Souq — click to revisit'
-                          : isAr
-                            ? 'انتقل إلى سوق الظفرة وافتح الحرفة لتوثيقها'
-                            : 'Go to Al Dhafra Souq and open this craft to explore'
-                      }
-                      className={`px-2.5 py-2 rounded-lg border text-start text-[11px] font-semibold flex items-center justify-between gap-1.5 transition-colors cursor-pointer ${
-                        checked
-                          ? 'border-[#1E4632] dark:border-[#7CD4A6] bg-[#1E4632]/10 dark:bg-[#7CD4A6]/15 text-[#1E4632] dark:text-[#7CD4A6]'
-                          : 'border-[#E6E2DC] dark:border-[#24313F] bg-[#FFFFFF] dark:bg-[#131B24] text-[#57534E] dark:text-[#CBD5E1] hover:border-[#9C6631]'
-                      }`}
-                    >
-                      <span className="inline-flex items-center gap-1.5 min-w-0">
-                        <CheckCircle2
-                          className={`w-3.5 h-3.5 shrink-0 ${
-                            checked ? 'opacity-100' : 'opacity-30'
-                          }`}
-                        />
-                        <span className="truncate">{isAr ? craft.shortLabelAr : craft.shortLabel}</span>
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {/* Task 1: Weekly Challenge (+30 Coins, verified via Souq exploration) */}
+              <div className="rounded-xl bg-[#FAF9F6] dark:bg-[#0E151D] border border-[#E6E2DC] dark:border-[#24313F] p-4 space-y-3">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="px-2 py-0.5 rounded-full bg-[#6e262c]/12 text-[#6e262c] dark:bg-[#E2858D]/15 dark:text-[#F4A6AD] text-[10px] font-bold uppercase tracking-wider">
+                        {isAr ? 'تحدي أسبوعي' : 'Weekly Challenge'}
                       </span>
-                      {!checked && (
-                        <ArrowRight className={`w-3 h-3 shrink-0 opacity-60 ${isAr ? 'rotate-180' : ''}`} />
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    onPlayClick();
-                    onOpenSouq();
-                  }}
-                  className="text-xs font-semibold text-[#6e262c] dark:text-[#F4A6AD] hover:underline inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Store className="w-3.5 h-3.5 shrink-0" />
-                  <span>{isAr ? 'تصفح سوق الظفرة الكامل' : 'Open Al Dhafra Souq'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  disabled={
-                    !liveSignedInAmbassador ||
-                    isDiscoveryClaimed ||
-                    exploredDiscoveryCrafts.length < 3 ||
-                    claimingCycleKey !== null
-                  }
-                  onClick={() =>
-                    handleClaimTask(
-                      discoveryCycleKey,
-                      30,
-                      isAr ? 'استكشاف ٣ حرف في الظفرة' : 'Craft Discovery Check-in'
-                    )
-                  }
-                  className="ramsa-btn-tactile min-h-[38px] px-4 py-1.5 rounded-xl bg-[#1E4632] dark:bg-[#266346] text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-45 cursor-pointer disabled:cursor-not-allowed"
-                >
-                  {claimingCycleKey === discoveryCycleKey ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                  ) : (
-                    <RamsaCoinEmblem className="w-4 h-4" />
-                  )}
-                  <span>
-                    {isDiscoveryClaimed
-                      ? isAr
-                        ? 'تم الاستلام'
-                        : 'Completed'
-                      : isAr
-                        ? `استلم +30 (${Math.min(3, exploredDiscoveryCrafts.length)}/3)`
-                        : `Claim +30 (${Math.min(3, exploredDiscoveryCrafts.length)}/3)`}
-                  </span>
-                </button>
-              </div>
-            </div>
-
-            {/* Task 2: Weekly Challenge (+40 Coins, locked after weekly attempt) */}
-            <div className="rounded-xl bg-[#FAF9F6] dark:bg-[#0E151D] border border-[#E6E2DC] dark:border-[#24313F] p-4 space-y-3">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div className="min-w-0 space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="px-2 py-0.5 rounded-full bg-[#6e262c]/12 text-[#6e262c] dark:bg-[#E2858D]/15 dark:text-[#F4A6AD] text-[10px] font-bold uppercase tracking-wider">
-                      {isAr ? 'تحدي أسبوعي' : 'Weekly Challenge'}
-                    </span>
-                    <span className="inline-flex items-center gap-1 text-xs font-bold text-[#9C6631] dark:text-[#D4A36A]">
-                      <RamsaCoinEmblem className="w-4 h-4" />
-                      <span>+40 {isAr ? 'عملة رمسة' : 'Coins'}</span>
-                    </span>
-                  </div>
-                  <h3 className="text-sm sm:text-base font-bold text-[#1C1917] dark:text-[#F4F1EA]">
-                    {isAr
-                      ? 'التحقق من تفاصيل الحرف لمساعدة زوار السوق'
-                      : 'Verify & Assist with Souq Craft Details'}
-                  </h3>
-                  <p className="text-xs text-[#57534E] dark:text-[#CBD5E1]">
-                    {isAr ? verificationPrompt.questionAr : verificationPrompt.questionEn}
-                  </p>
-                </div>
-
-                {isVerifyClaimed ? (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#1E4632]/14 dark:bg-[#7CD4A6]/18 text-[#1E4632] dark:text-[#7CD4A6] text-[11px] font-bold shrink-0">
-                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                    <span>{isAr ? 'مكتمل هذا الأسبوع' : 'Claimed This Week'}</span>
-                  </span>
-                ) : selectedVerifyAnswer !== null ? (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#9C6631]/14 dark:bg-[#D4A36A]/18 text-[#855220] dark:text-[#E8BA84] text-[11px] font-bold shrink-0">
-                    <Lock className="w-3.5 h-3.5 shrink-0" />
-                    <span>{isAr ? 'الإجابة مقفلة هذا الأسبوع' : 'Locked This Week'}</span>
-                  </span>
-                ) : null}
-              </div>
-
-              <div className="space-y-2">
-                {verificationPrompt.options.map((opt) => {
-                  const chosen = selectedVerifyAnswer === opt.id;
-                  const isCorrectChosen = chosen && opt.id === 'correct';
-                  const isWrongChosen = chosen && opt.id !== 'correct';
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      disabled={!liveSignedInAmbassador || isVerifyClaimed || selectedVerifyAnswer !== null}
-                      onClick={() => handleSelectVerifyOption(opt.id)}
-                      className={`w-full px-3 py-2 rounded-lg border text-start text-xs font-medium transition-colors cursor-pointer disabled:opacity-70 disabled:cursor-not-allowed ${
-                        isCorrectChosen
-                          ? 'border-[#1E4632] dark:border-[#7CD4A6] bg-[#1E4632]/10 dark:bg-[#7CD4A6]/15 text-[#1E4632] dark:text-[#7CD4A6] font-semibold'
-                          : isWrongChosen
-                            ? 'border-[#B91C1C] bg-[#FEF2F2] dark:bg-[#450A0A]/40 text-[#B91C1C] dark:text-[#FCA5A5] font-semibold'
-                            : 'border-[#E6E2DC] dark:border-[#24313F] bg-[#FFFFFF] dark:bg-[#131B24] text-[#1C1917] dark:text-[#EDEAE4] hover:border-[#9C6631]'
-                      }`}
-                    >
-                      {isAr ? opt.ar : opt.en}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                <span className="text-[11px] font-medium text-[#57534E] dark:text-[#9BA8B5]">
-                  {!liveSignedInAmbassador
-                    ? isAr
-                      ? 'سجّل الدخول أعلاه للإجابة على سؤال هذا الأسبوع (محاولة واحدة أسبوعياً).'
-                      : 'Sign in above to answer this week’s quiz (1 attempt per week).'
-                    : verifyFeedback === 'correct'
-                      ? isAr
-                        ? 'إجابة موثقة وصحيحة!'
-                        : 'Verified from Ramsa heritage catalog!'
-                      : verifyFeedback === 'wrong'
-                        ? isAr
-                          ? `تم تثبيت إجابتك لهذا الأسبوع (${weekKey}). يمكنك المحاولة في سؤال الأسبوع القادم!`
-                          : `Answer locked for ${weekKey}. Try next week’s craft question!`
-                        : isAr
-                          ? 'اختر بدقة — تُثبّت إجابتك لبقية هذا الأسبوع (محاولة واحدة فقط).'
-                          : 'Choose carefully — your answer locks for the rest of this week (1 attempt).'}
-                </span>
-
-                <button
-                  type="button"
-                  disabled={
-                    !liveSignedInAmbassador ||
-                    isVerifyClaimed ||
-                    verifyFeedback !== 'correct' ||
-                    claimingCycleKey !== null
-                  }
-                  onClick={() =>
-                    handleClaimTask(
-                      verifyCycleKey,
-                      40,
-                      isAr ? 'التحقق من تفاصيل الحرفة' : 'Souq Craft Verification'
-                    )
-                  }
-                  className="ramsa-btn-tactile min-h-[38px] px-4 py-1.5 rounded-xl bg-[#6e262c] hover:bg-[#5c1e24] text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-45 cursor-pointer disabled:cursor-not-allowed"
-                >
-                  {claimingCycleKey === verifyCycleKey ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                  ) : (
-                    <RamsaCoinEmblem className="w-4 h-4" />
-                  )}
-                  <span>
-                    {isVerifyClaimed
-                      ? isAr
-                        ? 'تم الاستلام'
-                        : 'Completed'
-                      : isAr
-                        ? 'استلم +40'
-                        : 'Claim +40'}
-                  </span>
-                </button>
-              </div>
-            </div>
-
-            {/* Task 3: Share a Verified Souq Route Tip or Heritage Fact (Real Editable Form +50 Coins + 3/Week Cap + Moderator Review) */}
-            <form
-              onSubmit={handleSubmitVerifiedTipForModeration}
-              className="rounded-xl bg-[#FAF9F6] dark:bg-[#0E151D] border border-[#E6E2DC] dark:border-[#24313F] p-4 space-y-3"
-            >
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div className="min-w-0 space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="px-2 py-0.5 rounded-full bg-[#9C6631]/14 text-[#855220] dark:bg-[#D4A36A]/18 dark:text-[#E8BA84] text-[10px] font-bold uppercase tracking-wider">
-                      {isAr ? 'حد ٣/أسبوع · مراجعة إشرافية' : '3/Week Cap · Moderator Review'}
-                    </span>
-                    <span className="inline-flex items-center gap-1 text-xs font-bold text-[#9C6631] dark:text-[#D4A36A]">
-                      <RamsaCoinEmblem className="w-4 h-4" />
-                      <span>
-                        +50 {isAr ? 'عملة رمسة بعد الاعتماد' : 'Coins upon approval'}
+                      <span className="inline-flex items-center gap-1 text-xs font-bold text-[#9C6631] dark:text-[#D4A36A]">
+                        <RamsaCoinEmblem className="w-4 h-4" />
+                        <span>+30 {isAr ? 'عملة رمسة' : 'Coins'}</span>
                       </span>
-                    </span>
+                    </div>
+                    <h3 className="text-sm sm:text-base font-bold text-[#1C1917] dark:text-[#F4F1EA]">
+                      {isAr
+                        ? 'تسجيل استكشاف حرف وصنّاع الظفرة (٣ حرف)'
+                        : 'Al Dhafra Craft & Maker Discovery Check-in'}
+                    </h3>
+                    <p className="text-xs text-[#57534E] dark:text-[#CBD5E1]">
+                      {isAr
+                        ? 'اضغط على أي حرفة للانتقال إلى سوق الظفرة، وتُحتسب تلقائياً فور فتحها واستكشافها داخل السوق.'
+                        : 'Click any craft chip to visit Al Dhafra Souq — each craft checks off automatically once opened & explored there.'}
+                    </p>
                   </div>
-                  <h3 className="text-sm sm:text-base font-bold text-[#1C1917] dark:text-[#F4F1EA]">
-                    {isAr
-                      ? 'مشاركة معلومة موثقة عن مسار الظفرة أو النخيل'
-                      : 'Share a Verified Souq Route Tip or Heritage Fact'}
-                  </h3>
-                </div>
 
-                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                  {pendingTipCountThisWeek > 0 && (
-                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#9C6631]/14 dark:bg-[#D4A36A]/18 text-[#855220] dark:text-[#E8BA84] text-[11px] font-bold">
-                      <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                      <span>
-                        {isAr ? `${pendingTipCountThisWeek} قيد المراجعة` : `${pendingTipCountThisWeek} pending`}
-                      </span>
+                  {isDiscoveryClaimed && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#1E4632]/14 dark:bg-[#7CD4A6]/18 text-[#1E4632] dark:text-[#7CD4A6] text-[11px] font-bold shrink-0">
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>{isAr ? 'مكتمل هذا الأسبوع' : 'Claimed This Week'}</span>
                     </span>
                   )}
-                  <span
-                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold ${
-                      weeklyTipLimitReached
-                        ? 'bg-[#FEF2F2] text-[#B91C1C] dark:bg-[#450A0A]/50 dark:text-[#FCA5A5]'
-                        : 'bg-[#1E4632]/12 dark:bg-[#7CD4A6]/15 text-[#1E4632] dark:text-[#7CD4A6]'
-                    }`}
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {CRAFT_LIST.slice(0, 6).map((craft) => {
+                    const checked = exploredDiscoveryCrafts.includes(craft.id);
+                    return (
+                      <button
+                        key={craft.id}
+                        type="button"
+                        onClick={() => {
+                          onPlayClick();
+                          onOpenSouq(craft.id);
+                        }}
+                        title={
+                          checked
+                            ? isAr
+                              ? 'تم استكشافها في سوق الظفرة — اضغط لإعادة الزيارة'
+                              : 'Explored in Al Dhafra Souq — click to revisit'
+                            : isAr
+                              ? 'انتقل إلى سوق الظفرة وافتح الحرفة لتوثيقها'
+                              : 'Go to Al Dhafra Souq and open this craft to explore'
+                        }
+                        className={`px-2.5 py-2 rounded-lg border text-start text-[11px] font-semibold flex items-center justify-between gap-1.5 transition-colors cursor-pointer ${
+                          checked
+                            ? 'border-[#1E4632] dark:border-[#7CD4A6] bg-[#1E4632]/10 dark:bg-[#7CD4A6]/15 text-[#1E4632] dark:text-[#7CD4A6]'
+                            : 'border-[#E6E2DC] dark:border-[#24313F] bg-[#FFFFFF] dark:bg-[#131B24] text-[#57534E] dark:text-[#CBD5E1] hover:border-[#9C6631]'
+                        }`}
+                      >
+                        <span className="inline-flex items-center gap-1.5 min-w-0">
+                          <CheckCircle2
+                            className={`w-3.5 h-3.5 shrink-0 ${
+                              checked ? 'opacity-100' : 'opacity-30'
+                            }`}
+                          />
+                          <span className="truncate">{isAr ? craft.shortLabelAr : craft.shortLabel}</span>
+                        </span>
+                        {!checked && (
+                          <ArrowRight className={`w-3 h-3 shrink-0 opacity-60 ${isAr ? 'rotate-180' : ''}`} />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onPlayClick();
+                      onOpenSouq();
+                    }}
+                    className="text-xs font-semibold text-[#6e262c] dark:text-[#F4A6AD] hover:underline inline-flex items-center gap-1.5 cursor-pointer"
                   >
+                    <Store className="w-3.5 h-3.5 shrink-0" />
+                    <span>{isAr ? 'تصفح سوق الظفرة الكامل' : 'Open Al Dhafra Souq'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={
+                      !liveSignedInAmbassador ||
+                      isDiscoveryClaimed ||
+                      exploredDiscoveryCrafts.length < 3 ||
+                      claimingCycleKey !== null
+                    }
+                    onClick={() =>
+                      handleClaimTask(
+                        discoveryCycleKey,
+                        30,
+                        isAr ? 'استكشاف ٣ حرف في الظفرة' : 'Craft Discovery Check-in'
+                      )
+                    }
+                    className="ramsa-btn-tactile min-h-[38px] px-4 py-1.5 rounded-xl bg-[#1E4632] dark:bg-[#266346] text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-45 cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    {claimingCycleKey === discoveryCycleKey ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    ) : (
+                      <RamsaCoinEmblem className="w-4 h-4" />
+                    )}
                     <span>
-                      {liveSignedInAmbassador
+                      {isDiscoveryClaimed
                         ? isAr
-                          ? `متبقي ${remainingWeeklyTips}/${MAX_WEEKLY_YOUTH_SUBMISSIONS} هذا الأسبوع`
-                          : `${remainingWeeklyTips}/${MAX_WEEKLY_YOUTH_SUBMISSIONS} left this week`
+                          ? 'تم الاستلام'
+                          : 'Completed'
                         : isAr
-                          ? `الحد: ${MAX_WEEKLY_YOUTH_SUBMISSIONS}/أسبوع`
-                          : `Limit: ${MAX_WEEKLY_YOUTH_SUBMISSIONS}/week`}
+                          ? `استلم +30 (${Math.min(3, exploredDiscoveryCrafts.length)}/3)`
+                          : `Claim +30 (${Math.min(3, exploredDiscoveryCrafts.length)}/3)`}
                     </span>
-                  </span>
+                  </button>
                 </div>
               </div>
 
-              <div className="space-y-1.5">
-                <p className="text-[11px] font-semibold text-[#57534E] dark:text-[#9BA8B5]">
-                  {isAr ? 'مواضيع مقترحة (اختياري لبداية نصيحتك):' : 'Optional Topic / Starter:'}
-                </p>
-                <div className="flex flex-wrap gap-1.5">
-                  {curatedShareTips.map((tip, idx) => (
-                    <button
-                      key={tip.id}
-                      type="button"
-                      disabled={weeklyTipLimitReached && Boolean(liveSignedInAmbassador)}
-                      onClick={() => handleSelectTipTopicChip(idx)}
-                      className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-60 ${
-                        selectedTipIndex === idx
-                          ? 'border-[#9C6631] dark:border-[#D4A36A] bg-[#9C6631]/12 text-[#855220] dark:text-[#E8BA84]'
-                          : 'border-[#E6E2DC] dark:border-[#24313F] bg-[#FFFFFF] dark:bg-[#131B24] text-[#57534E] dark:text-[#CBD5E1]'
+              {/* Task 2: Weekly Challenge (+40 Coins, locked after weekly attempt) */}
+              <div className="rounded-xl bg-[#FAF9F6] dark:bg-[#0E151D] border border-[#E6E2DC] dark:border-[#24313F] p-4 space-y-3">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="px-2 py-0.5 rounded-full bg-[#6e262c]/12 text-[#6e262c] dark:bg-[#E2858D]/15 dark:text-[#F4A6AD] text-[10px] font-bold uppercase tracking-wider">
+                        {isAr ? 'تحدي أسبوعي' : 'Weekly Challenge'}
+                      </span>
+                      <span className="inline-flex items-center gap-1 text-xs font-bold text-[#9C6631] dark:text-[#D4A36A]">
+                        <RamsaCoinEmblem className="w-4 h-4" />
+                        <span>+40 {isAr ? 'عملة رمسة' : 'Coins'}</span>
+                      </span>
+                    </div>
+                    <h3 className="text-sm sm:text-base font-bold text-[#1C1917] dark:text-[#F4F1EA]">
+                      {isAr
+                        ? 'التحقق من تفاصيل الحرف لمساعدة زوار السوق'
+                        : 'Verify & Assist with Souq Craft Details'}
+                    </h3>
+                    <p className="text-xs text-[#57534E] dark:text-[#CBD5E1]">
+                      {isAr ? verificationPrompt.questionAr : verificationPrompt.questionEn}
+                    </p>
+                  </div>
+
+                  {isVerifyClaimed ? (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#1E4632]/14 dark:bg-[#7CD4A6]/18 text-[#1E4632] dark:text-[#7CD4A6] text-[11px] font-bold shrink-0">
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>{isAr ? 'مكتمل هذا الأسبوع' : 'Claimed This Week'}</span>
+                    </span>
+                  ) : selectedVerifyAnswer !== null ? (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#9C6631]/14 dark:bg-[#D4A36A]/18 text-[#855220] dark:text-[#E8BA84] text-[11px] font-bold shrink-0">
+                      <Lock className="w-3.5 h-3.5 shrink-0" />
+                      <span>{isAr ? 'الإجابة مقفلة هذا الأسبوع' : 'Locked This Week'}</span>
+                    </span>
+                  ) : null}
+                </div>
+
+                <div className="space-y-2">
+                  {verificationPrompt.options.map((opt) => {
+                    const chosen = selectedVerifyAnswer === opt.id;
+                    const isCorrectChosen = chosen && opt.id === 'correct';
+                    const isWrongChosen = chosen && opt.id !== 'correct';
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        disabled={!liveSignedInAmbassador || isVerifyClaimed || selectedVerifyAnswer !== null}
+                        onClick={() => handleSelectVerifyOption(opt.id)}
+                        className={`w-full px-3 py-2 rounded-lg border text-start text-xs font-medium transition-colors cursor-pointer disabled:opacity-70 disabled:cursor-not-allowed ${
+                          isCorrectChosen
+                            ? 'border-[#1E4632] dark:border-[#7CD4A6] bg-[#1E4632]/10 dark:bg-[#7CD4A6]/15 text-[#1E4632] dark:text-[#7CD4A6] font-semibold'
+                            : isWrongChosen
+                              ? 'border-[#B91C1C] bg-[#FEF2F2] dark:bg-[#450A0A]/40 text-[#B91C1C] dark:text-[#FCA5A5] font-semibold'
+                              : 'border-[#E6E2DC] dark:border-[#24313F] bg-[#FFFFFF] dark:bg-[#131B24] text-[#1C1917] dark:text-[#EDEAE4] hover:border-[#9C6631]'
+                        }`}
+                      >
+                        {isAr ? opt.ar : opt.en}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <span className="text-[11px] font-medium text-[#57534E] dark:text-[#9BA8B5]">
+                    {!liveSignedInAmbassador
+                      ? isAr
+                        ? 'سجّل الدخول أعلاه للإجابة على سؤال هذا الأسبوع (محاولة واحدة أسبوعياً).'
+                        : 'Sign in above to answer this week’s quiz (1 attempt per week).'
+                      : verifyFeedback === 'correct'
+                        ? isAr
+                          ? 'إجابة موثقة وصحيحة!'
+                          : 'Verified from Ramsa heritage catalog!'
+                        : verifyFeedback === 'wrong'
+                          ? isAr
+                            ? `تم تثبيت إجابتك لهذا الأسبوع (${weekKey}). يمكنك المحاولة في سؤال الأسبوع القادم!`
+                            : `Answer locked for ${weekKey}. Try next week’s craft question!`
+                          : isAr
+                            ? 'اختر بدقة — تُثبّت إجابتك لبقية هذا الأسبوع (محاولة واحدة فقط).'
+                            : 'Choose carefully — your answer locks for the rest of this week (1 attempt).'}
+                  </span>
+
+                  <button
+                    type="button"
+                    disabled={
+                      !liveSignedInAmbassador ||
+                      isVerifyClaimed ||
+                      verifyFeedback !== 'correct' ||
+                      claimingCycleKey !== null
+                    }
+                    onClick={() =>
+                      handleClaimTask(
+                        verifyCycleKey,
+                        40,
+                        isAr ? 'التحقق من تفاصيل الحرفة' : 'Souq Craft Verification'
+                      )
+                    }
+                    className="ramsa-btn-tactile min-h-[38px] px-4 py-1.5 rounded-xl bg-[#6e262c] hover:bg-[#5c1e24] text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-45 cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    {claimingCycleKey === verifyCycleKey ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    ) : (
+                      <RamsaCoinEmblem className="w-4 h-4" />
+                    )}
+                    <span>
+                      {isVerifyClaimed
+                        ? isAr
+                          ? 'تم الاستلام'
+                          : 'Completed'
+                        : isAr
+                          ? 'استلم +40'
+                          : 'Claim +40'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Task 3: Share a Verified Souq Route Tip or Heritage Fact */}
+              <form
+                onSubmit={handleSubmitVerifiedTipForModeration}
+                className="rounded-xl bg-[#FAF9F6] dark:bg-[#0E151D] border border-[#E6E2DC] dark:border-[#24313F] p-4 space-y-3"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="px-2 py-0.5 rounded-full bg-[#9C6631]/14 text-[#855220] dark:bg-[#D4A36A]/18 dark:text-[#E8BA84] text-[10px] font-bold uppercase tracking-wider">
+                        {isAr ? 'حد ٣/أسبوع · مراجعة إشرافية' : '3/Week Cap · Moderator Review'}
+                      </span>
+                      <span className="inline-flex items-center gap-1 text-xs font-bold text-[#9C6631] dark:text-[#D4A36A]">
+                        <RamsaCoinEmblem className="w-4 h-4" />
+                        <span>
+                          +50 {isAr ? 'عملة رمسة بعد الاعتماد' : 'Coins upon approval'}
+                        </span>
+                      </span>
+                    </div>
+                    <h3 className="text-sm sm:text-base font-bold text-[#1C1917] dark:text-[#F4F1EA]">
+                      {isAr
+                        ? 'مشاركة معلومة موثقة عن مسار الظفرة أو النخيل'
+                        : 'Share a Verified Souq Route Tip or Heritage Fact'}
+                    </h3>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    {pendingTipCountThisWeek > 0 && (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#9C6631]/14 dark:bg-[#D4A36A]/18 text-[#855220] dark:text-[#E8BA84] text-[11px] font-bold">
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                        <span>
+                          {isAr ? `${pendingTipCountThisWeek} قيد المراجعة` : `${pendingTipCountThisWeek} pending`}
+                        </span>
+                      </span>
+                    )}
+                    <span
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold ${
+                        weeklyTipLimitReached
+                          ? 'bg-[#FEF2F2] text-[#B91C1C] dark:bg-[#450A0A]/50 dark:text-[#FCA5A5]'
+                          : 'bg-[#1E4632]/12 dark:bg-[#7CD4A6]/15 text-[#1E4632] dark:text-[#7CD4A6]'
                       }`}
                     >
-                      {isAr ? tip.titleAr : tip.titleEn}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="space-y-1">
-                <label htmlFor="youth-verified-tip-textarea" className="sr-only">
-                  {isAr
-                    ? 'اكتب نصيحة عن مسار سوق الظفرة أو معلومة تراثية'
-                    : 'Write your own Souq route tip or heritage fact'}
-                </label>
-                <textarea
-                  id="youth-verified-tip-textarea"
-                  rows={3}
-                  minLength={30}
-                  maxLength={240}
-                  disabled={!liveSignedInAmbassador || weeklyTipLimitReached}
-                  value={verifiedTipText}
-                  onChange={(e) => {
-                    setVerifiedTipText(e.target.value);
-                    if (tipFormError) setTipFormError(null);
-                    if (tipFormSuccess) setTipFormSuccess(null);
-                  }}
-                  placeholder={
-                    !liveSignedInAmbassador
-                      ? isAr
-                        ? 'سجّل الدخول أعلاه لكتابة وإرسال نصيحتك عن مسار سوق الظفرة أو التراث...'
-                        : 'Sign in above to write and submit your own Souq route tip or heritage fact...'
-                      : isAr
-                        ? 'اكتب نصيحتك الخاصة لزوار سوق الظفرة أو معلومة موثقة عن النخيل والحرف (٣٠ حرفاً على الأقل)...'
-                        : 'Write your own Souq route tip, seasonal harvest advice, or heritage fact (min 30 characters)...'
-                  }
-                  className="w-full px-3 py-2.5 rounded-xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] text-xs sm:text-sm text-[#1C1917] dark:text-[#F4F1EA] placeholder:text-[#57534E]/75 dark:placeholder:text-[#9BA8B5]/70 focus:outline-none focus:border-[#9C6631] disabled:opacity-60"
-                />
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#57534E] dark:text-[#9BA8B5]">
-                  <span>
-                    {isAr
-                      ? 'يتطلب ٣٠ حرفاً على الأقل ويُراجع من المشرف قبل إضافة +50 عملة.'
-                      : 'Minimum 30 characters · Reviewed by a moderator before +50 Coins are awarded.'}
-                  </span>
-                  <span className="tabular-nums font-semibold">
-                    {verifiedTipText.trim().length}/240
-                  </span>
-                </div>
-              </div>
-
-              {tipFormError && (
-                <p className="text-[11px] font-medium text-[#B91C1C] dark:text-[#FCA5A5] bg-[#FEF2F2] dark:bg-[#450A0A]/40 border border-[#FECACA] dark:border-[#7F1D1D] rounded-lg px-3 py-2">
-                  {tipFormError}
-                </p>
-              )}
-
-              {tipFormSuccess && (
-                <p className="text-[11px] font-semibold text-[#1E4632] dark:text-[#7CD4A6] bg-[#1E4632]/10 dark:bg-[#7CD4A6]/12 border border-[#1E4632]/30 rounded-lg px-3 py-2 inline-flex items-center gap-1.5">
-                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                  <span>{tipFormSuccess}</span>
-                </p>
-              )}
-
-              {weeklyTipLimitReached && liveSignedInAmbassador && (
-                <p className="text-[11px] font-medium text-[#B91C1C] dark:text-[#FCA5A5] bg-[#FEF2F2] dark:bg-[#450A0A]/40 border border-[#FECACA] dark:border-[#7F1D1D] rounded-lg px-3 py-2">
-                  {isAr
-                    ? `استخدمت جميع المشاركات الأسبوعية (${MAX_WEEKLY_YOUTH_SUBMISSIONS}/${MAX_WEEKLY_YOUTH_SUBMISSIONS}) لهذا الأسبوع (${weekKey}). تفتح مجدداً الأسبوع القادم.`
-                    : `Weekly limit reached (3/3 used for ${weekKey}). Unlocks automatically next week.`}
-                </p>
-              )}
-
-              <div className="flex justify-end pt-1">
-                <button
-                  type="submit"
-                  disabled={
-                    !liveSignedInAmbassador ||
-                    weeklyTipLimitReached ||
-                    claimingCycleKey !== null ||
-                    verifiedTipText.replace(/\s+/g, ' ').trim().length < 30
-                  }
-                  className="ramsa-btn-tactile min-h-[38px] px-4 py-1.5 rounded-xl bg-[#9C6631] hover:bg-[#855220] text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-45 cursor-pointer disabled:cursor-not-allowed"
-                >
-                  {claimingCycleKey === tipCycleKey ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                  ) : (
-                    <RamsaCoinEmblem className="w-4 h-4" />
-                  )}
-                  <span>
-                    {weeklyTipLimitReached
-                      ? isAr
-                        ? 'مقفل حتى الأسبوع القادم (٣/٣)'
-                        : 'Locked Until Next Week (3/3)'
-                      : isAr
-                        ? `إرسال للمراجعة (+50 · متبقي ${remainingWeeklyTips}/${MAX_WEEKLY_YOUTH_SUBMISSIONS})`
-                        : `Submit Tip (+50 · ${remainingWeeklyTips}/${MAX_WEEKLY_YOUTH_SUBMISSIONS} left)`}
-                  </span>
-                </button>
-              </div>
-            </form>
-
-            {/* Task 4: Daily Heritage Reflection & Fact-Check (+35 Coins/day, single attempt per day) */}
-            <div className="rounded-xl bg-[#FAF9F6] dark:bg-[#0E151D] border border-[#E6E2DC] dark:border-[#24313F] p-4 space-y-3">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div className="min-w-0 space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="px-2 py-0.5 rounded-full bg-[#1E4632]/12 text-[#1E4632] dark:bg-[#7CD4A6]/15 dark:text-[#7CD4A6] text-[10px] font-bold uppercase tracking-wider inline-flex items-center gap-1">
-                      <BookOpen className="w-3 h-3 shrink-0" />
-                      <span>{isAr ? 'مراجعة يومية' : 'Daily Fact-Check'}</span>
-                    </span>
-                    <span className="inline-flex items-center gap-1 text-xs font-bold text-[#9C6631] dark:text-[#D4A36A]">
-                      <RamsaCoinEmblem className="w-4 h-4" />
-                      <span>+35 {isAr ? 'عملة رمسة' : 'Coins'}</span>
+                      <span>
+                        {liveSignedInAmbassador
+                          ? isAr
+                            ? `متبقي ${remainingWeeklyTips}/${MAX_WEEKLY_YOUTH_SUBMISSIONS} هذا الأسبوع`
+                            : `${remainingWeeklyTips}/${MAX_WEEKLY_YOUTH_SUBMISSIONS} left this week`
+                          : isAr
+                            ? `الحد: ${MAX_WEEKLY_YOUTH_SUBMISSIONS}/أسبوع`
+                            : `Limit: ${MAX_WEEKLY_YOUTH_SUBMISSIONS}/week`}
+                      </span>
                     </span>
                   </div>
-                  <h3 className="text-sm sm:text-base font-bold text-[#1C1917] dark:text-[#F4F1EA]">
-                    {isAr
-                      ? 'تدقيق حقيقة تراثية من واحة الظفرة'
-                      : 'Al Dhafra Heritage Reflection & Fact-Check'}
-                  </h3>
-                  <p className="text-xs text-[#57534E] dark:text-[#CBD5E1] leading-relaxed">
-                    {isAr ? factCheckPrompt.statementAr : factCheckPrompt.statementEn}
-                  </p>
                 </div>
 
-                {isFactCheckClaimed ? (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#1E4632]/14 dark:bg-[#7CD4A6]/18 text-[#1E4632] dark:text-[#7CD4A6] text-[11px] font-bold shrink-0">
+                <div className="space-y-1.5">
+                  <p className="text-[11px] font-semibold text-[#57534E] dark:text-[#9BA8B5]">
+                    {isAr ? 'مواضيع مقترحة (اختياري لبداية نصيحتك):' : 'Optional Topic / Starter:'}
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {curatedShareTips.map((tip, idx) => (
+                      <button
+                        key={tip.id}
+                        type="button"
+                        disabled={weeklyTipLimitReached && Boolean(liveSignedInAmbassador)}
+                        onClick={() => handleSelectTipTopicChip(idx)}
+                        className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-60 ${
+                          selectedTipIndex === idx
+                            ? 'border-[#9C6631] dark:border-[#D4A36A] bg-[#9C6631]/12 text-[#855220] dark:text-[#E8BA84]'
+                            : 'border-[#E6E2DC] dark:border-[#24313F] bg-[#FFFFFF] dark:bg-[#131B24] text-[#57534E] dark:text-[#CBD5E1]'
+                        }`}
+                      >
+                        {isAr ? tip.titleAr : tip.titleEn}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <label htmlFor="youth-verified-tip-textarea" className="sr-only">
+                    {isAr
+                      ? 'اكتب نصيحة عن مسار سوق الظفرة أو معلومة تراثية'
+                      : 'Write your own Souq route tip or heritage fact'}
+                  </label>
+                  <textarea
+                    id="youth-verified-tip-textarea"
+                    rows={3}
+                    minLength={30}
+                    maxLength={240}
+                    disabled={!liveSignedInAmbassador || weeklyTipLimitReached}
+                    value={verifiedTipText}
+                    onChange={(e) => {
+                      setVerifiedTipText(e.target.value);
+                      if (tipFormError) setTipFormError(null);
+                      if (tipFormSuccess) setTipFormSuccess(null);
+                    }}
+                    placeholder={
+                      !liveSignedInAmbassador
+                        ? isAr
+                          ? 'سجّل الدخول أعلاه لكتابة وإرسال نصيحتك عن مسار سوق الظفرة أو التراث...'
+                          : 'Sign in above to write and submit your own Souq route tip or heritage fact...'
+                        : isAr
+                          ? 'اكتب نصيحتك الخاصة لزوار سوق الظفرة أو معلومة موثقة عن النخيل والحرف (٣٠ حرفاً على الأقل)...'
+                          : 'Write your own Souq route tip, seasonal harvest advice, or heritage fact (min 30 characters)...'
+                    }
+                    className="w-full px-3 py-2.5 rounded-xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] text-xs sm:text-sm text-[#1C1917] dark:text-[#F4F1EA] placeholder:text-[#57534E]/75 dark:placeholder:text-[#9BA8B5]/70 focus:outline-none focus:border-[#9C6631] disabled:opacity-60"
+                  />
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#57534E] dark:text-[#9BA8B5]">
+                    <span>
+                      {isAr
+                        ? 'يتطلب ٣٠ حرفاً على الأقل ويُراجع من المشرف قبل إضافة +50 عملة.'
+                        : 'Minimum 30 characters · Reviewed by a moderator before +50 Coins are awarded.'}
+                    </span>
+                    <span className="tabular-nums font-semibold">
+                      {verifiedTipText.trim().length}/240
+                    </span>
+                  </div>
+                </div>
+
+                {tipFormError && (
+                  <p className="text-[11px] font-medium text-[#B91C1C] dark:text-[#FCA5A5] bg-[#FEF2F2] dark:bg-[#450A0A]/40 border border-[#FECACA] dark:border-[#7F1D1D] rounded-lg px-3 py-2">
+                    {tipFormError}
+                  </p>
+                )}
+
+                {tipFormSuccess && (
+                  <p className="text-[11px] font-semibold text-[#1E4632] dark:text-[#7CD4A6] bg-[#1E4632]/10 dark:bg-[#7CD4A6]/12 border border-[#1E4632]/30 rounded-lg px-3 py-2 inline-flex items-center gap-1.5">
                     <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                    <span>{isAr ? 'مكتمل اليوم' : 'Claimed Today'}</span>
-                  </span>
-                ) : selectedFactAnswer !== null ? (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#9C6631]/14 dark:bg-[#D4A36A]/18 text-[#855220] dark:text-[#E8BA84] text-[11px] font-bold shrink-0">
-                    <Lock className="w-3.5 h-3.5 shrink-0" />
-                    <span>{isAr ? 'مقفل لليوم' : 'Locked Today'}</span>
-                  </span>
-                ) : null}
-              </div>
+                    <span>{tipFormSuccess}</span>
+                  </p>
+                )}
 
-              <div className="space-y-2">
-                {factCheckPrompt.options.map((opt) => {
-                  const chosen = selectedFactAnswer === opt.id;
-                  const isCorrectChosen = chosen && opt.id === 'correct';
-                  const isWrongChosen = chosen && opt.id !== 'correct';
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      disabled={!liveSignedInAmbassador || isFactCheckClaimed || selectedFactAnswer !== null}
-                      onClick={() => handleSelectFactOption(opt.id)}
-                      className={`w-full px-3 py-2 rounded-lg border text-start text-xs font-medium transition-colors cursor-pointer disabled:opacity-70 disabled:cursor-not-allowed ${
-                        isCorrectChosen
-                          ? 'border-[#1E4632] dark:border-[#7CD4A6] bg-[#1E4632]/10 dark:bg-[#7CD4A6]/15 text-[#1E4632] dark:text-[#7CD4A6] font-semibold'
-                          : isWrongChosen
-                            ? 'border-[#B91C1C] bg-[#FEF2F2] dark:bg-[#450A0A]/40 text-[#B91C1C] dark:text-[#FCA5A5] font-semibold'
-                            : 'border-[#E6E2DC] dark:border-[#24313F] bg-[#FFFFFF] dark:bg-[#131B24] text-[#1C1917] dark:text-[#EDEAE4] hover:border-[#9C6631]'
-                      }`}
-                    >
-                      {isAr ? opt.ar : opt.en}
-                    </button>
-                  );
-                })}
-              </div>
+                {weeklyTipLimitReached && liveSignedInAmbassador && (
+                  <p className="text-[11px] font-medium text-[#B91C1C] dark:text-[#FCA5A5] bg-[#FEF2F2] dark:bg-[#450A0A]/40 border border-[#FECACA] dark:border-[#7F1D1D] rounded-lg px-3 py-2">
+                    {isAr
+                      ? `استخدمت جميع المشاركات الأسبوعية (${MAX_WEEKLY_YOUTH_SUBMISSIONS}/${MAX_WEEKLY_YOUTH_SUBMISSIONS}) لهذا الأسبوع (${weekKey}). تفتح مجدداً الأسبوع القادم.`
+                      : `Weekly limit reached (3/3 used for ${weekKey}). Unlocks automatically next week.`}
+                  </p>
+                )}
 
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                <span className="text-[11px] font-medium text-[#57534E] dark:text-[#9BA8B5]">
-                  {!liveSignedInAmbassador
-                    ? isAr
-                      ? 'سجّل الدخول أعلاه لتدقيق حقيقة اليوم (محاولة واحدة يومياً).'
-                      : 'Sign in above for today’s fact-check (1 attempt per day).'
-                    : factFeedback === 'correct'
-                      ? isAr
-                        ? 'تدقيق صحيح وموثق من تراث الظفرة!'
-                        : 'Fact-check verified against Al Dhafra heritage lore!'
-                      : factFeedback === 'wrong'
-                        ? isAr
-                          ? `تم تثبيت محاولة اليوم (${dayKey}). يعود التحدي غداً!`
-                          : `Attempt locked for ${dayKey}. A new fact-check opens tomorrow!`
-                        : isAr
-                          ? 'تحقق من الحقيقة بدقة — محاولة واحدة يومياً.'
-                          : 'Verify carefully — 1 daily attempt.'}
-                </span>
-
-                <button
-                  type="button"
-                  disabled={
-                    !liveSignedInAmbassador ||
-                    isFactCheckClaimed ||
-                    factFeedback !== 'correct' ||
-                    claimingCycleKey !== null
-                  }
-                  onClick={() =>
-                    handleClaimTask(
-                      factCheckCycleKey,
-                      35,
-                      isAr ? 'تدقيق حقيقة تراثية' : 'Heritage Fact-Check'
-                    )
-                  }
-                  className="ramsa-btn-tactile min-h-[38px] px-4 py-1.5 rounded-xl bg-[#1E4632] dark:bg-[#266346] text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-45 cursor-pointer disabled:cursor-not-allowed"
-                >
-                  {claimingCycleKey === factCheckCycleKey ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                  ) : (
-                    <RamsaCoinEmblem className="w-4 h-4" />
-                  )}
-                  <span>
-                    {isFactCheckClaimed
-                      ? isAr
-                        ? 'تم الاستلام'
-                        : 'Completed'
-                      : isAr
-                        ? 'استلم +35'
-                        : 'Claim +35'}
-                  </span>
-                </button>
-              </div>
-            </div>
-
-            {/* Task 5: Visitor Assistance & Al Dhafra Route Orientation Guide (+80 Coins upon Moderator Approval) */}
-            <form
-              onSubmit={handleSubmitRouteGuideForModeration}
-              className="rounded-xl bg-[#FAF9F6] dark:bg-[#0E151D] border border-[#E6E2DC] dark:border-[#24313F] p-4 space-y-3"
-            >
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div className="min-w-0 space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="px-2 py-0.5 rounded-full bg-[#6e262c]/12 text-[#6e262c] dark:bg-[#E2858D]/15 dark:text-[#F4A6AD] text-[10px] font-bold uppercase tracking-wider inline-flex items-center gap-1">
-                      <MapPin className="w-3 h-3 shrink-0" />
-                      <span>{isAr ? 'إرشاد الزوار · مراجعة إشرافية' : 'Visitor Guide · Moderator Review'}</span>
-                    </span>
-                    <span className="inline-flex items-center gap-1 text-xs font-bold text-[#9C6631] dark:text-[#D4A36A]">
+                <div className="flex justify-end pt-1">
+                  <button
+                    type="submit"
+                    disabled={
+                      !liveSignedInAmbassador ||
+                      weeklyTipLimitReached ||
+                      claimingCycleKey !== null ||
+                      verifiedTipText.replace(/\s+/g, ' ').trim().length < 30
+                    }
+                    className="ramsa-btn-tactile min-h-[38px] px-4 py-1.5 rounded-xl bg-[#9C6631] hover:bg-[#855220] text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-45 cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    {claimingCycleKey === tipCycleKey ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    ) : (
                       <RamsaCoinEmblem className="w-4 h-4" />
-                      <span>+80 {isAr ? 'عملة رمسة بعد الاعتماد' : 'Coins upon approval'}</span>
+                    )}
+                    <span>
+                      {weeklyTipLimitReached
+                        ? isAr
+                          ? 'مقفل حتى الأسبوع القادم (٣/٣)'
+                          : 'Locked Until Next Week (3/3)'
+                        : isAr
+                          ? `إرسال للمراجعة (+50 · متبقي ${remainingWeeklyTips}/${MAX_WEEKLY_YOUTH_SUBMISSIONS})`
+                          : `Submit Tip (+50 · ${remainingWeeklyTips}/${MAX_WEEKLY_YOUTH_SUBMISSIONS} left)`}
+                    </span>
+                  </button>
+                </div>
+              </form>
+
+              {/* Task 4: Daily Heritage Reflection & Fact-Check (+35 Coins/day) */}
+              <div className="rounded-xl bg-[#FAF9F6] dark:bg-[#0E151D] border border-[#E6E2DC] dark:border-[#24313F] p-4 space-y-3">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="px-2 py-0.5 rounded-full bg-[#1E4632]/12 text-[#1E4632] dark:bg-[#7CD4A6]/15 dark:text-[#7CD4A6] text-[10px] font-bold uppercase tracking-wider inline-flex items-center gap-1">
+                        <BookOpen className="w-3 h-3 shrink-0" />
+                        <span>{isAr ? 'مراجعة يومية' : 'Daily Fact-Check'}</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1 text-xs font-bold text-[#9C6631] dark:text-[#D4A36A]">
+                        <RamsaCoinEmblem className="w-4 h-4" />
+                        <span>+35 {isAr ? 'عملة رمسة' : 'Coins'}</span>
+                      </span>
+                    </div>
+                    <h3 className="text-sm sm:text-base font-bold text-[#1C1917] dark:text-[#F4F1EA]">
+                      {isAr
+                        ? 'تدقيق حقيقة تراثية من واحة الظفرة'
+                        : 'Al Dhafra Heritage Reflection & Fact-Check'}
+                    </h3>
+                    <p className="text-xs text-[#57534E] dark:text-[#CBD5E1] leading-relaxed">
+                      {isAr ? factCheckPrompt.statementAr : factCheckPrompt.statementEn}
+                    </p>
+                  </div>
+
+                  {isFactCheckClaimed ? (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#1E4632]/14 dark:bg-[#7CD4A6]/18 text-[#1E4632] dark:text-[#7CD4A6] text-[11px] font-bold shrink-0">
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>{isAr ? 'مكتمل اليوم' : 'Claimed Today'}</span>
+                    </span>
+                  ) : selectedFactAnswer !== null ? (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#9C6631]/14 dark:bg-[#D4A36A]/18 text-[#855220] dark:text-[#E8BA84] text-[11px] font-bold shrink-0">
+                      <Lock className="w-3.5 h-3.5 shrink-0" />
+                      <span>{isAr ? 'مقفل لليوم' : 'Locked Today'}</span>
+                    </span>
+                  ) : null}
+                </div>
+
+                <div className="space-y-2">
+                  {factCheckPrompt.options.map((opt) => {
+                    const chosen = selectedFactAnswer === opt.id;
+                    const isCorrectChosen = chosen && opt.id === 'correct';
+                    const isWrongChosen = chosen && opt.id !== 'correct';
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        disabled={!liveSignedInAmbassador || isFactCheckClaimed || selectedFactAnswer !== null}
+                        onClick={() => handleSelectFactOption(opt.id)}
+                        className={`w-full px-3 py-2 rounded-lg border text-start text-xs font-medium transition-colors cursor-pointer disabled:opacity-70 disabled:cursor-not-allowed ${
+                          isCorrectChosen
+                            ? 'border-[#1E4632] dark:border-[#7CD4A6] bg-[#1E4632]/10 dark:bg-[#7CD4A6]/15 text-[#1E4632] dark:text-[#7CD4A6] font-semibold'
+                            : isWrongChosen
+                              ? 'border-[#B91C1C] bg-[#FEF2F2] dark:bg-[#450A0A]/40 text-[#B91C1C] dark:text-[#FCA5A5] font-semibold'
+                              : 'border-[#E6E2DC] dark:border-[#24313F] bg-[#FFFFFF] dark:bg-[#131B24] text-[#1C1917] dark:text-[#EDEAE4] hover:border-[#9C6631]'
+                        }`}
+                      >
+                        {isAr ? opt.ar : opt.en}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <span className="text-[11px] font-medium text-[#57534E] dark:text-[#9BA8B5]">
+                    {!liveSignedInAmbassador
+                      ? isAr
+                        ? 'سجّل الدخول أعلاه لتدقيق حقيقة اليوم (محاولة واحدة يومياً).'
+                        : 'Sign in above for today’s fact-check (1 attempt per day).'
+                      : factFeedback === 'correct'
+                        ? isAr
+                          ? 'تدقيق صحيح وموثق من تراث الظفرة!'
+                          : 'Fact-check verified against Al Dhafra heritage lore!'
+                        : factFeedback === 'wrong'
+                          ? isAr
+                            ? `تم تثبيت محاولة اليوم (${dayKey}). يعود التحدي غداً!`
+                            : `Attempt locked for ${dayKey}. A new fact-check opens tomorrow!`
+                          : isAr
+                            ? 'تحقق من الحقيقة بدقة — محاولة واحدة يومياً.'
+                            : 'Verify carefully — 1 daily attempt.'}
+                  </span>
+
+                  <button
+                    type="button"
+                    disabled={
+                      !liveSignedInAmbassador ||
+                      isFactCheckClaimed ||
+                      factFeedback !== 'correct' ||
+                      claimingCycleKey !== null
+                    }
+                    onClick={() =>
+                      handleClaimTask(
+                        factCheckCycleKey,
+                        35,
+                        isAr ? 'تدقيق حقيقة تراثية' : 'Heritage Fact-Check'
+                      )
+                    }
+                    className="ramsa-btn-tactile min-h-[38px] px-4 py-1.5 rounded-xl bg-[#1E4632] dark:bg-[#266346] text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-45 cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    {claimingCycleKey === factCheckCycleKey ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    ) : (
+                      <RamsaCoinEmblem className="w-4 h-4" />
+                    )}
+                    <span>
+                      {isFactCheckClaimed
+                        ? isAr
+                          ? 'تم الاستلام'
+                          : 'Completed'
+                        : isAr
+                          ? 'استلم +35'
+                          : 'Claim +35'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Task 5: Visitor Assistance & Al Dhafra Stop Guide (+80 Coins) */}
+              <form
+                onSubmit={handleSubmitRouteGuideForModeration}
+                className="rounded-xl bg-[#FAF9F6] dark:bg-[#0E151D] border border-[#E6E2DC] dark:border-[#24313F] p-4 space-y-3 lg:col-span-2"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="px-2 py-0.5 rounded-full bg-[#6e262c]/12 text-[#6e262c] dark:bg-[#E2858D]/15 dark:text-[#F4A6AD] text-[10px] font-bold uppercase tracking-wider inline-flex items-center gap-1">
+                        <MapPin className="w-3 h-3 shrink-0" />
+                        <span>{isAr ? 'إرشاد الزوار · مراجعة إشرافية' : 'Visitor Guide · Moderator Review'}</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1 text-xs font-bold text-[#9C6631] dark:text-[#D4A36A]">
+                        <RamsaCoinEmblem className="w-4 h-4" />
+                        <span>+80 {isAr ? 'عملة رمسة بعد الاعتماد' : 'Coins upon approval'}</span>
+                      </span>
+                    </div>
+                    <h3 className="text-sm sm:text-base font-bold text-[#1C1917] dark:text-[#F4F1EA]">
+                      {isAr
+                        ? 'إعداد دليل مساعدة زوار ومسار معالم الظفرة'
+                        : 'Submit Visitor Assistance & Al Dhafra Stop Guide'}
+                    </h3>
+                    <p className="text-xs text-[#57534E] dark:text-[#CBD5E1]">
+                      {isAr
+                        ? 'اختر معلماً من الظفرة واكتب نصيحة عملية للعائلات أو الزوار (آداب المجلس، أوقات الزيارة، أو أبرز الحرف هناك).'
+                        : 'Select an Al Dhafra destination below and share a helpful family orientation note—reviewed by a moderator before +80 Coins are credited.'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="youth-route-guide-stop"
+                    className="block text-[11px] font-semibold text-[#1C1917] dark:text-[#EDEAE4]"
+                  >
+                    {isAr ? 'وجهة أو محطة في الظفرة:' : 'Al Dhafra Destination / Souq Stop:'}
+                  </label>
+                  <select
+                    id="youth-route-guide-stop"
+                    value={selectedGuideStopId}
+                    onChange={(e) => setSelectedGuideStopId(e.target.value)}
+                    disabled={!liveSignedInAmbassador}
+                    className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-[#E6E2DC] dark:border-[#2C3A4A] bg-[#FFFFFF] dark:bg-[#131B24] text-xs sm:text-sm text-[#1C1917] dark:text-[#F4F1EA] focus:outline-none focus:border-[#6e262c] disabled:opacity-60"
+                  >
+                    {REGIONAL_DESTINATIONS.map((dest) => (
+                      <option key={dest.id} value={dest.id}>
+                        {isAr ? dest.arabicTitle : dest.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <label htmlFor="youth-route-guide-textarea" className="sr-only">
+                    {isAr ? 'نص إرشاد الزوار' : 'Visitor orientation guide text'}
+                  </label>
+                  <textarea
+                    id="youth-route-guide-textarea"
+                    rows={2}
+                    minLength={25}
+                    maxLength={240}
+                    disabled={!liveSignedInAmbassador}
+                    value={routeGuideText}
+                    onChange={(e) => {
+                      setRouteGuideText(e.target.value);
+                      if (routeGuideError) setRouteGuideError(null);
+                      if (routeGuideSuccess) setRouteGuideSuccess(null);
+                    }}
+                    placeholder={
+                      !liveSignedInAmbassador
+                        ? isAr
+                          ? 'سجّل الدخول أعلاه لإضافة دليل إرشاد للزوار...'
+                          : 'Sign in above to write an orientation guide for Al Dhafra visitors...'
+                        : isAr
+                          ? 'مثال: يُفضّل زيارة حصن الظفرة صباحاً للاستمتاع بالساحة المظلّلة ومتابعة القاعات التفاعلية مع الأطفال (٢٥ حرفاً على الأقل)...'
+                          : 'e.g., Visit Al Dhafra Fort before noon to enjoy shaded courtyard arches and bilingual craft galleries (min 25 chars)...'
+                    }
+                    className="w-full px-3 py-2 rounded-xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] text-xs sm:text-sm text-[#1C1917] dark:text-[#F4F1EA] placeholder:text-[#57534E]/75 dark:placeholder:text-[#9BA8B5]/70 focus:outline-none focus:border-[#6e262c] disabled:opacity-60"
+                  />
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#57534E] dark:text-[#9BA8B5]">
+                    <span>
+                      {isAr
+                        ? 'يتطلب ٢٥ حرفاً على الأقل · يُراجع إشرافياً بدون حد أسبوعي.'
+                        : 'Minimum 25 characters · Moderator reviewed · No weekly cap.'}
+                    </span>
+                    <span className="tabular-nums font-semibold">
+                      {routeGuideText.trim().length}/240
                     </span>
                   </div>
-                  <h3 className="text-sm sm:text-base font-bold text-[#1C1917] dark:text-[#F4F1EA]">
-                    {isAr
-                      ? 'إعداد دليل مساعدة زوار ومسار معالم الظفرة'
-                      : 'Submit Visitor Assistance & Al Dhafra Stop Guide'}
-                  </h3>
-                  <p className="text-xs text-[#57534E] dark:text-[#CBD5E1]">
-                    {isAr
-                      ? 'اختر معلماً من الظفرة واكتب نصيحة عملية للعائلات أو الزوار (آداب المجلس، أوقات الزيارة، أو أبرز الحرف هناك).'
-                      : 'Select an Al Dhafra destination below and share a helpful family orientation note—reviewed by a moderator before +80 Coins are credited.'}
+                </div>
+
+                {routeGuideError && (
+                  <p className="text-[11px] font-medium text-[#B91C1C] dark:text-[#FCA5A5] bg-[#FEF2F2] dark:bg-[#450A0A]/40 border border-[#FECACA] dark:border-[#7F1D1D] rounded-lg px-3 py-2">
+                    {routeGuideError}
                   </p>
+                )}
+
+                {routeGuideSuccess && (
+                  <p className="text-[11px] font-semibold text-[#1E4632] dark:text-[#7CD4A6] bg-[#1E4632]/10 dark:bg-[#7CD4A6]/12 border border-[#1E4632]/30 rounded-lg px-3 py-2 inline-flex items-center gap-1.5">
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                    <span>{routeGuideSuccess}</span>
+                  </p>
+                )}
+
+                <div className="flex justify-end pt-1">
+                  <button
+                    type="submit"
+                    disabled={
+                      !liveSignedInAmbassador ||
+                      claimingCycleKey !== null ||
+                      routeGuideText.replace(/\s+/g, ' ').trim().length < 25
+                    }
+                    className="ramsa-btn-tactile min-h-[38px] px-4 py-1.5 rounded-xl bg-[#6e262c] hover:bg-[#5c1e24] text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-45 cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    {claimingCycleKey === routeGuideCycleKey ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    ) : (
+                      <RamsaCoinEmblem className="w-4 h-4" />
+                    )}
+                    <span>
+                      {isAr ? 'إرسال الدليل للمراجعة (+80)' : 'Submit Guide (+80 Coins)'}
+                    </span>
+                  </button>
                 </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="youth-route-guide-stop"
-                  className="block text-[11px] font-semibold text-[#1C1917] dark:text-[#EDEAE4]"
-                >
-                  {isAr ? 'وجهة أو محطة في الظفرة:' : 'Al Dhafra Destination / Souq Stop:'}
-                </label>
-                <select
-                  id="youth-route-guide-stop"
-                  value={selectedGuideStopId}
-                  onChange={(e) => setSelectedGuideStopId(e.target.value)}
-                  disabled={!liveSignedInAmbassador}
-                  className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-[#E6E2DC] dark:border-[#2C3A4A] bg-[#FFFFFF] dark:bg-[#131B24] text-xs sm:text-sm text-[#1C1917] dark:text-[#F4F1EA] focus:outline-none focus:border-[#6e262c] disabled:opacity-60"
-                >
-                  {REGIONAL_DESTINATIONS.map((dest) => (
-                    <option key={dest.id} value={dest.id}>
-                      {isAr ? dest.arabicTitle : dest.title}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="space-y-1">
-                <label htmlFor="youth-route-guide-textarea" className="sr-only">
-                  {isAr ? 'نص إرشاد الزوار' : 'Visitor orientation guide text'}
-                </label>
-                <textarea
-                  id="youth-route-guide-textarea"
-                  rows={2}
-                  minLength={25}
-                  maxLength={240}
-                  disabled={!liveSignedInAmbassador}
-                  value={routeGuideText}
-                  onChange={(e) => {
-                    setRouteGuideText(e.target.value);
-                    if (routeGuideError) setRouteGuideError(null);
-                    if (routeGuideSuccess) setRouteGuideSuccess(null);
-                  }}
-                  placeholder={
-                    !liveSignedInAmbassador
-                      ? isAr
-                        ? 'سجّل الدخول أعلاه لإضافة دليل إرشاد للزوار...'
-                        : 'Sign in above to write an orientation guide for Al Dhafra visitors...'
-                      : isAr
-                        ? 'مثال: يُفضّل زيارة حصن الظفرة صباحاً للاستمتاع بالساحة المظلّلة ومتابعة القاعات التفاعلية مع الأطفال (٢٥ حرفاً على الأقل)...'
-                        : 'e.g., Visit Al Dhafra Fort before noon to enjoy shaded courtyard arches and bilingual craft galleries (min 25 chars)...'
-                  }
-                  className="w-full px-3 py-2 rounded-xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] text-xs sm:text-sm text-[#1C1917] dark:text-[#F4F1EA] placeholder:text-[#57534E]/75 dark:placeholder:text-[#9BA8B5]/70 focus:outline-none focus:border-[#6e262c] disabled:opacity-60"
-                />
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#57534E] dark:text-[#9BA8B5]">
-                  <span>
-                    {isAr
-                      ? 'يتطلب ٢٥ حرفاً على الأقل · يُراجع إشرافياً بدون حد أسبوعي.'
-                      : 'Minimum 25 characters · Moderator reviewed · No weekly cap.'}
-                  </span>
-                  <span className="tabular-nums font-semibold">
-                    {routeGuideText.trim().length}/240
-                  </span>
-                </div>
-              </div>
-
-              {routeGuideError && (
-                <p className="text-[11px] font-medium text-[#B91C1C] dark:text-[#FCA5A5] bg-[#FEF2F2] dark:bg-[#450A0A]/40 border border-[#FECACA] dark:border-[#7F1D1D] rounded-lg px-3 py-2">
-                  {routeGuideError}
-                </p>
-              )}
-
-              {routeGuideSuccess && (
-                <p className="text-[11px] font-semibold text-[#1E4632] dark:text-[#7CD4A6] bg-[#1E4632]/10 dark:bg-[#7CD4A6]/12 border border-[#1E4632]/30 rounded-lg px-3 py-2 inline-flex items-center gap-1.5">
-                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                  <span>{routeGuideSuccess}</span>
-                </p>
-              )}
-
-              <div className="flex justify-end pt-1">
-                <button
-                  type="submit"
-                  disabled={
-                    !liveSignedInAmbassador ||
-                    claimingCycleKey !== null ||
-                    routeGuideText.replace(/\s+/g, ' ').trim().length < 25
-                  }
-                  className="ramsa-btn-tactile min-h-[38px] px-4 py-1.5 rounded-xl bg-[#6e262c] hover:bg-[#5c1e24] text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-45 cursor-pointer disabled:cursor-not-allowed"
-                >
-                  {claimingCycleKey === routeGuideCycleKey ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                  ) : (
-                    <RamsaCoinEmblem className="w-4 h-4" />
-                  )}
-                  <span>
-                    {isAr ? 'إرسال الدليل للمراجعة (+80)' : 'Submit Guide (+80 Coins)'}
-                  </span>
-                </button>
-              </div>
-            </form>
+              </form>
+            </div>
           </div>
+          </ScrollReveal>
+        </div>
 
-          {/* Incoming Souq Help Requests & 100-Coin Guided Heritage Submissions (Uncapped, Moderator Reviewed) */}
-          <div id="souq-help-section" className="scroll-mt-24 rounded-2xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] shadow-sm p-5 sm:p-7 space-y-5">
+        {/* Incoming Souq Help Requests & 100-Coin Guided Heritage Submissions */}
+        <div id="souq-help-section" className="scroll-mt-24">
+          <ScrollReveal>
+          <div className="rounded-2xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] shadow-sm p-5 sm:p-7 space-y-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0 space-y-1">
                 <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#9C6631] dark:text-[#D4A36A]">
@@ -3160,10 +3035,14 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
               </div>
             </form>
           </div>
+          </ScrollReveal>
+        </div>
 
-          {/* Ambassador's Own Recent Submissions Status (Standalone Card) */}
-          {liveSignedInAmbassador && myRecentSubmissions.length > 0 && (
-            <div id="your-submissions-section" className="scroll-mt-24 rounded-2xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] shadow-sm p-5 sm:p-7 space-y-4">
+        {/* Ambassador's Own Recent Submissions Status (Standalone Full-Width Card) */}
+        {liveSignedInAmbassador && myRecentSubmissions.length > 0 && (
+          <div id="your-submissions-section" className="scroll-mt-24">
+            <ScrollReveal>
+            <div className="rounded-2xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] shadow-sm p-5 sm:p-7 space-y-4">
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0 space-y-1">
                   <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#9C6631] dark:text-[#D4A36A]">
@@ -3214,12 +3093,12 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                 ))}
               </div>
             </div>
-          )}
-        </ScrollReveal>
-        </div>
+            </ScrollReveal>
+          </div>
+        )}
 
         {/* Live Monthly Leaderboard & #1 Spotlight */}
-        <div id="leaderboard-section" className="scroll-mt-24 lg:col-span-5 space-y-4">
+        <div id="leaderboard-section" className="scroll-mt-24">
           <ScrollReveal>
           <div className="rounded-2xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] shadow-sm overflow-hidden">
             <div className="p-5 sm:p-6 border-b border-[#E6E2DC] dark:border-[#24313F]">
@@ -3357,7 +3236,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
 
                           <div className="flex items-center gap-1.5 shrink-0">
                             <RamsaCoinEmblem className="w-4 h-4" />
-                            <span className="text-xs sm:text-sm font-bold tabular-nums text-[#6e262c] dark:text-[#F4A6AD]">
+                            <span className="text-xs sm:text-sm font-bold tabular-nums text-[#6e262c] dark:text-[#F4F1EA]">
                               {entry.coins.toLocaleString()}
                             </span>
                           </div>
@@ -3372,7 +3251,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
             <SaduTrimDivider compact animate={false} />
           </div>
 
-          <div className="rounded-xl bg-[#FAF9F6] dark:bg-[#0E151D] border border-[#E6E2DC] dark:border-[#24313F] p-4 flex items-start gap-2.5 text-xs text-[#57534E] dark:text-[#CBD5E1]">
+          <div className="rounded-xl bg-[#FAF9F6] dark:bg-[#0E151D] border border-[#E6E2DC] dark:border-[#24313F] p-4 flex items-start gap-2.5 text-xs text-[#57534E] dark:text-[#CBD5E1] mt-4">
             <Compass className="w-4 h-4 text-[#1E4632] dark:text-[#7CD4A6] shrink-0 mt-0.5" />
             <p className="leading-relaxed">
               {isAr
@@ -3380,8 +3259,8 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                 : 'All Ramsa Youth missions are structured, guided heritage activities verified against Al Dhafra’s official craft catalog.'}
             </p>
           </div>
-        </ScrollReveal>
-      </div>
+          </ScrollReveal>
+        </div>
       </div>
 
       {/* Dedicated Volunteering Hours & Certificate Section (10-Hour Minimum) */}
@@ -3840,324 +3719,6 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
           <SaduTrimDivider compact animate={false} />
         </div>
       </ScrollReveal>
-
-      {/* Passcode-Protected Ramsa Moderator Queue */}
-      <ScrollReveal>
-        <div className="rounded-2xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] shadow-sm overflow-hidden">
-          <div className="p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-[#FAF9F6] dark:bg-[#0F1720] border-b border-[#E6E2DC] dark:border-[#24313F]">
-            <div className="min-w-0 space-y-1">
-              <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#9C6631] dark:text-[#D4A36A] inline-flex items-center gap-1.5">
-                {moderatorUnlocked ? (
-                  <Unlock className="w-3.5 h-3.5 text-[#1E4632] dark:text-[#7CD4A6]" />
-                ) : (
-                  <Lock className="w-3.5 h-3.5" />
-                )}
-                <span>
-                  {isAr ? 'بوابة إشراف سفراء التراث' : 'RAMSA MODERATOR QUEUE'}
-                </span>
-              </p>
-              <h2 className="font-serif text-lg sm:text-xl font-bold text-[#1C1917] dark:text-[#F4F1EA]">
-                {isAr
-                  ? 'مراجعة مشاركات السفراء واستفسارات الزوار'
-                  : 'Review Youth Submissions & Visitor Help Requests'}
-              </h2>
-            </div>
-
-            <div className="flex items-center gap-2 shrink-0">
-              <span className="px-2.5 py-1 rounded-full bg-[#6e262c]/10 dark:bg-[#E2858D]/15 text-[#6e262c] dark:text-[#F4A6AD] text-[11px] font-bold">
-                {isAr
-                  ? `${pendingOrFlaggedSubmissions.length + pendingOrFlaggedRequests.length} بانتظار المراجعة`
-                  : `${pendingOrFlaggedSubmissions.length + pendingOrFlaggedRequests.length} items in queue`}
-              </span>
-              {moderatorUnlocked && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onPlayClick();
-                    setModeratorUnlocked(false);
-                    setModeratorActionMessage(null);
-                  }}
-                  className="px-3 py-1.5 rounded-xl border border-[#E6E2DC] dark:border-[#2C3A4A] bg-[#FFFFFF] dark:bg-[#131B24] text-xs font-semibold text-[#57534E] dark:text-[#CBD5E1] hover:border-[#6e262c] inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Lock className="w-3.5 h-3.5 shrink-0" />
-                  <span>{isAr ? 'قفل البوابة' : 'Lock Queue'}</span>
-                </button>
-              )}
-            </div>
-          </div>
-
-          {!moderatorUnlocked ? (
-            <form
-              onSubmit={handleUnlockModeratorQueue}
-              className="p-5 sm:p-6 flex flex-col sm:flex-row sm:items-end gap-3"
-            >
-              <div className="flex-1 min-w-0">
-                <label
-                  htmlFor="youth-moderator-passcode"
-                  className="block text-xs font-semibold text-[#1C1917] dark:text-[#EDEAE4] mb-1.5"
-                >
-                  {isAr
-                    ? 'أدخل رمز المشرف لفتح قائمة المراجعة والاعتماد:'
-                    : 'Enter Ramsa Moderator Passcode to Approve, Reject, or Dismiss Flags:'}
-                </label>
-                <input
-                  id="youth-moderator-passcode"
-                  type="password"
-                  value={moderatorPasscode}
-                  onChange={(e) => setModeratorPasscode(e.target.value)}
-                  placeholder={isAr ? 'رمز المشرف...' : 'Enter moderator passcode'}
-                  className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-[#E6E2DC] dark:border-[#2C3A4A] bg-[#FAF9F6] dark:bg-[#0E151D] text-sm text-[#1C1917] dark:text-[#F4F1EA] focus:outline-none focus:border-[#6e262c]"
-                  required
-                />
-                {moderatorError && (
-                  <p className="mt-2 text-xs font-medium text-[#B91C1C] dark:text-[#FCA5A5]">
-                    {moderatorError}
-                  </p>
-                )}
-              </div>
-
-              <button
-                type="submit"
-                disabled={verifyingModerator}
-                className="ramsa-btn-tactile shrink-0 min-h-[42px] px-5 py-2 rounded-xl bg-[#6e262c] hover:bg-[#5c1e24] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
-              >
-                {verifyingModerator ? (
-                  <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-                ) : (
-                  <Unlock className="w-4 h-4 shrink-0" />
-                )}
-                <span>{isAr ? 'فتح قائمة الإشراف' : 'Unlock Moderator Queue'}</span>
-              </button>
-            </form>
-          ) : (
-            <div className="p-5 sm:p-6 space-y-5">
-              {moderatorActionMessage && (
-                <div className="rounded-xl bg-[#1E4632]/10 dark:bg-[#7CD4A6]/14 border border-[#1E4632]/30 px-3.5 py-2.5 text-xs font-semibold text-[#1E4632] dark:text-[#7CD4A6] flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 shrink-0" />
-                  <span>{moderatorActionMessage}</span>
-                </div>
-              )}
-
-              {/* Pending & Flagged Youth Submissions */}
-              <div className="space-y-2.5">
-                <h3 className="text-xs font-bold uppercase tracking-[0.12em] text-[#6e262c] dark:text-[#F4A6AD]">
-                  {isAr
-                    ? `مشاركات السفراء بانتظار المراجعة (${pendingOrFlaggedSubmissions.length})`
-                    : `Pending & Flagged Youth Submissions (${pendingOrFlaggedSubmissions.length})`}
-                </h3>
-
-                {pendingOrFlaggedSubmissions.length === 0 ? (
-                  <p className="text-xs text-[#57534E] dark:text-[#9BA8B5] rounded-xl bg-[#FAF9F6] dark:bg-[#0E151D] border border-[#E6E2DC] dark:border-[#24313F] p-4">
-                    {isAr
-                      ? 'لا توجد مشاركات بانتظار المراجعة حالياً.'
-                      : 'All Youth submissions have been reviewed.'}
-                  </p>
-                ) : (
-                  <div className="space-y-2.5">
-                    {pendingOrFlaggedSubmissions.map((sub) => {
-                      const busy = moderatingItemId === sub.id;
-                      const isFlagged = sub.status === 'flagged' || sub.flagsCount > 0;
-                      return (
-                        <div
-                          key={sub.id}
-                          className="rounded-xl bg-[#FAF9F6] dark:bg-[#0E151D] border border-[#E6E2DC] dark:border-[#24313F] p-4 space-y-2.5"
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex flex-wrap items-center gap-2 text-xs">
-                              <span className="font-bold text-[#1C1917] dark:text-[#F4F1EA]">
-                                {sub.ambassadorName}
-                              </span>
-                              <span className="font-mono text-[11px] text-[#9C6631] dark:text-[#D4A36A]">
-                                {sub.ambassadorId}
-                              </span>
-                              <span className="px-2 py-0.5 rounded-full bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#2C3A4A] text-[10px] font-semibold text-[#57534E] dark:text-[#CBD5E1]">
-                                {sub.submissionType === 'request-response'
-                                  ? isAr
-                                    ? 'إجابة زائر'
-                                    : 'Visitor Reply'
-                                  : sub.submissionType === 'verified-tip'
-                                    ? isAr
-                                      ? 'معلومة موثقة'
-                                      : 'Verified Tip'
-                                    : isAr
-                                      ? `بطاقة حرفة${sub.craftId ? ` · ${sub.craftId}` : ''}`
-                                      : `Craft Guide${sub.craftId ? ` · ${sub.craftId}` : ''}`}
-                              </span>
-                              {isFlagged && (
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FEF2F2] text-[#B91C1C] dark:bg-[#450A0A]/60 dark:text-[#FCA5A5] text-[10px] font-bold">
-                                  <AlertTriangle className="w-3 h-3 shrink-0" />
-                                  <span>
-                                    {isAr
-                                      ? `مُبلّغ عنه (${sub.flagsCount})`
-                                      : `Flagged (${sub.flagsCount})`}
-                                  </span>
-                                </span>
-                              )}
-                            </div>
-
-                            <span className="text-[11px] font-mono text-[#57534E] dark:text-[#9BA8B5]">
-                              {sub.weekKey} · +{sub.coinReward}
-                            </span>
-                          </div>
-
-                          {sub.requestExcerpt && (
-                            <p className="text-[11px] text-[#57534E] dark:text-[#9BA8B5] bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] rounded-lg px-2.5 py-1.5">
-                              {isAr ? 'رداً على: ' : 'Re: '}
-                              {sub.requestExcerpt}
-                            </p>
-                          )}
-
-                          <p className="text-xs sm:text-sm text-[#1C1917] dark:text-[#F4F1EA] break-words">
-                            {sub.responseText}
-                          </p>
-
-                          <div className="flex flex-wrap items-center gap-2 pt-1">
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => handleModerateSubmission(sub.id, 'approve')}
-                              className="px-3 py-1.5 rounded-lg bg-[#1E4632] dark:bg-[#266346] text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
-                            >
-                              <Check className="w-3.5 h-3.5 shrink-0" />
-                              <span>
-                                {isAr
-                                  ? `اعتماد (+${sub.coinReward})`
-                                  : `Approve (+${sub.coinReward})`}
-                              </span>
-                            </button>
-
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => handleModerateSubmission(sub.id, 'reject')}
-                              className="px-3 py-1.5 rounded-lg bg-[#B91C1C] text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
-                            >
-                              <XCircle className="w-3.5 h-3.5 shrink-0" />
-                              <span>{isAr ? 'رفض' : 'Reject'}</span>
-                            </button>
-
-                            {isFlagged && (
-                              <button
-                                type="button"
-                                disabled={busy}
-                                onClick={() => handleModerateSubmission(sub.id, 'dismiss-flag')}
-                                className="px-3 py-1.5 rounded-lg border border-[#E6E2DC] dark:border-[#2C3A4A] bg-[#FFFFFF] dark:bg-[#131B24] text-xs font-semibold text-[#1C1917] dark:text-[#EDEAE4] hover:border-[#9C6631] inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
-                              >
-                                <Flag className="w-3.5 h-3.5 shrink-0" />
-                                <span>{isAr ? 'تجاهل البلاغ' : 'Dismiss Flag'}</span>
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-
-              {/* Pending & Flagged Visitor Help Requests */}
-              <div className="space-y-2.5 pt-3 border-t border-[#E6E2DC] dark:border-[#24313F]">
-                <h3 className="text-xs font-bold uppercase tracking-[0.12em] text-[#9C6631] dark:text-[#D4A36A]">
-                  {isAr
-                    ? `استفسارات الزوار الواردة والمُبلّغ عنها (${pendingOrFlaggedRequests.length})`
-                    : `Pending & Flagged Visitor Help Requests (${pendingOrFlaggedRequests.length})`}
-                </h3>
-
-                {pendingOrFlaggedRequests.length === 0 ? (
-                  <p className="text-xs text-[#57534E] dark:text-[#9BA8B5] rounded-xl bg-[#FAF9F6] dark:bg-[#0E151D] border border-[#E6E2DC] dark:border-[#24313F] p-4">
-                    {isAr
-                      ? 'لا توجد استفسارات زوار بانتظار المراجعة أو مُبلّغ عنها حالياً.'
-                      : 'No pending or flagged visitor questions right now.'}
-                  </p>
-                ) : (
-                  <div className="space-y-2.5">
-                    {pendingOrFlaggedRequests.map((req) => {
-                      const busy = moderatingItemId === req.id;
-                      const isFlagged = req.status === 'flagged' || req.flagsCount > 0;
-                      return (
-                        <div
-                          key={req.id}
-                          className={`rounded-xl bg-[#FAF9F6] dark:bg-[#0E151D] border p-4 space-y-2 ${
-                            isFlagged
-                              ? 'border-[#FECACA] dark:border-[#7F1D1D]'
-                              : 'border-[#E6E2DC] dark:border-[#24313F]'
-                          }`}
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                            <span className="font-bold text-[#1C1917] dark:text-[#F4F1EA]">
-                              {req.requesterName} · {getRequestCategoryLabel(req.category, isAr)}
-                            </span>
-                            {isFlagged ? (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FEF2F2] text-[#B91C1C] dark:bg-[#450A0A]/60 dark:text-[#FCA5A5] text-[10px] font-bold">
-                                <AlertTriangle className="w-3 h-3 shrink-0" />
-                                <span>
-                                  {isAr ? `${req.flagsCount} بلاغ` : `${req.flagsCount} flags`}
-                                </span>
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#9C6631]/14 text-[#855220] dark:bg-[#D4A36A]/18 dark:text-[#E8BA84] text-[10px] font-bold">
-                                <AlertTriangle className="w-3 h-3 shrink-0" />
-                                <span>{isAr ? 'بانتظار المراجعة' : 'Pending Review'}</span>
-                              </span>
-                            )}
-                          </div>
-
-                          <p className="text-xs sm:text-sm text-[#1C1917] dark:text-[#F4F1EA] break-words">
-                            {req.questionText}
-                          </p>
-
-                          <div className="flex flex-wrap items-center gap-2 pt-1">
-                            {isFlagged ? (
-                              <button
-                                type="button"
-                                disabled={busy}
-                                onClick={() => handleModerateRequest(req.id, 'dismiss-flag')}
-                                className="px-3 py-1.5 rounded-lg bg-[#1E4632] dark:bg-[#266346] text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
-                              >
-                                <Check className="w-3.5 h-3.5 shrink-0" />
-                                <span>{isAr ? 'تجاهل البلاغ واستعادة السؤال' : 'Dismiss Flag & Restore'}</span>
-                              </button>
-                            ) : (
-                              <button
-                                type="button"
-                                disabled={busy}
-                                onClick={() => handleModerateRequest(req.id, 'approve')}
-                                className="px-3 py-1.5 rounded-lg bg-[#1E4632] dark:bg-[#266346] text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
-                              >
-                                <Check className="w-3.5 h-3.5 shrink-0" />
-                                <span>{isAr ? 'اعتماد ونشر السؤال' : 'Approve Request'}</span>
-                              </button>
-                            )}
-
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => handleModerateRequest(req.id, 'reject')}
-                              className="px-3 py-1.5 rounded-lg bg-[#B91C1C] text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
-                            >
-                              <XCircle className="w-3.5 h-3.5 shrink-0" />
-                              <span>
-                                {isFlagged
-                                  ? isAr
-                                    ? 'إبقاء مخفياً'
-                                    : 'Keep Rejected / Hidden'
-                                  : isAr
-                                    ? 'رفض'
-                                    : 'Reject'}
-                              </span>
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-          <SaduTrimDivider compact animate={false} />
-        </div>
-      </ScrollReveal>
       </div>
 
       {/* Self-Service Account Deletion Warning & Credential Confirmation Modal (Portaled above sticky header & bottom nav + Ramsa Sadu Heritage Styling) */}
@@ -4263,6 +3824,10 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                     <input
                       id="youth-delete-confirm-pin"
                       type="password"
+                      autoComplete="one-time-code"
+                      autoCapitalize="off"
+                      autoCorrect="off"
+                      spellCheck={false}
                       inputMode="numeric"
                       pattern="\d{4}"
                       maxLength={4}

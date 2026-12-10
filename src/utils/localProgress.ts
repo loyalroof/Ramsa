@@ -199,6 +199,95 @@ export function saveLocalUserProgress(progress: LocalUserProgress): void {
 }
 
 export const LOCAL_PROGRESS_STORAGE_KEY = STORAGE_KEY;
+export const MY_BUSINESS_SUBMISSIONS_KEY = 'ramsa_my_business_submissions';
+
+export interface CachedBusinessSubmission {
+  submissionId: string;
+  businessName: string;
+  arabicName?: string;
+  submittedAt: string;
+}
+
+export function loadCachedBusinessSubmissions(): CachedBusinessSubmission[] {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return [];
+    const raw = window.localStorage.getItem(MY_BUSINESS_SUBMISSIONS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    const byId = new Map<string, CachedBusinessSubmission>();
+    for (const item of parsed) {
+      if (!item || typeof item !== 'object') continue;
+      const record = item as Partial<CachedBusinessSubmission>;
+      const submissionId =
+        typeof record.submissionId === 'string'
+          ? record.submissionId.trim().toUpperCase()
+          : '';
+      const businessName =
+        typeof record.businessName === 'string' ? record.businessName.trim() : '';
+      if (!submissionId || !businessName) continue;
+      const arabicName =
+        typeof record.arabicName === 'string' && record.arabicName.trim()
+          ? record.arabicName.trim()
+          : undefined;
+      const submittedAt =
+        typeof record.submittedAt === 'string' && record.submittedAt.trim()
+          ? record.submittedAt.trim()
+          : new Date(0).toISOString();
+      const existing = byId.get(submissionId);
+      if (
+        !existing ||
+        new Date(submittedAt).getTime() >= new Date(existing.submittedAt).getTime()
+      ) {
+        byId.set(submissionId, {
+          submissionId,
+          businessName,
+          ...(arabicName ? { arabicName } : {}),
+          submittedAt,
+        });
+      }
+    }
+    return Array.from(byId.values()).sort(
+      (a, b) =>
+        (new Date(b.submittedAt).getTime() || 0) - (new Date(a.submittedAt).getTime() || 0)
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function saveCachedBusinessSubmission(
+  entry: CachedBusinessSubmission
+): CachedBusinessSubmission[] {
+  const cleanId = entry.submissionId.trim().toUpperCase();
+  const cleanName = entry.businessName.trim();
+  const cleanArabic = entry.arabicName?.trim() || undefined;
+  const submittedAt = entry.submittedAt?.trim() || new Date().toISOString();
+  if (!cleanId || !cleanName) return loadCachedBusinessSubmissions();
+
+  const existing = loadCachedBusinessSubmissions().filter(
+    (item) => item.submissionId !== cleanId
+  );
+  const next: CachedBusinessSubmission[] = [
+    {
+      submissionId: cleanId,
+      businessName: cleanName,
+      ...(cleanArabic ? { arabicName: cleanArabic } : {}),
+      submittedAt,
+    },
+    ...existing,
+  ].slice(0, 20);
+
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(MY_BUSINESS_SUBMISSIONS_KEY, JSON.stringify(next));
+    }
+  } catch {
+    // Gracefully ignore storage quota or privacy mode errors
+  }
+
+  return next;
+}
 
 const MEMORY_HEARTS_KEY = 'ramsa_memory_hearts_v1';
 const MEMORY_REPORTS_KEY = 'ramsa_memory_reports_v1';

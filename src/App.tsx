@@ -7,13 +7,17 @@ import {
   Camera,
   Compass,
   Handshake,
+  Menu,
   Moon,
+  Plus,
   Send,
+  ShieldCheck,
   Store,
   Sun,
   Volume2,
   VolumeX,
   Wind,
+  X,
 } from 'lucide-react';
 import { CRAFT_LIST, CRAFT_STORIES, HERO_IMAGE_URL, PALM_LORE } from './data/heritageData';
 import ramsaLogoImg from './assets/images/ramsa_logo.png';
@@ -39,9 +43,13 @@ import {
 } from './utils/sheetWebhook';
 import {
   LOCAL_PROGRESS_STORAGE_KEY,
+  MY_BUSINESS_SUBMISSIONS_KEY,
   getOrCreateCertificateRecordId,
+  loadCachedBusinessSubmissions,
   loadLocalUserProgress,
+  saveCachedBusinessSubmission,
   saveLocalUserProgress,
+  type CachedBusinessSubmission,
   type LocalUserProgress,
 } from './utils/localProgress';
 import {
@@ -75,6 +83,10 @@ import {
   type FirestoreDashboardCounters,
 } from './utils/firestoreDashboard';
 import {
+  generateBusinessSubmissionId,
+  isVerifiedFamilyBusiness,
+} from './utils/businessStatus';
+import {
   AlDhafraNightSky,
   DatePalmAccent,
   LiwaMorningSky,
@@ -84,17 +96,26 @@ import { AlDhafraSouqView } from './components/AlDhafraSouqView';
 import { CameraScannerModal } from './components/CameraScannerModal';
 import { CraftDetailPage } from './components/CraftDetailPage';
 import { ExploreAlDhafra } from './components/ExploreAlDhafra';
-import { FamilyBusinessesSection } from './components/FamilyBusinessesSection';
 import { HeroHeritageIllustration } from './components/HeroHeritageIllustration';
 import { KeepRamsaGoingForm } from './components/KeepRamsaGoingForm';
 import { LocalMakerDashboard } from './components/LocalMakerDashboard';
+import { ModeratorPasscodeModal, ModeratorPortal } from './components/ModeratorPortal';
 import { MyBadgesView } from './components/MyBadgesView';
 import { MyDhafraRouteView } from './components/MyDhafraRouteView';
 import { RamsaYouthSection } from './components/RamsaYouthSection';
 import { ScrollReveal } from './components/ScrollReveal';
 import { SiteFooter } from './components/SiteFooter';
 
-type ActiveTab = 'visitor' | 'souq' | 'route' | 'badges' | 'youth' | 'dashboard';
+type ActiveTab =
+  | 'visitor'
+  | 'souq'
+  | 'route'
+  | 'badges'
+  | 'youth'
+  | 'dashboard'
+  | 'moderator';
+
+const MODERATOR_SESSION_KEY = 'ramsa_moderator_unlocked';
 
 const HEADER_LOGO_SRC = ramsaLogoImg;
 const LEGACY_FAKE_BUSINESS_IDS = new Set([
@@ -154,9 +175,24 @@ const INITIAL_DASHBOARD_FALLBACK: DashboardState = {
 };
 
 export default function App() {
+  const [moderatorUnlocked, setModeratorUnlocked] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem(MODERATOR_SESSION_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [moderatorModalOpen, setModeratorModalOpen] = useState(false);
+  const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
+  const headerMenuRef = useRef<HTMLDivElement | null>(null);
+
   const [activeTab, setActiveTab] = useState<ActiveTab>(() => {
     try {
       const saved = sessionStorage.getItem('ramsa_active_tab');
+      const isModUnlocked = sessionStorage.getItem(MODERATOR_SESSION_KEY) === 'true';
+      if (saved === 'moderator' && isModUnlocked) {
+        return 'moderator';
+      }
       if (
         saved === 'visitor' ||
         saved === 'souq' ||
@@ -178,11 +214,38 @@ export default function App() {
 
   useEffect(() => {
     try {
-      sessionStorage.setItem('ramsa_active_tab', activeTab);
+      if (activeTab === 'moderator' && !moderatorUnlocked) {
+        sessionStorage.setItem('ramsa_active_tab', 'visitor');
+      } else {
+        sessionStorage.setItem('ramsa_active_tab', activeTab);
+      }
     } catch {
       // Ignore storage write error
     }
-  }, [activeTab]);
+  }, [activeTab, moderatorUnlocked]);
+
+  useEffect(() => {
+    if (!headerMenuOpen) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      if (
+        headerMenuRef.current &&
+        !headerMenuRef.current.contains(event.target as Node)
+      ) {
+        setHeaderMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setHeaderMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [headerMenuOpen]);
   const [lang, setLang] = useState<Lang>('en');
   useEffect(() => {
     document.documentElement.lang = lang;
@@ -221,6 +284,17 @@ export default function App() {
   });
   const [sheetVerifiedMakers, setSheetVerifiedMakers] = useState<FamilyBusiness[]>([]);
   const [firestoreVerifiedMakers, setFirestoreVerifiedMakers] = useState<FamilyBusiness[]>([]);
+  const [localDeletedBusinessKeys, setLocalDeletedBusinessKeys] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('ramsa_deleted_business_keys');
+      const parsed = raw ? (JSON.parse(raw) as unknown) : [];
+      return Array.isArray(parsed)
+        ? parsed.filter((item): item is string => typeof item === 'string')
+        : [];
+    } catch {
+      return [];
+    }
+  });
   const [firestoreCounters, setFirestoreCounters] = useState<FirestoreDashboardCounters | null>(
     null
   );
@@ -256,6 +330,12 @@ export default function App() {
     () => initialLocalProgress.current?.exploredCraftIds ?? []
   );
   const [souqFocusedCraftId, setSouqFocusedCraftId] = useState<CraftId | null>(null);
+  const [lastSubmittedBusinessId, setLastSubmittedBusinessId] = useState<string | undefined>(
+    undefined
+  );
+  const [cachedBusinessSubmissions, setCachedBusinessSubmissions] = useState<
+    CachedBusinessSubmission[]
+  >(() => loadCachedBusinessSubmissions());
 
   const dashboardRef = useRef<DashboardState>(dashboard);
   dashboardRef.current = dashboard;
@@ -512,6 +592,10 @@ export default function App() {
 
   useEffect(() => {
     const handleStorageSync = (event: StorageEvent) => {
+      if (event.key === MY_BUSINESS_SUBMISSIONS_KEY) {
+        setCachedBusinessSubmissions(loadCachedBusinessSubmissions());
+        return;
+      }
       if (event.key !== LOCAL_PROGRESS_STORAGE_KEY) return;
       const synced = loadLocalUserProgress();
       if (!synced) return;
@@ -1070,7 +1154,9 @@ export default function App() {
       offerings: string;
       contact: string;
     } & PrivacyConsentMetadata
-  ) => {
+  ): Promise<{ submissionId: string; businessName: string }> => {
+    const submissionId = generateBusinessSubmissionId();
+
     const webhookPromise = postToGoogleSheetWebhook({
       type: 'maker',
       businessName: payload.businessName,
@@ -1086,27 +1172,58 @@ export default function App() {
       language: payload.language,
     });
 
-    void recordVerifiedMakerInFirestore(payload);
+    void recordVerifiedMakerInFirestore({
+      ...payload,
+      submissionId,
+    });
 
     const [res] = await Promise.all([
       fetch('/api/businesses', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({
+          ...payload,
+          submissionId,
+        }),
       }),
       webhookPromise,
     ]);
     const data = (await res.json().catch(() => ({}))) as {
       error?: string;
+      submissionId?: string;
       dashboard?: DashboardState;
     };
     if (!res.ok) {
       throw new Error(data.error || 'Could not submit family business for verification.');
     }
+    const finalSubmissionId = data.submissionId || submissionId;
+    const submittedKey = `${payload.businessName.trim().toLowerCase()}|${payload.contact.trim().toLowerCase()}`;
+    setLocalDeletedBusinessKeys((prev) => {
+      if (!prev.includes(submittedKey)) return prev;
+      const next = prev.filter((k) => k !== submittedKey);
+      try {
+        localStorage.setItem('ramsa_deleted_business_keys', JSON.stringify(next));
+      } catch {
+        // Ignore storage error
+      }
+      return next;
+    });
+    const nextCached = saveCachedBusinessSubmission({
+      submissionId: finalSubmissionId,
+      businessName: payload.businessName.trim(),
+      arabicName: payload.arabicName?.trim() || undefined,
+      submittedAt: new Date().toISOString(),
+    });
+    setCachedBusinessSubmissions(nextCached);
+    setLastSubmittedBusinessId(finalSubmissionId);
     playConfirmationPop(isMuted);
     if (data.dashboard) {
       setDashboard((prev) => applyServerStatePreservingLocal(data.dashboard!, prev));
     }
+    return {
+      submissionId: finalSubmissionId,
+      businessName: payload.businessName,
+    };
   };
 
   const handleMakerProfileView = (business: FamilyBusiness) => {
@@ -1194,8 +1311,24 @@ export default function App() {
   const openScanner = () => {
     clearKeepRamsaTimer();
     handleClickSound();
+    setHeaderMenuOpen(false);
     setScannerOpen(true);
     window.scrollTo(0, 0);
+  };
+
+  const openModeratorFromMenu = () => {
+    clearKeepRamsaTimer();
+    handleClickSound();
+    setHeaderMenuOpen(false);
+    if (moderatorUnlocked) {
+      setScannerOpen(false);
+      setActiveCraftId(null);
+      setActiveTab('moderator');
+      void fetchDashboardState();
+      window.scrollTo(0, 0);
+    } else {
+      setModeratorModalOpen(true);
+    }
   };
 
   const navigateToKeepRamsa = () => {
@@ -1220,7 +1353,7 @@ export default function App() {
     }
     handleClickSound();
     setScannerOpen(false);
-    setActiveTab('visitor');
+    setActiveTab('souq');
     setActiveCraftId(null);
     setFamilyFormOpenSignal((prev) => prev + 1);
     setHighlightFamilySection(true);
@@ -1234,14 +1367,22 @@ export default function App() {
       el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       const bizInput = document.getElementById('biz-name') as HTMLInputElement | null;
       bizInput?.focus({ preventScroll: true });
-    }, 70);
+    }, 90);
   };
 
   const activeCraft = activeCraftId ? CRAFT_STORIES[activeCraftId] : null;
   const currentPalmLore = PALM_LORE[palmLoreIdx];
 
+  const effectiveDismissedBusinessKeys = Array.from(
+    new Set([
+      ...localDeletedBusinessKeys,
+      ...(Array.isArray(dashboard.dismissedBusinessKeys) ? dashboard.dismissedBusinessKeys : []),
+    ])
+  );
+
   const mergedFamilyBusinesses = (() => {
     const seen = new Set<string>();
+    const dismissedSet = new Set(effectiveDismissedBusinessKeys);
     const combined: FamilyBusiness[] = [];
 
     for (const biz of [
@@ -1251,6 +1392,7 @@ export default function App() {
     ]) {
       if (LEGACY_FAKE_BUSINESS_IDS.has(biz.id)) continue;
       const key = `${biz.businessName.trim().toLowerCase()}|${biz.contact.trim().toLowerCase()}`;
+      if (dismissedSet.has(key)) continue;
       if (seen.has(key)) continue;
       seen.add(key);
       combined.push(biz);
@@ -1436,6 +1578,133 @@ export default function App() {
                 <Send className="w-3.5 h-3.5 shrink-0" />
                 <span className="hidden sm:inline whitespace-nowrap">{copy.headerKeepRamsa}</span>
               </button>
+
+              {/* Top Navbar Three-Line (☰) Menu with Moderator Entry */}
+              <div ref={headerMenuRef} className="relative shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleClickSound();
+                    setHeaderMenuOpen((prev) => !prev);
+                  }}
+                  aria-label={headerMenuOpen ? copy.headerMenuCloseLabel : copy.headerMenuLabel}
+                  aria-expanded={headerMenuOpen}
+                  aria-haspopup="menu"
+                  className={`h-8 w-8 sm:h-10 sm:w-10 rounded-lg border flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
+                    headerMenuOpen || (!scannerOpen && activeTab === 'moderator')
+                      ? 'border-[#7A1C24] dark:border-[#e56b55] bg-[#7A1C24]/10 dark:bg-[#e56b55]/15 text-[#7A1C24] dark:text-[#e56b55]'
+                      : 'border-[#E6E2DC] dark:border-[#26211c] bg-[#FFFFFF] dark:bg-[#15120f] text-[#1C1917] dark:text-[#f5efe6] hover:border-[#9C6631] dark:hover:border-[#d89b48]'
+                  }`}
+                >
+                  {headerMenuOpen ? (
+                    <X className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <Menu className="w-4 h-4 shrink-0" />
+                  )}
+                </button>
+
+                {headerMenuOpen && (
+                  <div
+                    role="menu"
+                    aria-label={copy.headerMoreShort}
+                    className="absolute end-0 mt-2 w-60 rounded-2xl bg-[#FFFFFF] dark:bg-[#15120f] border border-[#E6E2DC] dark:border-[#26211c] shadow-xl overflow-hidden z-50"
+                  >
+                    <SaduTrimDivider compact animate={false} />
+                    <div className="p-2 space-y-1">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          clearKeepRamsaTimer();
+                          handleClickSound();
+                          setHeaderMenuOpen(false);
+                          setScannerOpen(false);
+                          setActiveCraftId(null);
+                          setActiveTab('souq');
+                          window.scrollTo(0, 0);
+                        }}
+                        className="w-full min-h-[40px] px-3 py-2 rounded-xl text-start text-xs font-semibold text-[#1C1917] dark:text-[#f5efe6] hover:bg-[#FAF9F6] dark:hover:bg-[#0d0b09] flex items-center gap-2.5 cursor-pointer"
+                      >
+                        <Store className="w-4 h-4 text-[#9C6631] dark:text-[#D4A36A] shrink-0" />
+                        <span>{copy.souqTab}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          clearKeepRamsaTimer();
+                          handleClickSound();
+                          setHeaderMenuOpen(false);
+                          setScannerOpen(false);
+                          setActiveCraftId(null);
+                          setActiveTab('youth');
+                          window.scrollTo(0, 0);
+                        }}
+                        className="w-full min-h-[40px] px-3 py-2 rounded-xl text-start text-xs font-semibold text-[#1C1917] dark:text-[#f5efe6] hover:bg-[#FAF9F6] dark:hover:bg-[#0d0b09] flex items-center gap-2.5 cursor-pointer"
+                      >
+                        <Handshake className="w-4 h-4 text-[#1E4632] dark:text-[#7CD4A6] shrink-0" />
+                        <span>{copy.youthTab}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          clearKeepRamsaTimer();
+                          handleClickSound();
+                          setHeaderMenuOpen(false);
+                          setScannerOpen(false);
+                          setActiveCraftId(null);
+                          setActiveTab('dashboard');
+                          void fetchDashboardState();
+                          window.scrollTo(0, 0);
+                        }}
+                        className="w-full min-h-[40px] px-3 py-2 rounded-xl text-start text-xs font-semibold text-[#1C1917] dark:text-[#f5efe6] hover:bg-[#FAF9F6] dark:hover:bg-[#0d0b09] flex items-center gap-2.5 cursor-pointer"
+                      >
+                        <BarChart3 className="w-4 h-4 text-[#9C6631] dark:text-[#D4A36A] shrink-0" />
+                        <span>{copy.dashboardTab}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setHeaderMenuOpen(false);
+                          navigateToFamilyFootprint();
+                        }}
+                        className="w-full min-h-[40px] px-3 py-2 rounded-xl text-start text-xs font-semibold text-[#1C1917] dark:text-[#f5efe6] hover:bg-[#FAF9F6] dark:hover:bg-[#0d0b09] flex items-center gap-2.5 cursor-pointer"
+                      >
+                        <Plus className="w-4 h-4 text-[#1E4632] dark:text-[#7CD4A6] shrink-0" />
+                        <span>{copy.headerPostFamilyBtn}</span>
+                      </button>
+
+                      <div className="my-1 border-t border-[#E6E2DC] dark:border-[#26211c]" />
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={openModeratorFromMenu}
+                        className="w-full min-h-[42px] px-3 py-2 rounded-xl text-start text-xs font-bold text-[#7A1C24] dark:text-[#e56b55] bg-[#FAF9F6] dark:bg-[#0d0b09] hover:bg-[#7A1C24]/8 dark:hover:bg-[#e56b55]/15 flex items-center justify-between gap-2 cursor-pointer"
+                      >
+                        <span className="inline-flex items-center gap-2.5">
+                          <ShieldCheck className="w-4 h-4 shrink-0" />
+                          <span>{lang === 'ar' ? 'المشرف' : 'Moderator'}</span>
+                        </span>
+                        <span className="text-[10px] font-semibold uppercase tracking-[0.1em] text-[#9C6631] dark:text-[#D4A36A]">
+                          {moderatorUnlocked
+                            ? lang === 'ar'
+                              ? 'مفتوح'
+                              : 'Unlocked'
+                            : lang === 'ar'
+                              ? 'دخول'
+                              : 'Portal'}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         </div>
@@ -1691,7 +1960,9 @@ export default function App() {
                         </span>
                         <span className="block text-xl sm:text-2xl font-bold tabular-nums text-[#9C6631] dark:text-[#D4A36A]">
                           {Math.max(
-                            mergedDashboard.familyBusinesses.filter((b) => (b.verificationStatus ?? 'verified') === 'verified').length,
+                            mergedDashboard.familyBusinesses.filter((b) =>
+                              isVerifiedFamilyBusiness(b)
+                            ).length,
                             firestoreVerifiedMakers.length,
                             sheetVerifiedMakers.length
                           )}
@@ -1864,20 +2135,6 @@ export default function App() {
                 onWhatsappExternalOpen={(maker) => handleRouteVisitClick(maker.id, maker.businessName)}
                 onSignupSubmit={handleSignupSubmit}
               />
-
-              <SaduTrimDivider compact className="rounded-full" />
-
-              {/* Emirati Family Businesses Footprint & Posting */}
-              <FamilyBusinessesSection
-                lang={lang}
-                businesses={mergedDashboard.familyBusinesses}
-                openFormSignal={familyFormOpenSignal}
-                highlighted={highlightFamilySection}
-                onPlayClick={handleClickSound}
-                onMakerProfileView={handleMakerProfileView}
-                onMakerContactClick={handleMakerContactClick}
-                onCreateBusiness={handleCreateBusiness}
-              />
             </>
           )
         ) : activeTab === 'souq' ? (
@@ -1887,6 +2144,11 @@ export default function App() {
             savedBusinessIds={dashboard.savedBusinessIds || []}
             focusedCraftId={souqFocusedCraftId}
             exploredCraftIds={exploredCraftIds}
+            lastSubmittedBusinessId={lastSubmittedBusinessId}
+            cachedBusinessSubmissions={cachedBusinessSubmissions}
+            openFamilyFormSignal={familyFormOpenSignal}
+            highlightFamilySection={highlightFamilySection}
+            onCreateBusiness={handleCreateBusiness}
             onExploreCraft={handleExploreCraftInSouq}
             onClearFocusedCraft={() => setSouqFocusedCraftId(null)}
             onToggleSaveBusiness={handleToggleSaveBusiness}
@@ -1963,6 +2225,62 @@ export default function App() {
               window.scrollTo(0, 0);
             }}
           />
+        ) : activeTab === 'moderator' && moderatorUnlocked ? (
+          <ModeratorPortal
+            lang={lang}
+            serverBusinesses={dashboard.familyBusinesses}
+            sheetBusinesses={sheetVerifiedMakers}
+            serverSignups={dashboard.recentSignups}
+            dismissedBusinessKeys={effectiveDismissedBusinessKeys}
+            onServerDashboardUpdated={(nextDash) =>
+              setDashboard((prev) => applyServerStatePreservingLocal(nextDash, prev))
+            }
+            onBusinessDeleted={(firestoreDocId, _serverBizId, businessKey) => {
+              if (firestoreDocId) {
+                setFirestoreVerifiedMakers((prev) =>
+                  prev.filter((m) => m.id !== firestoreDocId)
+                );
+              }
+              if (businessKey) {
+                setSheetVerifiedMakers((prev) =>
+                  prev.filter(
+                    (b) =>
+                      `${b.businessName.trim().toLowerCase()}|${b.contact.trim().toLowerCase()}` !==
+                      businessKey
+                  )
+                );
+                setLocalDeletedBusinessKeys((prev) => {
+                  const next = Array.from(new Set([businessKey, ...prev])).slice(0, 200);
+                  try {
+                    localStorage.setItem('ramsa_deleted_business_keys', JSON.stringify(next));
+                  } catch {
+                    // Ignore storage error
+                  }
+                  return next;
+                });
+              }
+            }}
+            onBackToVisitor={() => {
+              clearKeepRamsaTimer();
+              setActiveTab('visitor');
+              setActiveCraftId(null);
+              window.scrollTo(0, 0);
+            }}
+            onLockLogout={() => {
+              try {
+                sessionStorage.removeItem(MODERATOR_SESSION_KEY);
+              } catch {
+                // Ignore storage error
+              }
+              setModeratorUnlocked(false);
+              clearKeepRamsaTimer();
+              setActiveTab('visitor');
+              setActiveCraftId(null);
+              window.scrollTo(0, 0);
+            }}
+            onPlayClick={handleClickSound}
+            onPlayConfirm={() => playConfirmationPop(isMuted)}
+          />
         ) : (
           <LocalMakerDashboard
             lang={lang}
@@ -1978,12 +2296,31 @@ export default function App() {
               window.scrollTo(0, 0);
             }}
             onPlayClick={handleClickSound}
-            onMakerProfileView={handleMakerProfileView}
-            onMakerContactClick={handleMakerContactClick}
-            onCreateBusiness={handleCreateBusiness}
           />
         )}
       </main>
+
+      <ModeratorPasscodeModal
+        isOpen={moderatorModalOpen}
+        lang={lang}
+        onClose={() => setModeratorModalOpen(false)}
+        onUnlocked={() => {
+          try {
+            sessionStorage.setItem(MODERATOR_SESSION_KEY, 'true');
+          } catch {
+            // Ignore storage error
+          }
+          setModeratorUnlocked(true);
+          setModeratorModalOpen(false);
+          setScannerOpen(false);
+          setActiveCraftId(null);
+          setActiveTab('moderator');
+          void fetchDashboardState();
+          window.scrollTo(0, 0);
+        }}
+        onPlayClick={handleClickSound}
+        onPlayConfirm={() => playConfirmationPop(isMuted)}
+      />
 
       {/* Bilingual Heritage Footer (positioned cleanly above fixed bottom navigation clearance) */}
       <SiteFooter
