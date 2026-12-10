@@ -1642,10 +1642,7 @@ export async function createYouthAmbassadorInFirestore(payload: {
       !metricsSnap.exists() || typeof metricsSnap.data()?.registeredAmbassadors !== 'number';
     let preExistingCount = 0;
     if (needsPreCount) {
-      const existingAmbassadorsSnap = await getDocsFromServer(
-        collection(db, YOUTH_AMBASSADORS_COLLECTION)
-      );
-      preExistingCount = existingAmbassadorsSnap.size;
+      preExistingCount = await countActiveYouthAmbassadorsFromServer(db);
     }
 
     const nowIso = new Date().toISOString();
@@ -1890,6 +1887,16 @@ export async function deleteYouthAmbassadorInFirestore(payload: {
     }
 
     const rawData = (foundSnap.data() || {}) as Record<string, unknown>;
+    if (
+      rawData.deleted === true ||
+      rawData.isDeleted === true ||
+      rawData.status === 'deleted'
+    ) {
+      if (matchesLocalIdentity()) {
+        return { ok: true, registeredAmbassadors: null, localFallback: true };
+      }
+      return { ok: false, reason: 'not-found' };
+    }
     const docAmbassadorId =
       typeof rawData.ambassadorId === 'string' && rawData.ambassadorId.trim()
         ? rawData.ambassadorId.trim()
@@ -1945,6 +1952,16 @@ export async function deleteYouthAmbassadorInFirestore(payload: {
 
     let nextRegistered: number | null = null;
     const metricsRef = doc(db, DASHBOARD_COLLECTION, DASHBOARD_DOC_ID);
+    const metricsPreSnap = await getDoc(metricsRef).catch(() => null);
+    const needsFallbackCount =
+      !metricsPreSnap ||
+      !metricsPreSnap.exists() ||
+      typeof metricsPreSnap.data()?.registeredAmbassadors !== 'number' ||
+      !Number.isFinite(metricsPreSnap.data()?.registeredAmbassadors);
+    const remainingActiveCount = needsFallbackCount
+      ? await countActiveYouthAmbassadorsFromServer(db).catch(() => null)
+      : null;
+
     try {
       nextRegistered = await runTransaction(db, async (tx) => {
         const mSnap = await tx.get(metricsRef);
@@ -1954,10 +1971,9 @@ export async function deleteYouthAmbassadorInFirestore(payload: {
           typeof mData.registeredAmbassadors === 'number' &&
           Number.isFinite(mData.registeredAmbassadors);
 
-        const currentRegistered = hasNumericCount
-          ? Math.max(0, Math.floor(mData.registeredAmbassadors as number))
-          : 1;
-        const decremented = Math.max(0, currentRegistered - 1);
+        const decremented = hasNumericCount
+          ? Math.max(0, Math.floor(mData.registeredAmbassadors as number) - 1)
+          : Math.max(0, remainingActiveCount ?? 0);
 
         if (!mSnap.exists()) {
           tx.set(metricsRef, {
@@ -2195,6 +2211,74 @@ export function subscribeToYouthLeaderboard(
     } catch (err) {
       console.warn('Unable to subscribe to Ramsa Youth leaderboard:', err);
       if (!cancelled) onUpdate([]);
+    }
+  };
+
+  void startSubscription();
+
+  return () => {
+    cancelled = true;
+    if (unsubscribeSnapshot) {
+      unsubscribeSnapshot();
+      unsubscribeSnapshot = null;
+    }
+  };
+}
+
+async function countActiveYouthAmbassadorsFromServer(db: Firestore): Promise<number> {
+  const snapshot = await getDocsFromServer(
+    query(collection(db, YOUTH_AMBASSADORS_COLLECTION), limit(500))
+  );
+  return snapshot.docs.reduce((count, d) => {
+    const parsed = parseYouthAmbassadorDoc(d.id, d.data() as Record<string, unknown>, false);
+    return parsed ? count + 1 : count;
+  }, 0);
+}
+
+export async function fetchActiveYouthAmbassadorsCountFromServer(): Promise<number | null> {
+  try {
+    const db = await getFirestoreClient();
+    if (!db) return null;
+    const count = await countActiveYouthAmbassadorsFromServer(db);
+    return Math.max(0, count);
+  } catch (err) {
+    console.warn('Unable to fetch active Youth Ambassadors count from server:', err);
+    return null;
+  }
+}
+
+export function subscribeToActiveYouthAmbassadorsCount(
+  onUpdate: (count: number) => void
+): () => void {
+  let cancelled = false;
+  let unsubscribeSnapshot: (() => void) | null = null;
+
+  const startSubscription = async () => {
+    try {
+      const db = await getFirestoreClient();
+      if (!db || cancelled) return;
+
+      const q = query(collection(db, YOUTH_AMBASSADORS_COLLECTION), limit(500));
+      unsubscribeSnapshot = onSnapshot(
+        q,
+        (snapshot) => {
+          if (cancelled) return;
+          const activeCount = snapshot.docs.reduce((count, d) => {
+            const parsed = parseYouthAmbassadorDoc(
+              d.id,
+              d.data() as Record<string, unknown>,
+              false
+            );
+            return parsed ? count + 1 : count;
+          }, 0);
+          onUpdate(Math.max(0, activeCount));
+        },
+        (err) => {
+          console.warn('Firestore active Youth Ambassadors count listener paused:', err);
+        }
+      );
+    } catch (err) {
+      console.warn('Unable to subscribe to active Youth Ambassadors count:', err);
     }
   };
 
@@ -3611,6 +3695,15 @@ export async function terminateYouthAmbassadorByModeratorInFirestore(payload: {
       return { ok: false, registeredAmbassadors: null };
     }
 
+    const foundData = (foundSnap.data() || {}) as Record<string, unknown>;
+    if (
+      foundData.deleted === true ||
+      foundData.isDeleted === true ||
+      foundData.status === 'deleted'
+    ) {
+      return { ok: false, registeredAmbassadors: null };
+    }
+
     try {
       await deleteDoc(foundSnap.ref);
     } catch {
@@ -3640,6 +3733,16 @@ export async function terminateYouthAmbassadorByModeratorInFirestore(payload: {
 
     let nextRegistered: number | null = null;
     const metricsRef = doc(db, DASHBOARD_COLLECTION, DASHBOARD_DOC_ID);
+    const metricsPreSnap = await getDoc(metricsRef).catch(() => null);
+    const needsFallbackCount =
+      !metricsPreSnap ||
+      !metricsPreSnap.exists() ||
+      typeof metricsPreSnap.data()?.registeredAmbassadors !== 'number' ||
+      !Number.isFinite(metricsPreSnap.data()?.registeredAmbassadors);
+    const remainingActiveCount = needsFallbackCount
+      ? await countActiveYouthAmbassadorsFromServer(db).catch(() => null)
+      : null;
+
     try {
       nextRegistered = await runTransaction(db, async (tx) => {
         const mSnap = await tx.get(metricsRef);
@@ -3649,10 +3752,9 @@ export async function terminateYouthAmbassadorByModeratorInFirestore(payload: {
           typeof mData.registeredAmbassadors === 'number' &&
           Number.isFinite(mData.registeredAmbassadors);
 
-        const currentRegistered = hasNumericCount
-          ? Math.max(0, Math.floor(mData.registeredAmbassadors as number))
-          : 1;
-        const decremented = Math.max(0, currentRegistered - 1);
+        const decremented = hasNumericCount
+          ? Math.max(0, Math.floor(mData.registeredAmbassadors as number) - 1)
+          : Math.max(0, remainingActiveCount ?? 0);
 
         if (!mSnap.exists()) {
           tx.set(metricsRef, {

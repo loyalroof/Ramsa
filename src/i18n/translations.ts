@@ -209,7 +209,7 @@ export const UI_COPY: Record<
       'Live craft explorations, saved route stops, community signups, family footprint submissions, and certificate milestones happening across Ramsa.',
     refreshBtn: 'Refresh Live Feed',
     backVisitorBtn: 'Back to Visitor View',
-    metricScans: 'Traditional Souq Scans',
+    metricScans: 'Craft Scans',
     metricRoutes: 'Saved Route Stops',
     metricBusinesses: 'Family Businesses',
     metricCraftViews: 'Traditional Craft Views',

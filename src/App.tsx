@@ -58,6 +58,7 @@ import {
   getCraftCursorOption,
 } from './utils/craftCursors';
 import {
+  fetchActiveYouthAmbassadorsCountFromServer,
   fetchCertificatesFromServer,
   fetchDashboardCountersFromServer,
   fetchRecentScansFromServer,
@@ -74,6 +75,7 @@ import {
   recordCraftCardViewInFirestore,
   recordTraditionalCraftScanInFirestore,
   recordVerifiedMakerInFirestore,
+  subscribeToActiveYouthAmbassadorsCount,
   subscribeToCertificates,
   subscribeToDashboardCounters,
   subscribeToRecentScans,
@@ -298,6 +300,9 @@ export default function App() {
   const [firestoreCounters, setFirestoreCounters] = useState<FirestoreDashboardCounters | null>(
     null
   );
+  const [activeYouthAmbassadorsCount, setActiveYouthAmbassadorsCount] = useState<number | null>(
+    null
+  );
   const [liveScans, setLiveScans] = useState<ScanLog[] | null>(null);
   const [liveCertificates, setLiveCertificates] = useState<CertificateRecipient[] | null>(null);
   const [certificateDisplayName, setCertificateDisplayName] = useState<string | undefined>(
@@ -508,6 +513,7 @@ export default function App() {
         liveCounters,
         fetchedScans,
         fetchedCertificates,
+        fetchedYouthCount,
       ] = await Promise.all([
         fetch('/api/state').catch(() => null),
         fetchVerifiedMakersFromSheet(),
@@ -515,6 +521,7 @@ export default function App() {
         fetchDashboardCountersFromServer(),
         fetchRecentScansFromServer(),
         fetchCertificatesFromServer(),
+        fetchActiveYouthAmbassadorsCountFromServer(),
       ]);
       if (stateRes && stateRes.ok) {
         const data = (await stateRes.json().catch(() => null)) as DashboardState | null;
@@ -543,6 +550,9 @@ export default function App() {
       }
       if (fetchedCertificates) {
         setLiveCertificates(fetchedCertificates);
+      }
+      if (typeof fetchedYouthCount === 'number') {
+        setActiveYouthAmbassadorsCount(Math.max(0, fetchedYouthCount));
       }
       setSheetVerifiedMakers(sheetMakers);
       setFirestoreVerifiedMakers(firestoreMakers);
@@ -582,11 +592,15 @@ export default function App() {
     const unsubscribeCertificates = subscribeToCertificates((certificates) => {
       setLiveCertificates(certificates);
     });
+    const unsubscribeYouthAmbassadors = subscribeToActiveYouthAmbassadorsCount((count) => {
+      setActiveYouthAmbassadorsCount(Math.max(0, count));
+    });
     return () => {
       unsubscribeFirestore();
       unsubscribeScans();
       unsubscribeMakers();
       unsubscribeCertificates();
+      unsubscribeYouthAmbassadors();
     };
   }, []);
 
@@ -1550,21 +1564,21 @@ export default function App() {
             {/* Subtle Vertical Divider */}
             <span
               aria-hidden="true"
-              className="h-5 w-px bg-stone-300/60 dark:bg-[#26211c] mx-0.5 sm:mx-1.5 shrink-0"
+              className="hidden sm:block h-5 w-px bg-stone-300/60 dark:bg-[#26211c] sm:mx-1.5 shrink-0"
             />
 
             {/* Primary Action Buttons: Scan & Keep the Ramsa Going */}
-            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <div className="flex items-center gap-1 sm:gap-2 shrink-0">
               <button
                 type="button"
                 onClick={openScanner}
                 aria-label={copy.scanBtn}
                 title={copy.scanBtn}
                 aria-pressed={scannerOpen}
-                className="h-8 sm:h-10 px-2.5 sm:px-3.5 rounded-lg bg-[#7A1C24] dark:bg-[#e56b55] text-white dark:text-[#fffaf5] text-[11px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:opacity-95 ramsa-btn-tactile whitespace-nowrap shrink-0 cursor-pointer"
+                className="h-8 w-8 sm:h-10 sm:w-auto sm:px-3.5 rounded-lg bg-[#7A1C24] dark:bg-[#e56b55] text-white dark:text-[#fffaf5] text-[11px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:opacity-95 ramsa-btn-tactile whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <Camera className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-                <span className="lg:hidden">{copy.headerScanBtnShort}</span>
+                <Camera className="w-4 h-4 shrink-0" />
+                <span className="hidden sm:inline lg:hidden">{copy.headerScanBtnShort}</span>
                 <span className="hidden lg:inline">{copy.headerScanBtn}</span>
               </button>
 
@@ -1573,9 +1587,9 @@ export default function App() {
                 onClick={navigateToKeepRamsa}
                 aria-label={copy.headerKeepRamsa}
                 title={copy.headerKeepRamsa}
-                className="h-8 sm:h-10 px-2.5 sm:px-3.5 rounded-lg bg-[#163827] dark:bg-[#26201c] border border-[#9C6631]/40 dark:border-[#3d332d] text-white dark:text-[#f5efe6] text-[11px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:opacity-95 dark:hover:bg-[#26201c]/80 ramsa-btn-tactile whitespace-nowrap shrink-0 cursor-pointer"
+                className="h-8 w-8 sm:h-10 sm:w-auto sm:px-3.5 rounded-lg bg-[#163827] dark:bg-[#26201c] border border-[#9C6631]/40 dark:border-[#3d332d] text-white dark:text-[#f5efe6] text-[11px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:opacity-95 dark:hover:bg-[#26201c]/80 ramsa-btn-tactile whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <Send className="w-3.5 h-3.5 shrink-0" />
+                <Send className="w-4 h-4 shrink-0" />
                 <span className="hidden sm:inline whitespace-nowrap">{copy.headerKeepRamsa}</span>
               </button>
 
@@ -1926,15 +1940,15 @@ export default function App() {
                       </h2>
                       <p className="text-xs sm:text-sm text-[#57534E] dark:text-[#b8aea4]">
                         {lang === 'ar'
-                          ? 'إحصائيات حية تفاعلية لزوار الظفرة وحرفييها عبر منصة رمسة'
-                          : 'Live real-time engagement and community metrics across Al Dhafra'}
+                          ? 'تفاعل مباشر عبر دولة الإمارات لاكتشاف حرف الظفرة وتراثها والطلب من أسرها ومنتجيها'
+                          : 'Live engagement across the UAE as visitors discover Al Dhafra crafts and order from local makers'}
                       </p>
                     </div>
 
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-3 border-t border-[#E6E2DC] dark:border-[#26211c]">
                       <div className="flex flex-col items-center text-center space-y-1">
                         <span className="block text-[11px] sm:text-xs font-semibold text-[#57534E] dark:text-[#b8aea4] whitespace-nowrap">
-                          {lang === 'ar' ? 'مسحات السوق' : 'Souq Scans'}
+                          {lang === 'ar' ? 'مسح الحرف' : 'Craft Scans'}
                         </span>
                         <span className="block text-xl sm:text-2xl font-bold tabular-nums text-[#6e262c] dark:text-[#d89b48]">
                           {mergedDashboard.traditionalSouqScans ?? 0}
@@ -1971,12 +1985,14 @@ export default function App() {
 
                       <div className="flex flex-col items-center text-center space-y-1">
                         <span className="block text-[11px] sm:text-xs font-semibold text-[#57534E] dark:text-[#b8aea4] whitespace-nowrap">
-                          {lang === 'ar' ? 'نقرات التواصل' : 'Direct Contacts'}
+                          {lang === 'ar' ? 'السفراء الشباب' : 'Youth Ambassadors'}
                         </span>
                         <span className="block text-xl sm:text-2xl font-bold tabular-nums text-[#6e262c] dark:text-[#d89b48]">
                           {Math.max(
-                            mergedDashboard.makerContactClicks ?? 0,
-                            Object.values(mergedDashboard.makerStats || {}).reduce((sum, stat) => sum + (stat.contactClicks || 0), 0)
+                            0,
+                            activeYouthAmbassadorsCount ??
+                              firestoreCounters?.registeredAmbassadors ??
+                              0
                           )}
                         </span>
                       </div>
