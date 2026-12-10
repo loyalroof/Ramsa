@@ -159,9 +159,18 @@ function normalizeState(raw: Partial<DashboardState>): DashboardState {
     : defaults.savedRouteIds;
 
   return {
-    totalScans: 0,
-    traditionalSouqScans: 0,
-    traditionalCraftViews: 0,
+    totalScans:
+      typeof raw.totalScans === 'number' && Number.isFinite(raw.totalScans)
+        ? Math.max(0, Math.floor(raw.totalScans))
+        : defaults.totalScans,
+    traditionalSouqScans:
+      typeof raw.traditionalSouqScans === 'number' && Number.isFinite(raw.traditionalSouqScans)
+        ? Math.max(0, Math.floor(raw.traditionalSouqScans))
+        : defaults.traditionalSouqScans,
+    traditionalCraftViews:
+      typeof raw.traditionalCraftViews === 'number' && Number.isFinite(raw.traditionalCraftViews)
+        ? Math.max(0, Math.floor(raw.traditionalCraftViews))
+        : craftScanSum,
     totalBadgesEarned:
       typeof raw.totalBadgesEarned === 'number'
         ? raw.totalBadgesEarned
@@ -172,14 +181,21 @@ function normalizeState(raw: Partial<DashboardState>): DashboardState {
     savedCraftIds: Array.isArray(raw.savedCraftIds)
       ? raw.savedCraftIds.filter((id): id is CraftId => VALID_CRAFT_IDS.includes(id as CraftId))
       : defaults.savedCraftIds,
-    craftScanCounts: { ...defaults.craftScanCounts },
+    craftScanCounts: VALID_CRAFT_IDS.reduce(
+      (acc, id) => {
+        const val = normalizedCraftCounts[id];
+        acc[id] = typeof val === 'number' && Number.isFinite(val) ? Math.max(0, Math.floor(val)) : 0;
+        return acc;
+      },
+      { ...defaults.craftScanCounts }
+    ),
     savedRouteIds: normalizedSavedRoutes,
     routeSaveCounts: {
       ...defaults.routeSaveCounts,
       ...rawRouteCounts,
     },
-    recentSignups: [],
-    recentScans: [],
+    recentSignups: Array.isArray(raw.recentSignups) ? raw.recentSignups : defaults.recentSignups,
+    recentScans: Array.isArray(raw.recentScans) ? raw.recentScans : defaults.recentScans,
     familyBusinesses: rawBusinesses,
   };
 }

@@ -144,9 +144,12 @@ export interface FirestoreDashboardCounters {
   registeredAmbassadors?: number | null;
 }
 
+const CRAFT_STATS_RESET_FLAG = 'craftScanViewsResetV1';
+
 let firestoreInstance: Firestore | null = null;
 let initPromise: Promise<Firestore | null> | null = null;
 let seedPromise: Promise<void> | null = null;
+let cachedCraftResetAtMs: number | null = null;
 
 function isValidApiKey(val: unknown): val is string {
   return typeof val === 'string' && val.trim().length > 0 && val.trim() !== 'MY_FIREBASE_API_KEY';
@@ -200,8 +203,9 @@ function parseSnapshotToCounters(
       ? (raw.craftScanCounts as Record<string, unknown>)
       : {};
 
+  const hasResetCompleted = raw[CRAFT_STATS_RESET_FLAG] === true;
   const craftScanCounts = { ...ZERO_CRAFT_SCAN_COUNTS };
-  if (rawCraftCounts && typeof rawCraftCounts === 'object') {
+  if (hasResetCompleted && rawCraftCounts && typeof rawCraftCounts === 'object') {
     (Object.keys(ZERO_CRAFT_SCAN_COUNTS) as CraftId[]).forEach((id) => {
       craftScanCounts[id] = getSafeCount(rawCraftCounts[id], 0);
     });
@@ -234,13 +238,11 @@ function parseSnapshotToCounters(
   const craftSum = Object.values(craftScanCounts).reduce((sum, count) => sum + count, 0);
 
   return {
-    totalScans: Math.max(getSafeCount(raw.totalScans, craftSum), craftSum),
-    traditionalSouqScans: getSafeCount(raw.traditionalSouqScans, 0),
-    traditionalCraftViews: Math.max(
-      getSafeCount(raw.traditionalCraftViews, craftSum),
-      craftSum,
-      getSafeCount(raw.makerProfileViews, 0)
-    ),
+    totalScans: hasResetCompleted ? Math.max(getSafeCount(raw.totalScans, craftSum), craftSum) : 0,
+    traditionalSouqScans: hasResetCompleted ? getSafeCount(raw.traditionalSouqScans, 0) : 0,
+    traditionalCraftViews: hasResetCompleted
+      ? Math.max(getSafeCount(raw.traditionalCraftViews, craftSum), craftSum)
+      : 0,
     totalBadgesEarned: getSafeCount(raw.totalBadgesEarned, 0),
     craftScanCounts,
     routeSaveCounts,
@@ -457,32 +459,153 @@ async function getFirestoreClient(): Promise<Firestore | null> {
   return initPromise;
 }
 
+function extractTimestampMs(value: unknown, fallbackIso?: unknown): number | null {
+  if (
+    value &&
+    typeof value === 'object' &&
+    'toMillis' in value &&
+    typeof (value as Timestamp).toMillis === 'function'
+  ) {
+    try {
+      const ms = (value as Timestamp).toMillis();
+      if (Number.isFinite(ms)) return ms;
+    } catch {
+      // Fallback below
+    }
+  }
+  if (
+    value &&
+    typeof value === 'object' &&
+    'toDate' in value &&
+    typeof (value as Timestamp).toDate === 'function'
+  ) {
+    try {
+      const ms = (value as Timestamp).toDate().getTime();
+      if (Number.isFinite(ms)) return ms;
+    } catch {
+      // Fallback below
+    }
+  }
+  if (typeof fallbackIso === 'string' && fallbackIso.trim().length > 0) {
+    const ms = Date.parse(fallbackIso);
+    if (Number.isFinite(ms)) return ms;
+  }
+  if (typeof value === 'string' && value.trim().length > 0) {
+    const ms = Date.parse(value);
+    if (Number.isFinite(ms)) return ms;
+  }
+  return null;
+}
+
+function isScanAfterReset(raw: Record<string, unknown>, hasPendingWrites: boolean): boolean {
+  if (hasPendingWrites || !raw.createdAt) {
+    return true;
+  }
+  if (cachedCraftResetAtMs === null) {
+    return false;
+  }
+  const docMs = extractTimestampMs(raw.createdAt, raw.createdAtIso);
+  if (docMs === null) return false;
+  return docMs >= cachedCraftResetAtMs;
+}
+
+async function cleanupPreResetScanDocs(db: Firestore, resetAtMs: number): Promise<void> {
+  try {
+    const q = query(collection(db, SCANS_COLLECTION), limit(100));
+    const snapshot = await getDocsFromServer(q).catch(() => getDocs(q));
+    const deleteTasks: Promise<void>[] = [];
+    for (const d of snapshot.docs) {
+      const raw = d.data() as Record<string, unknown>;
+      const docMs = extractTimestampMs(raw.createdAt, raw.createdAtIso);
+      if (docMs !== null && docMs < resetAtMs) {
+        deleteTasks.push(deleteDoc(d.ref).catch(() => {}));
+      }
+    }
+    if (deleteTasks.length > 0) {
+      await Promise.all(deleteTasks);
+    }
+  } catch {
+    // Non-blocking cleanup; post-reset timestamp filter already hides pre-reset scan docs
+  }
+}
+
 async function ensureDashboardDocSeeded(db: Firestore): Promise<void> {
   if (seedPromise) return seedPromise;
 
   seedPromise = (async () => {
     try {
       const docRef = doc(db, DASHBOARD_COLLECTION, DASHBOARD_DOC_ID);
-      await runTransaction(db, async (tx) => {
+      const outcome = await runTransaction(db, async (tx) => {
         const existing = await tx.get(docRef);
-        if (existing.exists()) return;
-        tx.set(docRef, {
-          totalScans: 0,
-          traditionalSouqScans: 0,
-          traditionalCraftViews: 0,
-          totalBadgesEarned: 0,
-          craftScanCounts: ZERO_CRAFT_SCAN_COUNTS,
-          routeSaveCounts: ZERO_ROUTE_SAVE_COUNTS,
-          makerProfileViews: 0,
-          makerContactClicks: 0,
-          routeVisitClicks: 0,
-          milestone4Unlocks: 0,
-          milestone8Unlocks: 0,
-          milestone12Unlocks: 0,
-          makerStats: {},
-          updatedAt: serverTimestamp(),
-        });
+        const resetIso = new Date().toISOString();
+        if (!existing.exists()) {
+          tx.set(docRef, {
+            totalScans: 0,
+            traditionalSouqScans: 0,
+            traditionalCraftViews: 0,
+            totalBadgesEarned: 0,
+            craftScanCounts: ZERO_CRAFT_SCAN_COUNTS,
+            routeSaveCounts: ZERO_ROUTE_SAVE_COUNTS,
+            makerProfileViews: 0,
+            makerContactClicks: 0,
+            routeVisitClicks: 0,
+            milestone4Unlocks: 0,
+            milestone8Unlocks: 0,
+            milestone12Unlocks: 0,
+            makerStats: {},
+            [CRAFT_STATS_RESET_FLAG]: true,
+            craftScanViewsResetAt: serverTimestamp(),
+            craftScanViewsResetAtIso: resetIso,
+            updatedAt: serverTimestamp(),
+          });
+          return { didReset: true, existingResetMs: null as number | null };
+        }
+
+        const data = existing.data() as Record<string, unknown>;
+        if (data[CRAFT_STATS_RESET_FLAG] === true) {
+          return {
+            didReset: false,
+            existingResetMs: extractTimestampMs(
+              data.craftScanViewsResetAt,
+              data.craftScanViewsResetAtIso
+            ),
+          };
+        }
+
+        tx.set(
+          docRef,
+          {
+            totalScans: 0,
+            traditionalSouqScans: 0,
+            traditionalCraftViews: 0,
+            craftScanCounts: { ...ZERO_CRAFT_SCAN_COUNTS },
+            [CRAFT_STATS_RESET_FLAG]: true,
+            craftScanViewsResetAt: serverTimestamp(),
+            craftScanViewsResetAtIso: resetIso,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+        return { didReset: true, existingResetMs: null as number | null };
       });
+
+      if (outcome.existingResetMs !== null) {
+        cachedCraftResetAtMs = outcome.existingResetMs;
+      } else {
+        const refreshed = await getDocFromServer(docRef).catch(() => getDoc(docRef));
+        const refreshedData = refreshed.exists()
+          ? (refreshed.data() as Record<string, unknown>)
+          : undefined;
+        cachedCraftResetAtMs =
+          extractTimestampMs(
+            refreshedData?.craftScanViewsResetAt,
+            refreshedData?.craftScanViewsResetAtIso
+          ) ?? Date.now();
+      }
+
+      if (outcome.didReset && cachedCraftResetAtMs !== null) {
+        void cleanupPreResetScanDocs(db, cachedCraftResetAtMs);
+      }
     } catch (err) {
       console.warn('Firestore initial counter seed skipped:', err);
       seedPromise = null;
@@ -545,6 +668,7 @@ export async function fetchRecentScansFromServer(): Promise<ScanLog[] | null> {
   try {
     const db = await getFirestoreClient();
     if (!db) return null;
+    await ensureDashboardDocSeeded(db);
     const q = query(
       collection(db, SCANS_COLLECTION),
       orderBy('createdAt', 'desc'),
@@ -552,6 +676,7 @@ export async function fetchRecentScansFromServer(): Promise<ScanLog[] | null> {
     );
     const snapshot = await getDocsFromServer(q);
     return snapshot.docs
+      .filter((d) => isScanAfterReset(d.data() as Record<string, unknown>, false))
       .map((d) => parseScanDoc(d.id, d.data() as Record<string, unknown>))
       .filter((item): item is ScanLog => item !== null);
   } catch (err) {
@@ -633,6 +758,9 @@ export function subscribeToRecentScans(onUpdate: (scans: ScanLog[]) => void): ()
       const db = await getFirestoreClient();
       if (!db || cancelled) return;
 
+      await ensureDashboardDocSeeded(db);
+      if (cancelled) return;
+
       const q = query(
         collection(db, SCANS_COLLECTION),
         orderBy('createdAt', 'desc'),
@@ -643,6 +771,12 @@ export function subscribeToRecentScans(onUpdate: (scans: ScanLog[]) => void): ()
         (snapshot) => {
           if (cancelled) return;
           const parsed = snapshot.docs
+            .filter((d) =>
+              isScanAfterReset(
+                d.data() as Record<string, unknown>,
+                d.metadata.hasPendingWrites
+              )
+            )
             .map((d) => parseScanDoc(d.id, d.data() as Record<string, unknown>))
             .filter((item): item is ScanLog => item !== null);
           onUpdate(parsed);
@@ -1079,6 +1213,9 @@ export async function updateRouteSaveCountInFirestore(
             milestone8Unlocks: 0,
             milestone12Unlocks: 0,
             makerStats: {},
+            [CRAFT_STATS_RESET_FLAG]: true,
+            craftScanViewsResetAt: serverTimestamp(),
+            craftScanViewsResetAtIso: new Date().toISOString(),
             updatedAt: serverTimestamp(),
           });
         } else {
@@ -1694,6 +1831,9 @@ export async function createYouthAmbassadorInFirestore(payload: {
           milestone12Unlocks: 0,
           makerStats: {},
           registeredAmbassadors: currentRegistered + 1,
+          [CRAFT_STATS_RESET_FLAG]: true,
+          craftScanViewsResetAt: serverTimestamp(),
+          craftScanViewsResetAtIso: new Date().toISOString(),
           updatedAt: serverTimestamp(),
         });
       } else {
@@ -1991,6 +2131,9 @@ export async function deleteYouthAmbassadorInFirestore(payload: {
             milestone12Unlocks: 0,
             makerStats: {},
             registeredAmbassadors: decremented,
+            [CRAFT_STATS_RESET_FLAG]: true,
+            craftScanViewsResetAt: serverTimestamp(),
+            craftScanViewsResetAtIso: new Date().toISOString(),
             updatedAt: serverTimestamp(),
           });
         } else {
@@ -3772,6 +3915,9 @@ export async function terminateYouthAmbassadorByModeratorInFirestore(payload: {
             milestone12Unlocks: 0,
             makerStats: {},
             registeredAmbassadors: decremented,
+            [CRAFT_STATS_RESET_FLAG]: true,
+            craftScanViewsResetAt: serverTimestamp(),
+            craftScanViewsResetAtIso: new Date().toISOString(),
             updatedAt: serverTimestamp(),
           });
         } else {

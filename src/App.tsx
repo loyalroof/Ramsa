@@ -2408,7 +2408,7 @@ export default function App() {
         aria-label="Primary application navigation"
         className="print:hidden fixed bottom-0 left-0 right-0 z-40 h-14 bg-[#FFFFFF]/95 dark:bg-[#15120f]/95 backdrop-blur-md border-t border-[#E6E2DC] dark:border-[#26211c]"
       >
-        <div className="max-w-4xl mx-auto h-full grid grid-cols-5">
+        <div className="grid grid-cols-5 w-full h-full">
           <button
             type="button"
             onClick={() => {
@@ -2423,7 +2423,7 @@ export default function App() {
             }}
             aria-label={copy.visitorTab}
             aria-current={!scannerOpen && activeTab === 'visitor' ? 'page' : undefined}
-            className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] sm:text-xs font-semibold transition-colors px-1 cursor-pointer ${
+            className={`min-h-[44px] flex flex-col items-center justify-center w-full gap-0.5 text-[10px] sm:text-xs font-semibold transition-colors px-1 cursor-pointer ${
               !scannerOpen && activeTab === 'visitor'
                 ? 'text-[#7A1C24] dark:text-[#e56b55]'
                 : 'text-[#57534E] dark:text-[#b8aea4] hover:text-[#1C1917] dark:hover:text-[#f5efe6]'
@@ -2449,7 +2449,7 @@ export default function App() {
             }}
             aria-label={copy.souqTab}
             aria-current={!scannerOpen && activeTab === 'souq' ? 'page' : undefined}
-            className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] sm:text-xs font-semibold transition-colors px-1 cursor-pointer ${
+            className={`min-h-[44px] flex flex-col items-center justify-center w-full gap-0.5 text-[10px] sm:text-xs font-semibold transition-colors px-1 cursor-pointer ${
               !scannerOpen && activeTab === 'souq'
                 ? 'text-[#7A1C24] dark:text-[#e56b55]'
                 : 'text-[#57534E] dark:text-[#b8aea4] hover:text-[#1C1917] dark:hover:text-[#f5efe6]'
@@ -2474,18 +2474,13 @@ export default function App() {
             }}
             aria-label={copy.myBadgesTab}
             aria-current={!scannerOpen && activeTab === 'badges' ? 'page' : undefined}
-            className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] sm:text-xs font-semibold transition-colors px-1 cursor-pointer ${
+            className={`min-h-[44px] flex flex-col items-center justify-center w-full gap-0.5 text-[10px] sm:text-xs font-semibold transition-colors px-1 cursor-pointer ${
               !scannerOpen && activeTab === 'badges'
                 ? 'text-[#7A1C24] dark:text-[#e56b55]'
                 : 'text-[#57534E] dark:text-[#b8aea4] hover:text-[#1C1917] dark:hover:text-[#f5efe6]'
             }`}
           >
-            <div className="flex items-center justify-center">
-              <Award className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
-              <span className="ms-0.5 text-[10px] font-bold tabular-nums text-[#9C6631] dark:text-[#d89b48]">
-                ({dashboard.earnedBadgeIds.length}/{CRAFT_LIST.length})
-              </span>
-            </div>
+            <Award className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
             <span className="sm:hidden whitespace-nowrap truncate max-w-full">{copy.myBadgesTabShort}</span>
             <span className="hidden sm:inline whitespace-nowrap truncate max-w-full">{copy.myBadgesTab}</span>
           </button>
@@ -2505,7 +2500,7 @@ export default function App() {
             }}
             aria-label={copy.youthTab}
             aria-current={!scannerOpen && activeTab === 'youth' ? 'page' : undefined}
-            className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] sm:text-xs font-semibold transition-colors px-1 cursor-pointer ${
+            className={`min-h-[44px] flex flex-col items-center justify-center w-full gap-0.5 text-[10px] sm:text-xs font-semibold transition-colors px-1 cursor-pointer ${
               !scannerOpen && activeTab === 'youth'
                 ? 'text-[#7A1C24] dark:text-[#e56b55]'
                 : 'text-[#57534E] dark:text-[#b8aea4] hover:text-[#1C1917] dark:hover:text-[#f5efe6]'
@@ -2531,7 +2526,7 @@ export default function App() {
             }}
             aria-label={copy.dashboardTab}
             aria-current={!scannerOpen && activeTab === 'dashboard' ? 'page' : undefined}
-            className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] sm:text-xs font-semibold transition-colors px-1 cursor-pointer ${
+            className={`min-h-[44px] flex flex-col items-center justify-center w-full gap-0.5 text-[10px] sm:text-xs font-semibold transition-colors px-1 cursor-pointer ${
               !scannerOpen && activeTab === 'dashboard'
                 ? 'text-[#7A1C24] dark:text-[#e56b55]'
                 : 'text-[#57534E] dark:text-[#b8aea4] hover:text-[#1C1917] dark:hover:text-[#f5efe6]'
