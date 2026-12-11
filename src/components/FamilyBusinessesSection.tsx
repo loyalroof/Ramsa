@@ -524,7 +524,7 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
                 htmlFor="biz-contact"
                 className="block text-xs font-semibold uppercase tracking-wider text-[#57534E] dark:text-[#9BA8B5] mb-1.5"
               >
-                {lang === 'ar' ? 'الهاتف أو واتساب أو انستغرام' : 'Phone, WhatsApp, or Instagram'}
+                {lang === 'ar' ? 'الهاتف أو واتساب أو انستغرام' : 'Phone, WhatsApp, or Website'}
               </label>
               <input
                 id="biz-contact"
@@ -532,7 +532,7 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
                 dir={contact.trim().length > 0 && /^[\d+]/.test(contact.trim()) ? 'ltr' : undefined}
                 value={contact}
                 onChange={(e) => setContact(e.target.value)}
-                placeholder={lang === 'ar' ? 'مثال: \u2066+971 50 555 0192\u2069' : 'e.g. +971 50 555 0192 · @liwadates'}
+                placeholder={lang === 'ar' ? 'مثال: \u2066+971 50 555 0192 · liwadates.com\u2069' : 'e.g. +971 50 555 0192 · liwadates.com'}
                 className={`w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] text-sm text-[#1C1917] dark:text-[#EDEAE4] focus:outline-none focus:border-[#1E4632] dark:focus:border-[#266346] ${
                   lang === 'ar' && contact.trim().length > 0 && /^[\d+]/.test(contact.trim())
                     ? 'text-right'
@@ -589,7 +589,7 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
               htmlFor="biz-offerings"
               className="block text-xs font-semibold uppercase tracking-wider text-[#57534E] dark:text-[#9BA8B5] mb-1.5"
             >
-              {lang === 'ar' ? 'ما يقدمه مشروع الأسرة' : 'What Your Family Offers'}
+              {lang === 'ar' ? 'ما يقدمه مشروعك' : 'What Your Business Offers'}
             </label>
             <textarea
               id="biz-offerings"
