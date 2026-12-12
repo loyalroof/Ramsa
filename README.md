@@ -19,7 +19,7 @@
 ---
 
 <div align="center">
-  <img src="public/assets/ramsa_home.png" alt="Ramsa Home Page Preview" width="850" />
+  <img src="public/assets/ramsa_homepage.png" alt="Ramsa Home Page Preview" width="850" />
 </div>
 
 ---
