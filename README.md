@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="public/assets/ramsa_logo.png" alt="Project Logo" width="380" />
+  <img src="public/assets/ramsa_logo.png" alt="Project Logo" width="420" />
   <h1>𝓡𝓪𝓶𝓼𝓪 · رمسة</h1>
   <p>
     🏜️ <a href="https://ramsa-uae.ai.studio/"><strong>Step Inside Ramsa · ادخل الرمسة</strong></a>
@@ -14,6 +14,12 @@
     <strong>Team Bright Star💫</strong> · Layal Khalid Bin Suror & Abdullah Khaled Binsuror<br />
     Tatweer Hackathon (Edition 2) · Community Track
   </p>
+</div>
+
+---
+
+<div align="center">
+  <img src="public/assets/ramsa_home.png" alt="Ramsa Home Page Preview" width="850" />
 </div>
 
 ---
