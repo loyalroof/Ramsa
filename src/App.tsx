@@ -92,6 +92,7 @@ import {
 import {
   AlDhafraNightSky,
   DatePalmAccent,
+  HeroAtmosphere,
   LiwaMorningSky,
   SaduTrimDivider,
 } from './components/SaduTrimDivider';
@@ -1456,8 +1457,8 @@ export default function App() {
     >
       {/* Background Al Dhafra Night stars & Liwa Morning interactive desert oasis sky behind UI */}
       <div className="print:hidden">
-        <AlDhafraNightSky />
-        <LiwaMorningSky breezeActive={breezeActive} />
+        <AlDhafraNightSky isNightMode={isNightMode} />
+        <LiwaMorningSky breezeActive={breezeActive} isNightMode={isNightMode} />
       </div>
 
       {/* Compact Single-Line Sticky Top Header + Woven Al-Sadu Trim Below */}
@@ -1811,95 +1812,103 @@ export default function App() {
               {/* SECTION 1 (ALONE): Hero Headline + Scan CTA + All 12 Emirati Treasures */}
               <section
                 aria-labelledby="hero-headline"
-                className="relative rounded-2xl bg-[#FFFFFF]/88 dark:bg-[#15120f]/90 backdrop-blur-xs border border-[#E6E2DC] dark:border-[#26211c] overflow-hidden"
+                className={`relative rounded-2xl backdrop-blur-xs border overflow-hidden transition-colors duration-200 ${
+                  isNightMode
+                    ? 'bg-[#15120f]/90 border-[#26211c]'
+                    : 'bg-[#FFFFFF]/88 border-[#E6E2DC]'
+                }`}
               >
-                <div className="relative p-5 sm:p-8 lg:p-10 space-y-6">
-                  <div className="grid grid-cols-1 lg:grid-cols-12 lg:grid-rows-[auto_1fr] gap-y-6 lg:gap-x-8 items-start">
-                    <div className="lg:col-span-6 lg:col-start-1 lg:row-start-1 relative space-y-3.5 max-w-3xl min-w-0">
-                      <div className="animate-hero-enter space-y-1.5">
-                        <p className="text-[11px] sm:text-xs font-semibold uppercase tracking-[0.18em] text-[#9C6631] dark:text-[#D4A36A] leading-relaxed">
-                          {copy.heroOverline}
-                        </p>
-                        <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#57534E] dark:text-[#b8aea4]">
-                          {copy.heroSubline}
-                        </p>
-                      </div>
-                      <div
-                        className="space-y-1.5 animate-hero-enter"
-                        style={{ animationDelay: '110ms' }}
-                      >
-                        <h1
-                          id="hero-headline"
-                          className="font-editorial text-3xl sm:text-5xl font-bold leading-[1.1] text-[#7A1C24] dark:text-[#f5efe6] [text-wrap:balance]"
+                <div className="relative">
+                  {/* Upper Hero Stage with Day/Night Sky, Sun/Moon, Stars, Edge Palms & Layered Liwa Sand Dunes */}
+                  <div className="relative overflow-hidden px-5 pt-5 pb-6 sm:px-8 sm:pt-8 sm:pb-6 lg:px-10 lg:pt-10 lg:pb-6">
+                    <HeroAtmosphere isNightMode={isNightMode} />
+                    <div className="relative z-10 grid grid-cols-1 lg:grid-cols-12 lg:grid-rows-[auto_1fr] gap-y-6 lg:gap-x-8 items-start">
+                      <div className="lg:col-span-6 lg:col-start-1 lg:row-start-1 relative space-y-3.5 max-w-3xl min-w-0">
+                        <div className="animate-hero-enter space-y-1.5">
+                          <p className="text-[11px] sm:text-xs font-semibold uppercase tracking-[0.18em] text-[#9C6631] dark:text-[#D4A36A] leading-relaxed">
+                            {copy.heroOverline}
+                          </p>
+                          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#57534E] dark:text-[#b8aea4]">
+                            {copy.heroSubline}
+                          </p>
+                        </div>
+                        <div
+                          className="space-y-1.5 animate-hero-enter"
+                          style={{ animationDelay: '110ms' }}
                         >
-                          {lang === 'ar' ? (
-                            <>
-                              لكل حرفة في الظفرة{' '}
-                              <span className="font-amiri italic text-[#7A1C24] dark:text-[#d89b48]">رمسة</span>.
-                            </>
-                          ) : (
-                            <>
-                              Every Craft Has a{' '}
-                              <span className="font-amiri italic text-[#7A1C24] dark:text-[#d89b48]">Ramsa</span>.
-                            </>
-                          )}
-                        </h1>
-                        <p className="font-arabic text-base sm:text-lg font-semibold text-[#9C6631] dark:text-[#D4A36A]">
-                          {lang === 'ar' ? (
-                            <>
-                              حكايات السدو والخوص والتمور من قلب واحة ليوا —{' '}
-                              <span className="font-amiri italic">رمسة</span>
-                            </>
-                          ) : (
-                            <>
-                              لكل حرفة في الظفرة <span className="font-amiri italic">رمسة</span> وحكاية
-                            </>
-                          )}
+                          <h1
+                            id="hero-headline"
+                            className="font-editorial text-3xl sm:text-5xl font-bold leading-[1.1] text-[#7A1C24] dark:text-[#f5efe6] [text-wrap:balance]"
+                          >
+                            {lang === 'ar' ? (
+                              <>
+                                لكل حرفة في الظفرة{' '}
+                                <span className="font-amiri italic text-[#7A1C24] dark:text-[#d89b48]">رمسة</span>.
+                              </>
+                            ) : (
+                              <>
+                                Every Craft Has a{' '}
+                                <span className="font-amiri italic text-[#7A1C24] dark:text-[#d89b48]">Ramsa</span>.
+                              </>
+                            )}
+                          </h1>
+                          <p className="font-arabic text-base sm:text-lg font-semibold text-[#9C6631] dark:text-[#D4A36A]">
+                            {lang === 'ar' ? (
+                              <>
+                                حكايات السدو والخوص والتمور من قلب واحة ليوا —{' '}
+                                <span className="font-amiri italic">رمسة</span>
+                              </>
+                            ) : (
+                              <>
+                                لكل حرفة في الظفرة <span className="font-amiri italic">رمسة</span> وحكاية
+                              </>
+                            )}
+                          </p>
+                        </div>
+                        <p
+                          className="text-sm sm:text-base leading-relaxed text-[#1C1917] dark:text-[#f5efe6]/90 max-w-2xl animate-hero-enter"
+                          style={{ animationDelay: '170ms' }}
+                        >
+                          {copy.heroDesc}
                         </p>
                       </div>
-                      <p
-                        className="text-sm sm:text-base leading-relaxed text-[#1C1917] dark:text-[#f5efe6]/90 max-w-2xl animate-hero-enter"
-                        style={{ animationDelay: '170ms' }}
-                      >
-                        {copy.heroDesc}
-                      </p>
-                    </div>
 
-                    <div
-                      className="lg:col-span-6 lg:col-start-7 lg:row-start-1 lg:row-span-2 lg:self-center flex items-center justify-center animate-hero-enter"
-                      style={{ animationDelay: '180ms' }}
-                    >
-                      <HeroHeritageIllustration lang={lang} />
-                    </div>
-
-                    {/* Primary Camera Scan + Keep the Ramsa Going */}
-                    <div
-                      className="lg:col-span-6 lg:col-start-1 lg:row-start-2 lg:self-start flex flex-wrap items-center gap-3 animate-hero-enter"
-                      style={{ animationDelay: '220ms' }}
-                    >
-                      <button
-                        type="button"
-                        onClick={openScanner}
-                        className="min-h-[50px] flex-1 sm:flex-none px-6 py-3 rounded-xl bg-[#1E4632] dark:bg-[#e56b55] text-white dark:text-[#fffaf5] text-sm sm:text-base font-semibold inline-flex items-center justify-center gap-2.5 hover:opacity-95 ramsa-btn-tactile"
+                      <div
+                        className="lg:col-span-6 lg:col-start-7 lg:row-start-1 lg:row-span-2 lg:self-center flex items-center justify-center animate-hero-enter"
+                        style={{ animationDelay: '180ms' }}
                       >
-                        <Camera className="w-5 h-5 shrink-0" />
-                        <span>{copy.scanBtn}</span>
-                      </button>
+                        <HeroHeritageIllustration lang={lang} onScanClick={openScanner} />
+                      </div>
 
-                      <button
-                        type="button"
-                        onClick={navigateToKeepRamsa}
-                        className="min-h-[50px] flex-1 sm:flex-none px-5 py-3 rounded-xl border border-[#7A1C24] dark:border-[#3d332d] bg-transparent dark:bg-[#26201c] text-[#7A1C24] dark:text-[#f5efe6] text-sm font-semibold inline-flex items-center justify-center gap-2 hover:bg-[#7A1C24]/5 dark:hover:bg-[#26201c]/80 ramsa-btn-tactile"
+                      {/* Primary Camera Scan + Keep the Ramsa Going */}
+                      <div
+                        className="lg:col-span-6 lg:col-start-1 lg:row-start-2 lg:self-start flex flex-wrap items-center gap-3 animate-hero-enter"
+                        style={{ animationDelay: '220ms' }}
                       >
-                        <Send className="w-4 h-4 shrink-0" />
-                        <span>{copy.keepRamsaQuickBtn}</span>
-                      </button>
+                        <button
+                          type="button"
+                          onClick={openScanner}
+                          className="min-h-[50px] flex-1 sm:flex-none px-6 py-3 rounded-xl bg-[#1E4632] dark:bg-[#e56b55] text-white dark:text-[#fffaf5] text-sm sm:text-base font-semibold inline-flex items-center justify-center gap-2.5 hover:opacity-95 ramsa-btn-tactile"
+                        >
+                          <Camera className="w-5 h-5 shrink-0" />
+                          <span>{copy.scanBtn}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={navigateToKeepRamsa}
+                          className="min-h-[50px] flex-1 sm:flex-none px-5 py-3 rounded-xl border border-[#7A1C24] dark:border-[#3d332d] bg-[#FAF9F6]/92 dark:bg-[#26201c]/95 text-[#7A1C24] dark:text-[#f5efe6] text-sm font-semibold inline-flex items-center justify-center gap-2 hover:bg-[#FAF9F6] dark:hover:bg-[#26201c] ramsa-btn-tactile"
+                        >
+                          <Send className="w-4 h-4 shrink-0" />
+                          <span>{copy.keepRamsaQuickBtn}</span>
+                        </button>
+                      </div>
                     </div>
                   </div>
 
                   {/* 12 Emirati Traditional Souq Treasures Grid (Craft names in Amiri font) */}
                   <div
-                    className="space-y-3 pt-2 border-t border-[#E6E2DC] dark:border-[#26211c] animate-hero-enter"
+                    className="relative z-10 px-5 pb-5 sm:px-8 sm:pb-8 lg:px-10 lg:pb-10 space-y-3 pt-4 border-t border-[#E6E2DC] dark:border-[#26211c] animate-hero-enter"
                     style={{ animationDelay: '300ms' }}
                   >
                     <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#57534E] dark:text-[#b8aea4]">

@@ -8,6 +8,7 @@ import type { Lang } from '../i18n/translations';
 
 interface HeroHeritageIllustrationProps {
   lang?: Lang;
+  onScanClick?: () => void;
 }
 
 interface RoseClusterProps {
@@ -113,20 +114,27 @@ const SageLeaf: React.FC<{ x: number; y: number; rotate?: number; scale?: number
   );
 };
 
-export const HeroHeritageIllustration: React.FC<HeroHeritageIllustrationProps> = ({ lang }) => {
+export const HeroHeritageIllustration: React.FC<HeroHeritageIllustrationProps> = ({
+  lang,
+  onScanClick,
+}) => {
   const ariaLabel =
     lang === 'ar'
-      ? 'عرض لجهاز لوحي وهاتف ذكي يعرضان واجهة مسح الحرف في منصة رمسة، محاطين بتحف وتراث الظفرة الإماراتي وأزهار حمراء داكنة'
-      : 'Tablet and smartphone pair displaying Ramsa’s Scan Craft or Product interface, framed by traditional Emirati heritage crafts, Al-Sadu weave, and deep dark-red roses';
+      ? 'امسح الحرفة أو المنتج — عرض لجهاز لوحي وهاتف ذكي يعرضان واجهة مسح الحرف في منصة رمسة'
+      : 'Scan Craft or Product — Tablet and smartphone pair displaying Ramsa’s Scan Craft or Product interface';
 
-  return (
-    <div className="w-full max-w-[540px] lg:max-w-full mx-auto bg-transparent select-none">
-      <svg
-        viewBox="0 0 560 400"
-        role="img"
-        aria-label={ariaLabel}
-        className="block w-full max-w-full h-auto bg-transparent drop-shadow-[0_14px_26px_rgba(28,25,23,0.14)] dark:drop-shadow-[0_18px_34px_rgba(0,0,0,0.68)]"
-      >
+  const svgContent = (
+    <svg
+      viewBox="0 0 560 400"
+      role={onScanClick ? undefined : 'img'}
+      aria-label={onScanClick ? undefined : ariaLabel}
+      aria-hidden={onScanClick ? true : undefined}
+      className={`block w-full max-w-full h-auto bg-transparent transition-[filter] duration-200 drop-shadow-[0_14px_26px_rgba(28,25,23,0.14)] dark:drop-shadow-[0_18px_34px_rgba(0,0,0,0.68)] ${
+        onScanClick
+          ? 'group-hover:drop-shadow-[0_18px_32px_rgba(122,28,36,0.2)] dark:group-hover:drop-shadow-[0_22px_38px_rgba(216,155,72,0.24)]'
+          : ''
+      }`}
+    >
         <defs>
           {/* Metallic device bezel */}
           <linearGradient id="ramsaDeviceBezel" x1="0%" y1="0%" x2="100%" y2="100%">
@@ -831,6 +839,25 @@ export const HeroHeritageIllustration: React.FC<HeroHeritageIllustrationProps> =
           <DarkRedRose cx={466} cy={357} scale={0.88} rotate={-14} />
         </g>
       </svg>
+  );
+
+  if (onScanClick) {
+    return (
+      <button
+        type="button"
+        onClick={onScanClick}
+        aria-label={ariaLabel}
+        title={lang === 'ar' ? 'امسح الحرفة أو المنتج' : 'Scan Craft or Product'}
+        className="group block w-full max-w-[540px] lg:max-w-full mx-auto bg-transparent border-0 p-0 text-start select-none cursor-pointer rounded-2xl transition-transform duration-200 ease-out hover:-translate-y-1 hover:scale-[1.015] active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#1E4632] dark:focus-visible:outline-[#d89b48]"
+      >
+        {svgContent}
+      </button>
+    );
+  }
+
+  return (
+    <div className="w-full max-w-[540px] lg:max-w-full mx-auto bg-transparent select-none">
+      {svgContent}
     </div>
   );
 };

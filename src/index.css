@@ -173,31 +173,39 @@
 
 @keyframes dhafra-twinkle {
   0%, 100% {
-    opacity: 0.3;
-    transform: scale(0.85);
+    opacity: 0.45;
+    transform: scale(0.9);
   }
   50% {
     opacity: 1;
-    transform: scale(1.25);
+    transform: scale(1.28);
   }
 }
 
 @keyframes dhafra-shooting-star {
   0% {
     opacity: 0;
-    transform: translate3d(0, 0, 0) rotate(-26deg) scaleX(0.35);
+    transform: translate3d(40px, -20px, 0) rotate(-26deg) scaleX(0.45);
   }
-  8% {
+  6% {
+    opacity: 0.55;
+    transform: translate3d(-12px, 6px, 0) rotate(-26deg) scaleX(0.85);
+  }
+  12% {
     opacity: 1;
-    transform: translate3d(-60px, 30px, 0) rotate(-26deg) scaleX(1);
+    transform: translate3d(-64px, 31px, 0) rotate(-26deg) scaleX(1);
   }
-  42% {
+  36% {
+    opacity: 0.85;
+    transform: translate3d(-272px, 133px, 0) rotate(-26deg) scaleX(0.9);
+  }
+  48% {
     opacity: 0;
-    transform: translate3d(-380px, 195px, 0) rotate(-26deg) scaleX(0.5);
+    transform: translate3d(-376px, 184px, 0) rotate(-26deg) scaleX(0.45);
   }
   100% {
     opacity: 0;
-    transform: translate3d(-380px, 195px, 0) rotate(-26deg) scaleX(0.5);
+    transform: translate3d(-376px, 184px, 0) rotate(-26deg) scaleX(0.45);
   }
 }
 
@@ -268,7 +276,7 @@
 }
 
 .animate-shooting-star {
-  animation: dhafra-shooting-star 6.5s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  animation: dhafra-shooting-star 6.5s linear infinite both;
 }
 
 .animate-palm-sway {
@@ -418,6 +426,9 @@
   .animate-breeze-ripple,
   .animate-scroll-hint {
     animation: none !important;
+  }
+  .animate-shooting-star {
+    opacity: 0 !important;
   }
 }
 

@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useState } from 'react';
 import type { Lang } from '../i18n/translations';
 import { useInViewOnce } from './ScrollReveal';
+import { HeroLowPolyPalms } from './HeroLowPolyPalms';
 
 interface SaduTrimDividerProps {
   className?: string;
@@ -234,45 +235,49 @@ export const DatePalmAccent: React.FC<{
  * Background Al Dhafra Night celestial layer (z-0) so twinkling desert stars
  * and animated shooting stars glide smoothly behind cards and peek through the translucent hero card.
  */
-export const AlDhafraNightSky: React.FC = () => {
+export const AlDhafraNightSky: React.FC<{ isNightMode?: boolean }> = ({ isNightMode }) => {
+  if (isNightMode === false) return null;
+
   const stars = [
-    { top: '9%', left: '8%', size: 'w-1.5 h-1.5', color: 'bg-[#EDEAE4]', delay: '0s' },
-    { top: '14%', left: '26%', size: 'w-2 h-2', color: 'bg-[#D4A36A]', delay: '0.8s' },
-    { top: '18%', left: '44%', size: 'w-1.5 h-1.5', color: 'bg-[#EDEAE4]', delay: '1.6s' },
-    { top: '11%', left: '63%', size: 'w-1.5 h-1.5', color: 'bg-[#EDEAE4]', delay: '2.4s' },
-    { top: '21%', left: '84%', size: 'w-2 h-2', color: 'bg-[#D4A36A]', delay: '0.4s' },
-    { top: '34%', left: '14%', size: 'w-1.5 h-1.5', color: 'bg-[#EDEAE4]', delay: '1.3s' },
-    { top: '42%', left: '72%', size: 'w-1.5 h-1.5', color: 'bg-[#D4A36A]', delay: '2.1s' },
-    { top: '53%', left: '31%', size: 'w-1.5 h-1.5', color: 'bg-[#EDEAE4]', delay: '0.9s' },
-    { top: '61%', left: '88%', size: 'w-2 h-2', color: 'bg-[#EDEAE4]', delay: '2.8s' },
-    { top: '74%', left: '19%', size: 'w-1.5 h-1.5', color: 'bg-[#D4A36A]', delay: '1.9s' },
-    { top: '81%', left: '57%', size: 'w-1.5 h-1.5', color: 'bg-[#EDEAE4]', delay: '0.5s' },
+    { top: '9%', left: '8%', size: 'w-1.5 h-1.5', color: 'bg-[#FFFDF7]', delay: '0s' },
+    { top: '14%', left: '26%', size: 'w-2 h-2', color: 'bg-[#E5B87A]', delay: '0.8s' },
+    { top: '18%', left: '44%', size: 'w-1.5 h-1.5', color: 'bg-[#FFFDF7]', delay: '1.6s' },
+    { top: '11%', left: '63%', size: 'w-1.5 h-1.5', color: 'bg-[#FFFDF7]', delay: '2.4s' },
+    { top: '21%', left: '84%', size: 'w-2 h-2', color: 'bg-[#E5B87A]', delay: '0.4s' },
+    { top: '34%', left: '14%', size: 'w-1.5 h-1.5', color: 'bg-[#FFFDF7]', delay: '1.3s' },
+    { top: '42%', left: '72%', size: 'w-1.5 h-1.5', color: 'bg-[#E5B87A]', delay: '2.1s' },
+    { top: '53%', left: '31%', size: 'w-1.5 h-1.5', color: 'bg-[#FFFDF7]', delay: '0.9s' },
+    { top: '61%', left: '88%', size: 'w-2 h-2', color: 'bg-[#FFFDF7]', delay: '2.8s' },
+    { top: '74%', left: '19%', size: 'w-1.5 h-1.5', color: 'bg-[#E5B87A]', delay: '1.9s' },
+    { top: '81%', left: '57%', size: 'w-1.5 h-1.5', color: 'bg-[#FFFDF7]', delay: '0.5s' },
   ];
+
+  const visibilityClass = isNightMode === true ? 'block' : 'hidden dark:block';
 
   return (
     <div
-      className="pointer-events-none fixed inset-0 z-0 overflow-hidden hidden dark:block"
+      className={`pointer-events-none fixed inset-0 z-0 overflow-hidden ${visibilityClass}`}
       style={{ contain: 'strict' }}
       aria-hidden="true"
     >
       {stars.map((s, idx) => (
         <span
           key={idx}
-          className={`absolute rounded-full ${s.size} ${s.color} animate-twinkle shadow-[0_0_8px_rgba(237,234,228,0.65)]`}
+          className={`absolute rounded-full ${s.size} ${s.color} animate-twinkle shadow-[0_0_10px_rgba(255,250,235,0.85)]`}
           style={{ top: s.top, left: s.left, animationDelay: s.delay }}
         />
       ))}
 
       {/* Foreground diagonal shooting stars gliding across the visible page */}
       <div
-        className="absolute top-[12%] right-[8%] w-32 h-[2px] rounded-full bg-gradient-to-l from-transparent via-[#EDEAE4]/85 to-[#D4A36A] shadow-[0_0_10px_rgba(212,163,106,0.75)] animate-shooting-star"
+        className="absolute top-[12%] right-[8%] w-36 h-[2px] rounded-full bg-gradient-to-l from-transparent via-[#FFFDF7]/90 to-[#F3D299] shadow-[0_0_12px_rgba(243,210,153,0.85)] animate-shooting-star"
       />
       <div
-        className="absolute top-[36%] right-[24%] w-28 h-[2px] rounded-full bg-gradient-to-l from-transparent via-[#EDEAE4]/80 to-[#EDEAE4] shadow-[0_0_10px_rgba(237,234,228,0.7)] animate-shooting-star"
+        className="absolute top-[36%] right-[24%] w-32 h-[2px] rounded-full bg-gradient-to-l from-transparent via-[#FFFDF7]/90 to-[#FFFDF7] shadow-[0_0_12px_rgba(255,253,247,0.8)] animate-shooting-star"
         style={{ animationDelay: '2.4s' }}
       />
       <div
-        className="absolute top-[58%] right-[12%] w-36 h-[2px] rounded-full bg-gradient-to-l from-transparent via-[#D4A36A]/80 to-[#EDEAE4] shadow-[0_0_10px_rgba(212,163,106,0.7)] animate-shooting-star"
+        className="absolute top-[58%] right-[12%] w-40 h-[2px] rounded-full bg-gradient-to-l from-transparent via-[#F3D299]/85 to-[#FFFDF7] shadow-[0_0_12px_rgba(243,210,153,0.8)] animate-shooting-star"
         style={{ animationDelay: '4.6s' }}
       />
     </div>
@@ -290,7 +295,10 @@ interface BreezeRipple {
  * sunrise halo, layered Liwa crescent dunes, drifting oasis breeze wisps, floating palm motes,
  * subtle pointer parallax, and tap breeze ripples—strictly free of any yellow/mustard tints.
  */
-export const LiwaMorningSky: React.FC<{ breezeActive?: boolean }> = ({ breezeActive = false }) => {
+export const LiwaMorningSky: React.FC<{ breezeActive?: boolean; isNightMode?: boolean }> = ({
+  breezeActive = false,
+  isNightMode,
+}) => {
   const [parallax, setParallax] = useState({ x: 0, y: 0 });
   const [ripples, setRipples] = useState<BreezeRipple[]>([]);
 
@@ -351,9 +359,13 @@ export const LiwaMorningSky: React.FC<{ breezeActive?: boolean }> = ({ breezeAct
     { top: '76%', left: '62%', size: 'w-2 h-2', color: 'bg-[#1E4632]/25', delay: '0.4s' },
   ];
 
+  if (isNightMode === true) return null;
+
+  const dayVisibilityClass = isNightMode === false ? 'block' : 'block dark:hidden';
+
   return (
     <div
-      className="pointer-events-none fixed inset-0 z-0 overflow-hidden block dark:hidden"
+      className={`pointer-events-none fixed inset-0 z-0 overflow-hidden ${dayVisibilityClass}`}
       style={{ contain: 'strict' }}
       aria-hidden="true"
     >
@@ -453,6 +465,439 @@ export const LiwaMorningSky: React.FC<{ breezeActive?: boolean }> = ({ breezeAct
           fillOpacity="0.52"
         />
       </svg>
+    </div>
+  );
+};
+
+/**
+ * Atmospheric Day/Night backdrop rendered directly INSIDE the homepage hero card
+ * behind the headline, buttons, and device showcase:
+ * - Day: Soft sunlit desert sky wash, wide seamless warm morning horizon glow,
+ *   layered warm-sand Liwa dunes, and sunlit faceted low-poly 3D date palms.
+ * - Night: Deep desert night sky, brighter crisp twinkling stars & linear diagonal
+ *   shooting stars, a soft glowing moon behind the dune horizon, rich dark Liwa
+ *   dune silhouettes with subtle moonlit rim highlights, and moonlit faceted low-poly 3D palms.
+ * Syncs explicitly with `isNightMode` across initial load and theme switches.
+ * Strictly depicts landscape, palms & celestial forms only (no live beings or robots).
+ */
+export const HeroAtmosphere: React.FC<{ isNightMode?: boolean }> = ({ isNightMode }) => {
+  const [parallax, setParallax] = useState({ x: 0, y: 0 });
+  const [domDarkFallback, setDomDarkFallback] = useState<boolean>(() =>
+    typeof document !== 'undefined' ? document.documentElement.classList.contains('dark') : false
+  );
+  const rawId = useId();
+  const uid = rawId.replace(/[^a-zA-Z0-9_-]/g, '');
+
+  useEffect(() => {
+    if (isNightMode !== undefined || typeof document === 'undefined') return;
+    const rootEl = document.documentElement;
+    const sync = () => setDomDarkFallback(rootEl.classList.contains('dark'));
+    sync();
+    const observer = new MutationObserver(sync);
+    observer.observe(rootEl, { attributes: true, attributeFilter: ['class'] });
+    return () => observer.disconnect();
+  }, [isNightMode]);
+
+  const resolvedNight = isNightMode ?? domDarkFallback;
+
+  useEffect(() => {
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReducedMotion) return;
+
+    let rafId = 0;
+    let active = true;
+
+    const handlePointerMove = (e: PointerEvent) => {
+      if (e.pointerType === 'touch' || rafId) return;
+      rafId = window.requestAnimationFrame(() => {
+        if (!active) return;
+        const nx = (e.clientX / Math.max(1, window.innerWidth) - 0.5) * 2;
+        const ny = (e.clientY / Math.max(1, window.innerHeight) - 0.5) * 2;
+        setParallax({ x: nx, y: ny });
+        rafId = 0;
+      });
+    };
+
+    window.addEventListener('pointermove', handlePointerMove, { passive: true });
+    return () => {
+      active = false;
+      if (rafId) window.cancelAnimationFrame(rafId);
+      window.removeEventListener('pointermove', handlePointerMove);
+    };
+  }, []);
+
+  const heroStars = [
+    { top: '7%', left: '6%', size: 'w-1 h-1', tone: 'bg-[#FFFDF7]', glow: 'shadow-[0_0_8px_rgba(255,253,247,0.9)]', delay: '0s', duration: '3.2s' },
+    { top: '11%', left: '16%', size: 'w-1.5 h-1.5', tone: 'bg-[#F5D396]', glow: 'shadow-[0_0_10px_rgba(245,211,150,0.95)]', delay: '0.7s', duration: '3.9s' },
+    { top: '6%', left: '28%', size: 'w-1 h-1', tone: 'bg-[#FFFDF7]', glow: 'shadow-[0_0_7px_rgba(255,253,247,0.85)]', delay: '1.4s', duration: '3.4s' },
+    { top: '16%', left: '36%', size: 'w-1.5 h-1.5', tone: 'bg-[#FFFDF7]', glow: 'shadow-[0_0_10px_rgba(255,253,247,0.95)]', delay: '0.3s', duration: '4.1s' },
+    { top: '9%', left: '47%', size: 'w-1 h-1', tone: 'bg-[#F5D396]', glow: 'shadow-[0_0_8px_rgba(245,211,150,0.85)]', delay: '2.1s', duration: '3.5s' },
+    { top: '14%', left: '56%', size: 'w-1.5 h-1.5', tone: 'bg-[#FFFDF7]', glow: 'shadow-[0_0_10px_rgba(255,253,247,0.95)]', delay: '1.1s', duration: '3.6s' },
+    { top: '8%', left: '68%', size: 'w-1 h-1', tone: 'bg-[#FFFDF7]', glow: 'shadow-[0_0_7px_rgba(255,253,247,0.85)]', delay: '2.6s', duration: '4.0s' },
+    { top: '19%', left: '76%', size: 'w-1.5 h-1.5', tone: 'bg-[#F5D396]', glow: 'shadow-[0_0_10px_rgba(245,211,150,0.95)]', delay: '0.5s', duration: '3.3s' },
+    { top: '7%', left: '85%', size: 'w-1.5 h-1.5', tone: 'bg-[#FFFDF7]', glow: 'shadow-[0_0_10px_rgba(255,253,247,0.95)]', delay: '1.8s', duration: '3.8s' },
+    { top: '15%', left: '93%', size: 'w-1 h-1', tone: 'bg-[#FFFDF7]', glow: 'shadow-[0_0_8px_rgba(255,253,247,0.85)]', delay: '0.9s', duration: '3.1s' },
+    { top: '28%', left: '11%', size: 'w-1 h-1', tone: 'bg-[#FFFDF7]', glow: 'shadow-[0_0_7px_rgba(255,253,247,0.85)]', delay: '2.4s', duration: '3.7s' },
+    { top: '25%', left: '24%', size: 'w-1.5 h-1.5', tone: 'bg-[#F5D396]', glow: 'shadow-[0_0_9px_rgba(245,211,150,0.9)]', delay: '1.2s', duration: '4.2s' },
+    { top: '30%', left: '42%', size: 'w-1 h-1', tone: 'bg-[#FFFDF7]', glow: 'shadow-[0_0_7px_rgba(255,253,247,0.85)]', delay: '0.6s', duration: '3.4s' },
+    { top: '27%', left: '61%', size: 'w-1 h-1', tone: 'bg-[#FFFDF7]', glow: 'shadow-[0_0_8px_rgba(255,253,247,0.9)]', delay: '1.9s', duration: '3.6s' },
+    { top: '32%', left: '89%', size: 'w-1.5 h-1.5', tone: 'bg-[#F5D396]', glow: 'shadow-[0_0_10px_rgba(245,211,150,0.9)]', delay: '2.7s', duration: '3.8s' },
+    { top: '41%', left: '19%', size: 'w-1 h-1', tone: 'bg-[#FFFDF7]', glow: 'shadow-[0_0_7px_rgba(255,253,247,0.8)]', delay: '1.5s', duration: '4.0s' },
+    { top: '43%', left: '53%', size: 'w-1.5 h-1.5', tone: 'bg-[#FFFDF7]', glow: 'shadow-[0_0_9px_rgba(255,253,247,0.9)]', delay: '0.2s', duration: '3.5s' },
+    { top: '46%', left: '79%', size: 'w-1 h-1', tone: 'bg-[#F5D396]', glow: 'shadow-[0_0_8px_rgba(245,211,150,0.85)]', delay: '2.2s', duration: '3.3s' },
+  ];
+
+  const fourPointStars = [
+    { top: '12%', left: '39%', size: 11, color: '#FFFDF7', delay: '0.4s' },
+    { top: '10%', left: '72%', size: 13, color: '#F5D396', delay: '1.7s' },
+    { top: '24%', left: '52%', size: 10, color: '#FFFDF7', delay: '2.3s' },
+    { top: '22%', left: '91%', size: 12, color: '#FFFDF7', delay: '0.9s' },
+    { top: '36%', left: '33%', size: 10, color: '#F5D396', delay: '1.3s' },
+  ];
+
+  const showDay = isNightMode === undefined ? true : !isNightMode;
+  const showNight = isNightMode === undefined ? true : isNightMode;
+  const dayWrapperClass =
+    isNightMode === undefined ? 'block dark:hidden absolute inset-0' : 'block absolute inset-0';
+  const nightWrapperClass =
+    isNightMode === undefined ? 'hidden dark:block absolute inset-0' : 'block absolute inset-0';
+
+  return (
+    <div
+      className="pointer-events-none absolute inset-0 z-0 overflow-hidden select-none"
+      aria-hidden="true"
+    >
+      {/* ===================== DAY MODE HERO ATMOSPHERE ===================== */}
+      {showDay && (
+        <div className={dayWrapperClass}>
+          {/* Soft sunlit morning sky wash inside the hero card */}
+          <div
+            className="absolute inset-0"
+            style={{
+              background:
+                'linear-gradient(180deg, rgba(251,246,238,0.88) 0%, rgba(255,255,255,0.46) 52%, rgba(246,233,214,0.36) 100%)',
+            }}
+          />
+
+          {/* Broad, seamless, ultra-soft warm sunrise glow across the upper Liwa horizon */}
+          <div className="absolute inset-x-0 bottom-[72px] sm:bottom-[92px] lg:bottom-[104px] flex justify-center">
+            <div
+              className="w-[520px] h-[280px] sm:w-[760px] sm:h-[340px] lg:w-[920px] lg:h-[380px] transition-transform duration-300 ease-out"
+              style={{
+                transform: `translate3d(${parallax.x * -10}px, ${parallax.y * -6}px, 0)`,
+              }}
+            >
+              <div
+                className="w-full h-full animate-sun-breathe"
+                style={{
+                  background:
+                    'radial-gradient(ellipse 68% 58% at 50% 64%, rgba(224,164,96,0.28) 0%, rgba(212,150,82,0.16) 30%, rgba(190,118,58,0.07) 54%, rgba(255,255,255,0) 76%)',
+                }}
+              />
+            </div>
+          </div>
+
+          {/* Layer 1 & 2: Distant & Mid-ground sunlit Liwa dunes */}
+          <svg
+            viewBox="0 0 1440 240"
+            preserveAspectRatio="none"
+            className="absolute bottom-0 -left-[3%] w-[106%] h-40 sm:h-48 lg:h-52 transition-transform duration-300 ease-out"
+            style={{
+              transform: `translate3d(${parallax.x * 5}px, ${parallax.y * 2}px, 0)`,
+            }}
+            fill="none"
+          >
+            <defs>
+              <linearGradient id={`${uid}-day-dune-1`} x1="0%" y1="0%" x2="0%" y2="100%">
+                <stop offset="0%" stopColor="#F1DEC4" stopOpacity="0.92" />
+                <stop offset="100%" stopColor="#E4C8A4" stopOpacity="0.95" />
+              </linearGradient>
+            </defs>
+            <path
+              d="M-40 132 C 180 58, 410 146, 680 84 C 940 26, 1190 122, 1480 64 V 240 H -40 Z"
+              fill={`url(#${uid}-day-dune-1)`}
+            />
+            <path
+              d="M-40 132 C 180 58, 410 146, 680 84 C 940 26, 1190 122, 1480 64"
+              stroke="#FFF7EA"
+              strokeOpacity="0.88"
+              strokeWidth="2"
+            />
+          </svg>
+
+          <svg
+            viewBox="0 0 1440 240"
+            preserveAspectRatio="none"
+            className="absolute bottom-0 -left-[3%] w-[106%] h-40 sm:h-48 lg:h-52 transition-transform duration-300 ease-out"
+            style={{
+              transform: `translate3d(${parallax.x * 10}px, ${parallax.y * 4}px, 0)`,
+            }}
+            fill="none"
+          >
+            <defs>
+              <linearGradient id={`${uid}-day-dune-2`} x1="0%" y1="0%" x2="0%" y2="100%">
+                <stop offset="0%" stopColor="#E6C9A2" stopOpacity="0.95" />
+                <stop offset="100%" stopColor="#D7B182" stopOpacity="0.98" />
+              </linearGradient>
+            </defs>
+            <path
+              d="M-40 162 C 230 98, 510 184, 810 122 C 1060 72, 1260 156, 1480 112 V 240 H -40 Z"
+              fill={`url(#${uid}-day-dune-2)`}
+            />
+            <path
+              d="M 810 122 C 858 156, 922 204, 986 240 H 1480 V 112 C 1260 156, 1060 72, 810 122 Z"
+              fill="#C79964"
+              fillOpacity="0.16"
+            />
+            <path
+              d="M-40 162 C 230 98, 510 184, 810 122 C 1060 72, 1260 156, 1480 112"
+              stroke="#FAF0E0"
+              strokeOpacity="0.82"
+              strokeWidth="1.8"
+            />
+          </svg>
+        </div>
+      )}
+
+      {/* ===================== NIGHT MODE HERO ATMOSPHERE ===================== */}
+      {showNight && (
+        <div className={nightWrapperClass}>
+          {/* Rich deep desert night sky gradient inside the hero card */}
+          <div
+            className="absolute inset-0"
+            style={{
+              background:
+                'linear-gradient(180deg, rgba(10,13,20,0.92) 0%, rgba(16,18,24,0.82) 55%, rgba(21,18,15,0.65) 100%)',
+            }}
+          />
+
+          {/* Crisp twinkling pinpoint stars */}
+          {heroStars.map((s, idx) => (
+            <span
+              key={idx}
+              className={`absolute rounded-full ${s.size} ${s.tone} ${s.glow} animate-twinkle`}
+              style={{
+                top: s.top,
+                left: s.left,
+                animationDelay: s.delay,
+                animationDuration: s.duration,
+              }}
+            />
+          ))}
+
+          {/* Crisp 4-point celestial star glints */}
+          {fourPointStars.map((st, idx) => (
+            <svg
+              key={`glint-${idx}`}
+              width={st.size}
+              height={st.size}
+              viewBox="0 0 24 24"
+              className="absolute animate-twinkle"
+              style={{
+                top: st.top,
+                left: st.left,
+                animationDelay: st.delay,
+                filter: `drop-shadow(0 0 5px ${st.color})`,
+              }}
+              fill="none"
+            >
+              <path
+                d="M12 1 L14.2 9.8 L23 12 L14.2 14.2 L12 23 L9.8 14.2 L1 12 L9.8 9.8 Z"
+                fill={st.color}
+              />
+            </svg>
+          ))}
+
+          {/* Brighter, crisp diagonal shooting stars inside the hero sky */}
+          <div
+            className="absolute top-[11%] right-[14%] w-28 sm:w-36 h-[2px] rounded-full bg-gradient-to-l from-transparent via-[#FFFDF7]/90 to-[#FFFDF7] shadow-[0_0_12px_rgba(255,253,247,0.9)] animate-shooting-star"
+            style={{ animationDelay: '0.2s', animationDuration: '5.8s' }}
+          >
+            <span className="absolute left-0 top-1/2 -translate-y-1/2 w-1.5 h-1.5 rounded-full bg-[#FFFDF7] shadow-[0_0_10px_2px_rgba(255,250,235,0.95)]" />
+          </div>
+          <div
+            className="absolute top-[22%] right-[34%] w-24 sm:w-32 h-[2px] rounded-full bg-gradient-to-l from-transparent via-[#F5D396]/90 to-[#FFFDF7] shadow-[0_0_12px_rgba(245,211,150,0.9)] animate-shooting-star"
+            style={{ animationDelay: '2.3s', animationDuration: '6.4s' }}
+          >
+            <span className="absolute left-0 top-1/2 -translate-y-1/2 w-1.5 h-1.5 rounded-full bg-[#FFFDF7] shadow-[0_0_10px_2px_rgba(245,211,150,0.95)]" />
+          </div>
+          <div
+            className="absolute top-[16%] right-[52%] w-24 sm:w-28 h-[1.5px] rounded-full bg-gradient-to-l from-transparent via-[#FFFDF7]/85 to-[#F5D396] shadow-[0_0_10px_rgba(255,253,247,0.85)] animate-shooting-star"
+            style={{ animationDelay: '4.4s', animationDuration: '6.1s' }}
+          >
+            <span className="absolute left-0 top-1/2 -translate-y-1/2 w-1 h-1 rounded-full bg-[#FFFDF7] shadow-[0_0_8px_2px_rgba(255,253,247,0.9)]" />
+          </div>
+
+          {/* Soft glowing moon behind the Liwa dune horizon */}
+          <div className="absolute right-[12%] sm:right-[18%] lg:right-auto lg:left-[47%] bottom-[102px] sm:bottom-[124px] lg:bottom-[136px] lg:-translate-x-1/2 translate-y-1/2">
+            <div
+              className="relative flex items-center justify-center transition-transform duration-300 ease-out"
+              style={{
+                transform: `translate3d(${parallax.x * -8}px, ${parallax.y * -5}px, 0)`,
+              }}
+            >
+              {/* Wide soft moonlight aura illuminating the night sky behind the dunes */}
+              <div
+                className="w-56 h-56 sm:w-72 sm:h-72 rounded-full animate-sun-breathe"
+                style={{
+                  background:
+                    'radial-gradient(circle, rgba(246,237,214,0.24) 0%, rgba(216,155,72,0.11) 38%, rgba(16,18,24,0) 72%)',
+                }}
+              />
+              {/* Glowing alabaster-pearl full moon orb */}
+              <div
+                className="absolute w-12 h-12 sm:w-14 sm:h-14 rounded-full"
+                style={{
+                  background:
+                    'radial-gradient(circle at 38% 34%, #FFFDF8 0%, #F4E9D2 58%, #D8C299 100%)',
+                  boxShadow:
+                    '0 0 26px 4px rgba(246,237,214,0.52), 0 0 54px 10px rgba(216,155,72,0.22)',
+                }}
+              />
+            </div>
+          </div>
+
+          {/* Layer 1 & 2: Distant & Mid-ground moonlit dark desert dunes */}
+          <svg
+            viewBox="0 0 1440 240"
+            preserveAspectRatio="none"
+            className="absolute bottom-0 -left-[3%] w-[106%] h-40 sm:h-48 lg:h-52 transition-transform duration-300 ease-out"
+            style={{
+              transform: `translate3d(${parallax.x * 5}px, ${parallax.y * 2}px, 0)`,
+            }}
+            fill="none"
+          >
+            <defs>
+              <linearGradient id={`${uid}-night-dune-1`} x1="0%" y1="0%" x2="0%" y2="100%">
+                <stop offset="0%" stopColor="#2A241E" stopOpacity="0.95" />
+                <stop offset="100%" stopColor="#1B1612" stopOpacity="0.98" />
+              </linearGradient>
+              <linearGradient id={`${uid}-night-rim-1`} x1="0%" y1="0%" x2="100%" y2="0%">
+                <stop offset="0%" stopColor="#D4A36A" stopOpacity="0.32" />
+                <stop offset="48%" stopColor="#FFF8EB" stopOpacity="0.65" />
+                <stop offset="100%" stopColor="#D4A36A" stopOpacity="0.35" />
+              </linearGradient>
+            </defs>
+            <path
+              d="M-40 132 C 180 58, 410 146, 680 84 C 940 26, 1190 122, 1480 64 V 240 H -40 Z"
+              fill={`url(#${uid}-night-dune-1)`}
+            />
+            <path
+              d="M-40 132 C 180 58, 410 146, 680 84 C 940 26, 1190 122, 1480 64"
+              stroke={`url(#${uid}-night-rim-1)`}
+              strokeWidth="1.8"
+            />
+          </svg>
+
+          <svg
+            viewBox="0 0 1440 240"
+            preserveAspectRatio="none"
+            className="absolute bottom-0 -left-[3%] w-[106%] h-40 sm:h-48 lg:h-52 transition-transform duration-300 ease-out"
+            style={{
+              transform: `translate3d(${parallax.x * 10}px, ${parallax.y * 4}px, 0)`,
+            }}
+            fill="none"
+          >
+            <defs>
+              <linearGradient id={`${uid}-night-dune-2`} x1="0%" y1="0%" x2="0%" y2="100%">
+                <stop offset="0%" stopColor="#211B16" stopOpacity="0.97" />
+                <stop offset="100%" stopColor="#14100D" stopOpacity="0.99" />
+              </linearGradient>
+              <linearGradient id={`${uid}-night-rim-2`} x1="0%" y1="0%" x2="100%" y2="0%">
+                <stop offset="0%" stopColor="#E6D6BC" stopOpacity="0.26" />
+                <stop offset="54%" stopColor="#F7ECD8" stopOpacity="0.58" />
+                <stop offset="100%" stopColor="#D4A36A" stopOpacity="0.28" />
+              </linearGradient>
+            </defs>
+            <path
+              d="M-40 162 C 230 98, 510 184, 810 122 C 1060 72, 1260 156, 1480 112 V 240 H -40 Z"
+              fill={`url(#${uid}-night-dune-2)`}
+            />
+            <path
+              d="M 810 122 C 858 156, 922 204, 986 240 H 1480 V 112 C 1260 156, 1060 72, 810 122 Z"
+              fill="#D4A36A"
+              fillOpacity="0.06"
+            />
+            <path
+              d="M-40 162 C 230 98, 510 184, 810 122 C 1060 72, 1260 156, 1480 112"
+              stroke={`url(#${uid}-night-rim-2)`}
+              strokeWidth="1.6"
+            />
+          </svg>
+        </div>
+      )}
+
+      {/* ===================== PERSISTENT 3D LOW-POLY DATE PALMS ===================== */}
+      <HeroLowPolyPalms night={resolvedNight} parallax={parallax} />
+
+      {/* ===================== LAYER 3 FOREGROUND SAND DUNE RIDGE ===================== */}
+      {showDay && (
+        <div className={dayWrapperClass}>
+          <svg
+            viewBox="0 0 1440 240"
+            preserveAspectRatio="none"
+            className="absolute bottom-0 -left-[3%] w-[106%] h-40 sm:h-48 lg:h-52 transition-transform duration-300 ease-out"
+            style={{
+              transform: `translate3d(${parallax.x * 16}px, ${parallax.y * 6}px, 0)`,
+            }}
+            fill="none"
+          >
+            <defs>
+              <linearGradient id={`${uid}-day-dune-3`} x1="0%" y1="0%" x2="0%" y2="100%">
+                <stop offset="0%" stopColor="#DBB78B" stopOpacity="0.96" />
+                <stop offset="100%" stopColor="#CCA06D" stopOpacity="0.98" />
+              </linearGradient>
+            </defs>
+            <path
+              d="M-40 198 C 210 162, 470 218, 760 182 C 1020 148, 1250 202, 1480 166 V 240 H -40 Z"
+              fill={`url(#${uid}-day-dune-3)`}
+            />
+            <path
+              d="M-40 198 C 210 162, 470 218, 760 182 C 1020 148, 1250 202, 1480 166"
+              stroke="#F6E8D5"
+              strokeOpacity="0.72"
+              strokeWidth="1.5"
+            />
+          </svg>
+        </div>
+      )}
+
+      {showNight && (
+        <div className={nightWrapperClass}>
+          <svg
+            viewBox="0 0 1440 240"
+            preserveAspectRatio="none"
+            className="absolute bottom-0 -left-[3%] w-[106%] h-40 sm:h-48 lg:h-52 transition-transform duration-300 ease-out"
+            style={{
+              transform: `translate3d(${parallax.x * 16}px, ${parallax.y * 6}px, 0)`,
+            }}
+            fill="none"
+          >
+            <defs>
+              <linearGradient id={`${uid}-night-dune-3`} x1="0%" y1="0%" x2="0%" y2="100%">
+                <stop offset="0%" stopColor="#171310" stopOpacity="0.98" />
+                <stop offset="100%" stopColor="#0E0B09" stopOpacity="1" />
+              </linearGradient>
+              <linearGradient id={`${uid}-night-rim-3`} x1="0%" y1="0%" x2="100%" y2="0%">
+                <stop offset="0%" stopColor="#D4A36A" stopOpacity="0.22" />
+                <stop offset="50%" stopColor="#F5EFE6" stopOpacity="0.45" />
+                <stop offset="100%" stopColor="#D4A36A" stopOpacity="0.24" />
+              </linearGradient>
+            </defs>
+            <path
+              d="M-40 198 C 210 162, 470 218, 760 182 C 1020 148, 1250 202, 1480 166 V 240 H -40 Z"
+              fill={`url(#${uid}-night-dune-3)`}
+            />
+            <path
+              d="M-40 198 C 210 162, 470 218, 760 182 C 1020 148, 1250 202, 1480 166"
+              stroke={`url(#${uid}-night-rim-3)`}
+              strokeWidth="1.5"
+            />
+          </svg>
+        </div>
+      )}
     </div>
   );
 };
