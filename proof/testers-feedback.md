@@ -4,7 +4,7 @@
 
 ---
 
-## ✿ Testing Overview
+## 𖦹࣭⭑ Testing Overview
 
 - **Testing Window:** December 11–15, 2026 (Remote testing on testers' own devices)
 - **Sample Size:** 8 form responses from 7 unique real testers (4 students, 1 university student in Dubai, 1 mother in Dubai, 1 financial manager in Dubai planning family outings, and 1 resident in Dubai)
@@ -14,12 +14,18 @@
 
 ---
 
-## ✿ Before vs. After Tester Feedback
+## 𖦹࣭⭑ Before vs. After Tester Feedback
 
-| Tester Feedback (Before) | What We Shipped (After) |
+| Tester Feedback from CSV (Before) | What We Actually Shipped (After) |
 | :--- | :--- |
-| Home/reset button was easy to miss and navigation needed to be clearer across devices. | Enlarged the top navbar across desktop and mobile so primary sections and home navigation stand out immediately. |
-| Switching between Arabic and English needed better visibility and clearer labeling. | Enlarged the EN/AR language toggle, added a globe icon next to it, and highlighted the active language. |
-| Visitors wanted deeper cultural context beyond the audio narration on craft pages. | Added an expanded **Read More** section on each craft discovery page explaining cultural symbolism. |
-| Testers suggested short post-discovery quizzes to test what they learned about each craft. | Added interactive **Quick Heritage Check** quizzes right after each craft discovery section. |
-| Users wanted a way to ask questions and engage directly with Youth Ambassadors around crafts. | Added a moderated **Youth Ambassador Q&A** flow on each craft page where questions go to moderator review and ambassadors reply. |
+| **"The home button some people won't know where do they press so they will quit"** / **"The reset home button"** & layout navigation clarity (Rows 1, 2, 4) | Enlarged the top navbar across all devices so the home/visitor entry and primary navigation sections are immediately clear. |
+| **"Make the text bigger and the Arabic button clear"** & improving Arabic/English switching and instructions (Rows 1, 3, 4) | Enlarged the EN/AR language toggle button, placed a globe icon next to it, and highlighted the active language state. |
+| **"Add more interactive activities, such as short quizzes or challenges, to help users test what they have learned"** (Row 8) | Added an interactive **Quick Heritage Check** quiz after each craft discovery section. |
+| **"More opportunities to explore the stories behind each tradition"** beyond the initial summary (Row 8) | Added an expanded **Read More** section on each craft discovery page diving deeper into the cultural symbolism behind the craft. |
+
+---
+
+## ✿ Additional Milestone 3 Enhancements Shipped
+
+- **Moderated Youth Ambassador Q&A:** Added a craft-specific Q&A module where visitors submit questions for moderator review and Youth Ambassadors reply in the community Q&A.
+- **Firebase Sync & UI Cleanup:** Updated Firebase telemetry sync and resolved layout/navigation issues across devices.
