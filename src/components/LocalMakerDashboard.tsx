@@ -100,7 +100,7 @@ export const LocalMakerDashboard: React.FC<LocalMakerDashboardProps> = ({
       <ScrollReveal delayMs={60}>
         <section
           aria-label={lang === 'ar' ? 'مؤشرات نشاط منصة رمسة' : 'Ramsa platform activity metrics'}
-          className="grid grid-cols-1 sm:grid-cols-3 gap-4"
+          className="grid grid-cols-1 md:grid-cols-3 gap-4"
         >
           <div className="ramsa-card-tactile rounded-2xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] p-5">
             <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#57534E] dark:text-[#9BA8B5]">
@@ -122,20 +122,13 @@ export const LocalMakerDashboard: React.FC<LocalMakerDashboardProps> = ({
 
           <div className="ramsa-card-tactile rounded-2xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] p-5">
             <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#57534E] dark:text-[#9BA8B5]">
-              {copy.metricBusinesses}
+              {copy.metricRamsaYouth}
             </p>
             <p className="font-editorial text-3xl sm:text-4xl font-bold tabular-nums text-[#9C6631] dark:text-[#D4A36A] mt-2">
-              {verifiedBusinesses.length}
+              {dashboard.ramsaYouthCount ?? 0}
             </p>
           </div>
-        </section>
-      </ScrollReveal>
 
-      <ScrollReveal delayMs={90}>
-        <section
-          aria-label={lang === 'ar' ? 'مؤشرات التفاعل الفوري للحرف' : 'Live craft view and contact counters'}
-          className="grid grid-cols-1 sm:grid-cols-3 gap-4"
-        >
           <div className="ramsa-card-tactile rounded-2xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] p-5">
             <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#57534E] dark:text-[#9BA8B5]">
               {copy.metricCraftViews}
@@ -147,19 +140,19 @@ export const LocalMakerDashboard: React.FC<LocalMakerDashboardProps> = ({
 
           <div className="ramsa-card-tactile rounded-2xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] p-5">
             <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#57534E] dark:text-[#9BA8B5]">
-              {copy.metricContactClicks}
+              {copy.metricBusinesses}
             </p>
             <p className="font-editorial text-3xl sm:text-4xl font-bold tabular-nums text-[#1E4632] dark:text-[#7CD4A6] mt-2">
-              {dashboard.makerContactClicks ?? 0}
+              {verifiedBusinesses.length}
             </p>
           </div>
 
           <div className="ramsa-card-tactile rounded-2xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] p-5">
             <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#57534E] dark:text-[#9BA8B5]">
-              {copy.metricVisitClicks}
+              {copy.metricYouthTasksCompleted}
             </p>
             <p className="font-editorial text-3xl sm:text-4xl font-bold tabular-nums text-[#1E4632] dark:text-[#7CD4A6] mt-2">
-              {dashboard.routeVisitClicks ?? 0}
+              {dashboard.totalYouthTasksCompleted ?? 0}
             </p>
           </div>
         </section>
@@ -167,18 +160,13 @@ export const LocalMakerDashboard: React.FC<LocalMakerDashboardProps> = ({
 
       <ScrollReveal delayMs={60}>
         <section className="rounded-2xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] p-6 space-y-6">
-          <div className="flex flex-wrap items-end justify-between gap-2">
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#9C6631] dark:text-[#D4A36A]">
-                {copy.craftBreakdownOverline}
-              </p>
-              <h2 className="font-editorial text-2xl font-bold text-[#7A1C24] dark:text-[#E2858D] mt-1">
-                {copy.craftBreakdownTitle}
-              </h2>
-            </div>
-            <span className="text-xs text-[#57534E] dark:text-[#9BA8B5] tabular-nums">
-              {dashboard.totalBadgesEarned} {lang === 'ar' ? 'أوسمة مكتسبة' : 'badges earned'}
-            </span>
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#9C6631] dark:text-[#D4A36A]">
+              {copy.craftBreakdownOverline}
+            </p>
+            <h2 className="font-editorial text-2xl font-bold text-[#7A1C24] dark:text-[#E2858D] mt-1">
+              {copy.craftBreakdownTitle}
+            </h2>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-3.5">

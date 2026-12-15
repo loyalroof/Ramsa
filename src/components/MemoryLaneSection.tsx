@@ -39,6 +39,7 @@ import { PrivacyConsentCheckbox } from './PrivacyConsentCheckbox';
 import { PrivacyPolicyModal } from './PrivacyPolicyModal';
 import { CraftBadgeArtwork, DatePalmAccent, SaduTrimDivider } from './SaduTrimDivider';
 import { ScrollReveal } from './ScrollReveal';
+import { isNetworkOffline, useOnlineStatus } from '../hooks/useOnlineStatus';
 
 interface MemoryLaneSectionProps {
   lang: Lang;
@@ -162,7 +163,7 @@ function joinTranscriptParts(base: string, spoken: string): string {
 function formatMemoryDate(iso: string, lang: Lang): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) {
-    return lang === 'ar' ? 'حديثاً' : 'Recently';
+    return lang === 'ar' ? 'حديثًا' : 'Recently';
   }
   return date.toLocaleDateString(lang === 'ar' ? 'ar-AE' : 'en-US', {
     year: 'numeric',
@@ -178,6 +179,7 @@ export const MemoryLaneSection: React.FC<MemoryLaneSectionProps> = ({
   onBackToVisitor,
 }) => {
   const copy = UI_COPY[lang];
+  const isOnline = useOnlineStatus();
   const [liveMemories, setLiveMemories] = useState<HeritageMemory[] | null>(null);
   const [authorName, setAuthorName] = useState('');
   const [town, setTown] = useState<string>(UAE_EMIRATES[0].en);
@@ -211,13 +213,14 @@ export const MemoryLaneSection: React.FC<MemoryLaneSectionProps> = ({
   memoryTextRef.current = memoryText;
 
   useEffect(() => {
+    if (!isOnline || isNetworkOffline()) return;
     const unsubscribe = subscribeToApprovedMemories((items) => {
       setLiveMemories(items);
     });
     return () => {
       unsubscribe();
     };
-  }, []);
+  }, [isOnline]);
 
   useEffect(() => {
     if (!isListening) {
@@ -424,6 +427,15 @@ export const MemoryLaneSection: React.FC<MemoryLaneSectionProps> = ({
       return;
     }
 
+    if (isNetworkOffline() || !isOnline) {
+      setModerationWarning(
+        lang === 'ar'
+          ? 'أنت غير متصل بالإنترنت حاليًا. مسودتك ما زالت محفوظة أدناه — يرجى الاتصال بالإنترنت لإرسال الذكرى.'
+          : 'You are currently offline. Your draft remains safe below — please reconnect to publish your memory.'
+      );
+      return;
+    }
+
     setIsSubmitting(true);
     try {
       const res = await fetch('/api/moderate-memory', {
@@ -506,6 +518,10 @@ export const MemoryLaneSection: React.FC<MemoryLaneSectionProps> = ({
     const updated = markMemoryHearted(memory.id);
     setHeartedIds(updated);
 
+    if (isNetworkOffline() || !isOnline) {
+      return;
+    }
+
     setLiveHeartPendingIds((prev) => ({ ...prev, [memory.id]: true }));
     await incrementMemoryHeartInFirestore(memory.id);
     setLiveHeartPendingIds((prev) => {
@@ -519,6 +535,17 @@ export const MemoryLaneSection: React.FC<MemoryLaneSectionProps> = ({
     if (reportedIds.includes(memory.id) || reportingId === memory.id) return;
 
     onPlayClick();
+    if (isNetworkOffline() || !isOnline) {
+      setConfirmReportId(null);
+      setReportFeedbackById((prev) => ({
+        ...prev,
+        [memory.id]:
+          lang === 'ar'
+            ? 'أنت غير متصل بالإنترنت — يلزم الاتصال لإرسال البلاغ.'
+            : 'Offline — please reconnect to submit a report.',
+      }));
+      return;
+    }
     setReportingId(memory.id);
 
     const updatedReports = markMemoryReported(memory.id);
@@ -533,10 +560,10 @@ export const MemoryLaneSection: React.FC<MemoryLaneSectionProps> = ({
         ...prev,
         [memory.id]: result.hidden
           ? lang === 'ar'
-            ? 'تمت إزالة الذكرى تلقائياً لمراجعتها.'
+            ? 'تمت إزالة الذكرى تلقائيًا لمراجعتها.'
             : 'Memory hidden for community review.'
           : lang === 'ar'
-            ? 'شكراً لمساهمتك في الحفاظ على ممر الذكريات.'
+            ? 'شكرًا لمساهمتك في الحفاظ على ممر الذكريات.'
             : 'Reported — thank you for keeping Memory Lane respectful.',
       }));
     }
@@ -568,7 +595,7 @@ export const MemoryLaneSection: React.FC<MemoryLaneSectionProps> = ({
             </h1>
             <p className="text-sm sm:text-base text-[#57534E] dark:text-[#9BA8B5] leading-relaxed">
               {lang === 'ar'
-                ? 'شارك ذكرى طيبة عن حرفة الأجداد، أو سوق الظفرة الشعبي، أو مثلٍ إماراتي أصيل لا تريد له أن يُنسى. تُراجع كل مشاركة آلياً للحفاظ على فضاء عائلي محترم يليق بكبار السن والأطفال.'
+                ? 'شارك ذكرى طيبة عن حرفة الأجداد، أو سوق الظفرة الشعبي، أو مثلٍ إماراتي أصيل لا تريد له أن يُنسى. تُراجع كل مشاركة آليًا للحفاظ على فضاء عائلي محترم يليق بكبار السن والأطفال.'
                 : 'Preserve a family story about an ancestral craft, a traditional Al Dhafra souq visit, or an Emirati Ramsa saying worth passing down. Every entry passes an AI privacy & respect check.'}
             </p>
             <p className="text-xs font-semibold text-[#1E4632] dark:text-[#7CD4A6] pt-1 inline-flex items-center gap-1.5">
@@ -747,10 +774,10 @@ export const MemoryLaneSection: React.FC<MemoryLaneSectionProps> = ({
                       <span>
                         {dictationLang === 'ar-AE'
                           ? lang === 'ar'
-                            ? 'جاري الاستماع باللهجة/العربية...'
+                            ? 'جارٍ الاستماع باللهجة/العربية...'
                             : 'Listening in Arabic (ar-AE)...'
                           : lang === 'ar'
-                            ? 'جاري الاستماع بالإنجليزية...'
+                            ? 'جارٍ الاستماع بالإنجليزية...'
                             : 'Listening in English (en-US)...'}
                       </span>
                       {interimText && (
@@ -766,7 +793,7 @@ export const MemoryLaneSection: React.FC<MemoryLaneSectionProps> = ({
                           ? 'يمكنك التحدث بالميكروفون بالعربية أو الإنجليزية ثم تعديل النص قبل النشر'
                           : 'Speak hands-free in Arabic or English, then edit before sharing'
                         : lang === 'ar'
-                          ? 'الإملاء الصوتي يتطلب متصفحاً داعماً للميكروفون'
+                          ? 'الإملاء الصوتي يتطلب متصفحًا داعمًا للميكروفون'
                           : 'Voice dictation unavailable in this browser/preview'}
                     </span>
                   )}
@@ -904,7 +931,7 @@ export const MemoryLaneSection: React.FC<MemoryLaneSectionProps> = ({
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
             <p className="text-[11px] text-[#57534E] dark:text-[#9BA8B5]">
               {lang === 'ar'
-                ? 'يُراجع الذكاء الاصطناعي الاسم والذكرى معاً لضمان عدم نشر أسماء كاملة أو أرقام هواتف أو أي محتوى غير لائق.'
+                ? 'يُراجع الذكاء الاصطناعي الاسم والذكرى معًا لضمان عدم نشر أسماء كاملة أو أرقام هواتف أو أي محتوى غير لائق.'
                 : 'AI checks both your name/nickname and memory text to protect privacy and ensure family-safe respect.'}
             </p>
 
@@ -918,7 +945,7 @@ export const MemoryLaneSection: React.FC<MemoryLaneSectionProps> = ({
                   <Loader2 className="w-4 h-4 animate-spin shrink-0" />
                   <span>
                     {lang === 'ar'
-                      ? 'جاري مراجعة الاسم والذكرى...'
+                      ? 'جارٍ مراجعة الاسم والذكرى...'
                       : 'Reviewing Heritage Guidelines...'}
                   </span>
                 </>
@@ -966,7 +993,7 @@ export const MemoryLaneSection: React.FC<MemoryLaneSectionProps> = ({
           <div className="rounded-2xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] p-8 flex items-center justify-center gap-3 text-sm text-[#57534E] dark:text-[#9BA8B5]">
             <Loader2 className="w-4 h-4 animate-spin text-[#9C6631] dark:text-[#D4A36A]" />
             <span>
-              {lang === 'ar' ? 'جاري تحميل ذكريات المجتمع...' : 'Loading community memories...'}
+              {lang === 'ar' ? 'جارٍ تحميل ذكريات المجتمع...' : 'Loading community memories...'}
             </span>
           </div>
         ) : displayedMemories.length === 0 ? (
@@ -1127,7 +1154,7 @@ export const MemoryLaneSection: React.FC<MemoryLaneSectionProps> = ({
                             >
                               {reportingId === memory.id
                                 ? lang === 'ar'
-                                  ? 'جاري...'
+                                  ? 'جارٍ...'
                                   : 'Sending...'
                                 : lang === 'ar'
                                   ? 'نعم، أبلغ'

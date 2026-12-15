@@ -20,7 +20,13 @@ import {
   Store,
   X,
 } from 'lucide-react';
-import { AL_DHAFRA_TOWN_AR, BUSINESS_CATEGORY_AR, CRAFT_LIST, CRAFT_STORIES } from '../data/heritageData';
+import {
+  AL_DHAFRA_TOWN_AR,
+  BUSINESS_CATEGORY_AR,
+  CRAFT_HERITAGE_ENRICHMENT,
+  CRAFT_LIST,
+  CRAFT_STORIES,
+} from '../data/heritageData';
 import type { Lang } from '../i18n/translations';
 import type {
   BusinessCategory,
@@ -44,6 +50,7 @@ import { DatePalmAccent, SaduTrimDivider } from './SaduTrimDivider';
 import { ScrollReveal } from './ScrollReveal';
 import { FamilyBusinessesSection } from './FamilyBusinessesSection';
 import { isVerifiedFamilyBusiness } from '../utils/businessStatus';
+import { isNetworkOffline, useOnlineStatus } from '../hooks/useOnlineStatus';
 
 export type SouqFilterId = 'all' | 'dates' | 'textiles' | 'gear' | 'perfumery';
 
@@ -174,7 +181,6 @@ interface AlDhafraSouqViewProps {
   onNavigatePostBusiness: () => void;
   onNavigateKeepRamsa: () => void;
   onMakerProfileView?: (business: FamilyBusiness) => void;
-  onMakerContactClick?: (business: FamilyBusiness) => void;
   onPlayClick: () => void;
 }
 
@@ -195,10 +201,10 @@ export const AlDhafraSouqView: React.FC<AlDhafraSouqViewProps> = ({
   onNavigatePostBusiness,
   onNavigateKeepRamsa,
   onMakerProfileView,
-  onMakerContactClick,
   onPlayClick,
 }) => {
   const isAr = lang === 'ar';
+  const isOnline = useOnlineStatus();
   const [searchQuery, setSearchQuery] = useState('');
   const [activeFilter, setActiveFilter] = useState<SouqFilterId>('all');
   const [copiedBizId, setCopiedBizId] = useState<string | null>(null);
@@ -227,6 +233,7 @@ export const AlDhafraSouqView: React.FC<AlDhafraSouqViewProps> = ({
   const [flaggingReqId, setFlaggingReqId] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!isOnline || isNetworkOffline()) return;
     const unsubReqs = subscribeToYouthHelpRequests((items) => setYouthRequests(items));
     const unsubSubs = subscribeToYouthSubmissions((items) =>
       setApprovedYouthSubmissions(items.filter((sub) => sub.status === 'approved'))
@@ -235,13 +242,22 @@ export const AlDhafraSouqView: React.FC<AlDhafraSouqViewProps> = ({
       unsubReqs();
       unsubSubs();
     };
-  }, []);
+  }, [isOnline]);
 
   const handleCreateYouthRequest = async (e: React.FormEvent) => {
     e.preventDefault();
     onPlayClick();
     setReqError(null);
     setReqSuccess(null);
+
+    if (isNetworkOffline() || !isOnline) {
+      setReqError(
+        isAr
+          ? 'أنت غير متصل بالإنترنت حاليًا. يرجى الاتصال بالإنترنت لإرسال استفسارك إلى سفراء رمسة.'
+          : 'You are currently offline. Please reconnect to submit a question to Youth Ambassadors.'
+      );
+      return;
+    }
 
     const validation = validateStructuredYouthText(reqQuestionText, 240);
     if (!validation.ok) {
@@ -266,7 +282,7 @@ export const AlDhafraSouqView: React.FC<AlDhafraSouqViewProps> = ({
       if (!createdId) {
         setReqError(
           isAr
-            ? 'تعذر إرسال الطلب الآن. يرجى المحاولة مجدداً.'
+            ? 'تعذر إرسال الطلب الآن. يرجى المحاولة مجددًا.'
             : 'Unable to submit your request right now. Please try again.'
         );
         return;
@@ -286,9 +302,25 @@ export const AlDhafraSouqView: React.FC<AlDhafraSouqViewProps> = ({
 
   const handleFlagYouthRequest = async (requestId: string) => {
     onPlayClick();
+    if (isNetworkOffline() || !isOnline) {
+      setReqError(
+        isAr
+          ? 'أنت غير متصل بالإنترنت حاليًا. يلزم الاتصال للإبلاغ عن استفسار.'
+          : 'You are currently offline. Please reconnect to flag an inquiry.'
+      );
+      return;
+    }
     setFlaggingReqId(requestId);
     try {
-      await flagYouthRequestInFirestore(requestId);
+      const ok = await flagYouthRequestInFirestore(requestId);
+      if (!ok) {
+        setReqError(
+          isAr
+            ? 'تعذر إرسال البلاغ الآن. يرجى المحاولة لاحقًا.'
+            : 'Unable to submit report right now. Please try again.'
+        );
+        return;
+      }
       setYouthRequests((prev) =>
         prev.map((item) =>
           item.id === requestId ? { ...item, status: 'flagged', flagsCount: item.flagsCount + 1 } : item
@@ -311,6 +343,7 @@ export const AlDhafraSouqView: React.FC<AlDhafraSouqViewProps> = ({
   );
 
   useEffect(() => {
+    if (!isOnline || isNetworkOffline()) return;
     const itemsToTranslate: Array<{
       id: string;
       cacheKey: string;
@@ -448,7 +481,7 @@ export const AlDhafraSouqView: React.FC<AlDhafraSouqViewProps> = ({
       controller.abort();
       requestKeys.forEach((key) => inFlightTranslationKeysRef.current.delete(key));
     };
-  }, [lang, verifiedBusinesses, dynamicTranslations]);
+  }, [lang, verifiedBusinesses, dynamicTranslations, isOnline]);
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
 
@@ -625,7 +658,7 @@ export const AlDhafraSouqView: React.FC<AlDhafraSouqViewProps> = ({
                   ? 'نستعد لاستقبال أولى المشاريع المعتمدة في سوق الظفرة'
                   : 'Verified Al Dhafra Makers Coming Soon'
                 : isAr
-                  ? 'لا توجد مشاريع مطابقة لبحثك حالياً'
+                  ? 'لا توجد مشاريع مطابقة لبحثك حاليًا'
                   : 'No matching verified listings yet'}
             </h2>
             <p className="text-sm text-[#57534E] dark:text-[#9BA8B5] leading-relaxed">
@@ -663,7 +696,7 @@ export const AlDhafraSouqView: React.FC<AlDhafraSouqViewProps> = ({
               className="ramsa-btn-tactile min-h-[42px] px-5 py-2 rounded-xl bg-[#1E4632] dark:bg-[#266346] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 hover:opacity-95 whitespace-nowrap cursor-pointer"
             >
               <Store className="w-4 h-4 shrink-0" />
-              <span>{isAr ? 'أضف مشروعاً' : 'List a Business'}</span>
+              <span>{isAr ? 'أضف مشروعًا' : 'List a Business'}</span>
             </button>
 
             <button
@@ -869,7 +902,6 @@ export const AlDhafraSouqView: React.FC<AlDhafraSouqViewProps> = ({
                         onClick={(e) => {
                           e.stopPropagation();
                           onPlayClick();
-                          onMakerContactClick?.(biz);
                           setCopiedBizId(biz.id);
                           navigator.clipboard?.writeText(biz.contact).catch(() => {});
                           window.setTimeout(() => {
@@ -899,7 +931,6 @@ export const AlDhafraSouqView: React.FC<AlDhafraSouqViewProps> = ({
                           onClick={(e) => {
                             e.stopPropagation();
                             onPlayClick();
-                            onMakerContactClick?.(biz);
                           }}
                           className="ramsa-btn-tactile min-h-[40px] px-3.5 py-2 rounded-xl bg-[#1E4632] dark:bg-[#266346] text-white text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-95 whitespace-nowrap shrink-0"
                         >
@@ -944,7 +975,7 @@ export const AlDhafraSouqView: React.FC<AlDhafraSouqViewProps> = ({
                 </h2>
                 <p className="text-xs sm:text-sm text-[#57534E] dark:text-[#9BA8B5] max-w-2xl">
                   {isAr
-                    ? 'اختر أي حرفة أدناه لفتح قصتها وتفاصيلها داخل السوق وتوثيق استكشافك تلقائياً في شباب رمسة.'
+                    ? 'اختر أي حرفة أدناه لفتح قصتها وتفاصيلها داخل السوق وتوثيق استكشافك تلقائيًا في شباب رمسة.'
                     : 'Tap any traditional craft below to read its Al Dhafra heritage story and automatically log it as explored for Ramsa Youth.'}
                 </p>
               </div>
@@ -1062,6 +1093,13 @@ export const AlDhafraSouqView: React.FC<AlDhafraSouqViewProps> = ({
                   <p className="text-xs sm:text-sm leading-relaxed text-[#1C1917] dark:text-[#EDEAE4]">
                     {isAr ? story.storyParagraphsAr[0] : story.storyParagraphs[0]}
                   </p>
+                  {CRAFT_HERITAGE_ENRICHMENT[openedCraftId] && (
+                    <p className="text-xs leading-relaxed text-[#57534E] dark:text-[#9BA8B5] border-s-2 border-[#9C6631]/45 ps-3">
+                      {isAr
+                        ? CRAFT_HERITAGE_ENRICHMENT[openedCraftId].culturalContextAr
+                        : CRAFT_HERITAGE_ENRICHMENT[openedCraftId].culturalContextEn}
+                    </p>
+                  )}
                   <p className="text-xs leading-relaxed text-[#57534E] dark:text-[#9BA8B5]">
                     <span className="font-semibold text-[#1C1917] dark:text-[#EDEAE4]">
                       {isAr ? 'المواد التقليدية: ' : 'Materials: '}
@@ -1094,7 +1132,7 @@ export const AlDhafraSouqView: React.FC<AlDhafraSouqViewProps> = ({
                 </h2>
                 <p className="text-xs sm:text-sm text-[#57534E] dark:text-[#9BA8B5] max-w-2xl">
                   {isAr
-                    ? 'اختر تصنيف السؤال وأرسل استفساراً قصيراً حول الحرف أو التجوال في السوق ليجيبك سفراء شباب رمسة بعد المراجعة.'
+                    ? 'اختر تصنيف السؤال وأرسل استفسارًا قصيرًا حول الحرف أو التجوال في السوق ليجيبك سفراء شباب رمسة بعد المراجعة.'
                     : 'Choose a structured topic and ask a short question about crafts, maker traditions, or navigating the Souq.'}
                 </p>
               </div>
@@ -1195,7 +1233,7 @@ export const AlDhafraSouqView: React.FC<AlDhafraSouqViewProps> = ({
                 return (
                   <p className="text-xs text-[#57534E] dark:text-[#9BA8B5] pt-2 border-t border-[#E6E2DC] dark:border-[#24313F]">
                     {isAr
-                      ? 'لا توجد أسئلة معتمدة حالياً. أرسل سؤالك أعلاه ليراجعه المشرف ويعرضه لسفراء شباب رمسة!'
+                      ? 'لا توجد أسئلة معتمدة حاليًا. أرسل سؤالك أعلاه ليراجعه المشرف ويعرضه لسفراء شباب رمسة!'
                       : 'No approved visitor questions yet. Ask a question above for moderator review!'}
                   </p>
                 );

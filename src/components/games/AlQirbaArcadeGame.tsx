@@ -520,7 +520,7 @@ export const AlQirbaArcadeGame: React.FC<CraftGameProps> = ({
                         ? 'الخطوة ٢: اضغط نقاط الخياطة لتثبيت خيط الكتان المشمّع'
                         : 'Step 2: Tap the glowing stitch points along the seam'
                       : lang === 'ar'
-                        ? 'الخطوة ٣: اسكب ماء البئر حتى امتلاء القربة تماماً'
+                        ? 'الخطوة ٣: اسكب ماء البئر حتى امتلاء القربة تمامًا'
                         : 'Step 3: Pour cool well water until the Qirba is full!'}
                 </span>
               </div>
@@ -635,7 +635,7 @@ export const AlQirbaArcadeGame: React.FC<CraftGameProps> = ({
                       ? 'مبارك! أتقنت دباغة وتعبئة القرب الصحراوية'
                       : 'Master Qirba Tanner & Oasis Carrier!'
                     : lang === 'ar'
-                      ? 'انتهى الوقت! حاول مجدداً'
+                      ? 'انتهى الوقت! حاول مجددًا'
                       : "Time's Up!"}
                 </h4>
                 <p className="text-xs sm:text-sm text-[#57534E] dark:text-[#9BA8B5] mt-1">

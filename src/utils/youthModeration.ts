@@ -29,7 +29,7 @@ export function validateStructuredYouthText(
     return {
       ok: false,
       reasonEn: `Please write at least ${minLength} characters so visitors and ambassadors can understand clearly.`,
-      reasonAr: `يرجى كتابة ${minLength} حرفاً على الأقل ليتمكن الزوار والسفراء من الفهم بوضوح.`,
+      reasonAr: `يرجى كتابة ${minLength} حرفًا على الأقل ليتمكن الزوار والسفراء من الفهم بوضوح.`,
     };
   }
 
@@ -37,7 +37,7 @@ export function validateStructuredYouthText(
     return {
       ok: false,
       reasonEn: `Please keep your message under ${maxLength} characters.`,
-      reasonAr: `يرجى اختصار النص لأقل من ${maxLength} حرفاً.`,
+      reasonAr: `يرجى اختصار النص لأقل من ${maxLength} حرفًا.`,
     };
   }
 
@@ -53,7 +53,7 @@ export function validateStructuredYouthText(
       reasonEn:
         'External links, phone numbers, emails, and social handles are not permitted here for community safety.',
       reasonAr:
-        'الروابط الخارجية وأرقام الهواتف والبريد الإلكتروني وحسابات التواصل غير مسموح بها هنا حفاظاً على سلامة المجتمع.',
+        'الروابط الخارجية وأرقام الهواتف والبريد الإلكتروني وحسابات التواصل غير مسموح بها هنا حفاظًا على سلامة المجتمع.',
     };
   }
 

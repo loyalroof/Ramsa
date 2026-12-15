@@ -33,8 +33,6 @@ interface MyDhafraRouteViewProps {
   onToggleSaveBusiness?: (businessId: string, nextSaved: boolean) => void;
   onOpenCraft: (craftId: CraftId) => void;
   onToggleRoute: (destinationId: string, nextSaved: boolean) => void;
-  onRouteVisitClick?: (destinationId?: string) => void;
-  onMakerContactClick?: (business: FamilyBusiness) => void;
   onPlayClick: () => void;
   onBackToVisitor: () => void;
 }
@@ -63,8 +61,6 @@ export const MyDhafraRouteView: React.FC<MyDhafraRouteViewProps> = ({
   onToggleSaveBusiness,
   onOpenCraft,
   onToggleRoute,
-  onRouteVisitClick,
-  onMakerContactClick,
   onPlayClick,
   onBackToVisitor,
 }) => {
@@ -161,7 +157,6 @@ export const MyDhafraRouteView: React.FC<MyDhafraRouteViewProps> = ({
                 rel="noopener noreferrer"
                 onClick={() => {
                   onPlayClick();
-                  onRouteVisitClick?.('full-route');
                 }}
                 className="ramsa-btn-tactile min-h-[46px] px-5 py-2.5 rounded-xl bg-[#1E4632] dark:bg-[#266346] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 hover:opacity-95 flex-1 sm:flex-initial"
               >
@@ -275,7 +270,7 @@ export const MyDhafraRouteView: React.FC<MyDhafraRouteViewProps> = ({
         {unsavedCrafts.length > 0 && (
           <div ref={addMoreCraftsRef} className="pt-1 space-y-2.5">
             <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#57534E] dark:text-[#9BA8B5]">
-              {lang === 'ar' ? 'احفظ حرفاً أخرى من السوق التراثي' : 'Save More Traditional Souq Crafts'}
+              {lang === 'ar' ? 'احفظ حرفًا أخرى من السوق التراثي' : 'Save More Traditional Souq Crafts'}
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               {unsavedCrafts.map((craft) => (
@@ -404,7 +399,6 @@ export const MyDhafraRouteView: React.FC<MyDhafraRouteViewProps> = ({
                         rel="noopener noreferrer"
                         onClick={() => {
                           onPlayClick();
-                          onRouteVisitClick?.(stop.id);
                         }}
                         className="ramsa-btn-tactile min-h-[44px] px-4 py-2 rounded-xl bg-[#1E4632] dark:bg-[#266346] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 hover:opacity-95"
                       >
@@ -551,7 +545,6 @@ export const MyDhafraRouteView: React.FC<MyDhafraRouteViewProps> = ({
                       type="button"
                       onClick={() => {
                         onPlayClick();
-                        onMakerContactClick?.(biz);
                         setCopiedBizId(biz.id);
                         navigator.clipboard?.writeText(biz.contact).catch(() => {});
                         window.setTimeout(() => {

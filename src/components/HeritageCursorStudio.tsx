@@ -94,7 +94,7 @@ export const HeritageCursorStudio: React.FC<HeritageCursorStudioProps> = ({
             </div>
             <p className="text-[11px] text-[#57534E] dark:text-[#9BA8B5] tabular-nums">
               {lang === 'ar'
-                ? `متبقي ${remainingCount} أوسمة لفتح المؤشر التراثي`
+                ? `متبقٍ ${remainingCount} أوسمة لفتح المؤشر التراثي`
                 : `${remainingCount} ${remainingCount === 1 ? 'milestone' : 'milestones'} remaining to unlock`}
             </p>
           </div>
@@ -128,7 +128,7 @@ export const HeritageCursorStudio: React.FC<HeritageCursorStudioProps> = ({
             </h2>
             <p className="text-xs sm:text-sm text-[#57534E] dark:text-[#9BA8B5] leading-relaxed max-w-2xl">
               {lang === 'ar'
-                ? 'اختر رمزاً تراثياً إماراتياً ليصبح مؤشر الفأرة الخاص بك في جميع صفحات رمسة (مع حفظ اختيارك تلقائياً).'
+                ? 'اختر رمزًا تراثيًا إماراتيًا ليصبح مؤشر الفأرة الخاص بك في جميع صفحات رمسة (مع حفظ اختيارك تلقائيًا).'
                 : 'Personalize your website cursor across all Ramsa pages with minimalist Emirati craft designs. Your choice is saved automatically.'}
             </p>
           </div>

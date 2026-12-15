@@ -12,6 +12,7 @@ import type { Lang } from '../i18n/translations';
 import type { CraftId, IdentifyCraftResponse } from '../types';
 import { SaduTrimDivider } from './SaduTrimDivider';
 import { ScrollReveal } from './ScrollReveal';
+import { isNetworkOffline } from '../hooks/useOnlineStatus';
 
 interface CameraScannerModalProps {
   isOpen: boolean;
@@ -217,6 +218,16 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
   if (!isOpen) return null;
 
   const analyzeImageDataUrl = async (rawDataUrl: string, originalMime = 'image/jpeg') => {
+    if (isNetworkOffline()) {
+      setPreviewDataUrl(rawDataUrl);
+      setAnalyzing(false);
+      setScanError(
+        lang === 'ar'
+          ? 'أنت غير متصل بالإنترنت حاليًا. يتطلب الفحص الذكي اتصالًا بالإنترنت — يمكنك اختيار أي حرفة مباشرة من القائمة أدناه الآن.'
+          : 'You are currently offline. AI photo scanning requires an internet connection — you can choose any craft directly below right now.'
+      );
+      return;
+    }
     if (analyzeAbortRef.current) {
       analyzeAbortRef.current.abort();
     }
@@ -252,10 +263,10 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
         throw new Error(
           response.status === 413
             ? lang === 'ar'
-              ? 'الصورة كبيرة جداً. يرجى اختيار صورة أصغر أو الاقتراب أكثر.'
+              ? 'الصورة كبيرة جدًا. يرجى اختيار صورة أصغر أو الاقتراب أكثر.'
               : 'The photo is too large. Please try a closer crop or smaller image.'
             : lang === 'ar'
-              ? 'تعذرت معالجة الصورة حالياً. جرّب صورة أخرى أو اضغط على «رجوع».'
+              ? 'تعذرت معالجة الصورة حاليًا. جرّب صورة أخرى أو اضغط على «رجوع».'
               : 'The craft scanner service could not process that photo right now. Please try another photo or tap Back to continue.'
         );
       }
@@ -320,7 +331,7 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
     if (video.videoWidth === 0) {
       setScanError(
         lang === 'ar'
-          ? 'الكاميرا ما زالت تجهّز الصورة. انتظر لحظة ثم اضغط «التقاط» مجدداً أو ارفع صورة.'
+          ? 'الكاميرا ما زالت تجهّز الصورة. انتظر لحظة ثم اضغط «التقاط» مجددًا أو ارفع صورة.'
           : 'Camera feed is still warming up. Wait a moment and tap Capture again, or use Upload Craft Photo.'
       );
       return;
@@ -465,7 +476,7 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
                 <p className="text-xs sm:text-sm leading-relaxed text-[#EDEAE4]/90 max-w-md">
                   {cameraError ||
                     (lang === 'ar'
-                      ? 'جاري تجهيز عدسة الكاميرا...'
+                      ? 'جارٍ تجهيز عدسة الكاميرا...'
                       : 'Initializing camera viewfinder...')}
                 </p>
                 {cameraError && (
@@ -491,7 +502,7 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
                 <div className="w-8 h-8 rounded-full border-2 border-[#D4A36A] border-t-transparent animate-spin mb-3" />
                 <p className="text-sm font-medium text-[#EDEAE4]">
                   {lang === 'ar'
-                    ? 'جاري فحص تفاصيل الحرفة التراثية...'
+                    ? 'جارٍ فحص تفاصيل الحرفة التراثية...'
                     : 'Examining heritage craft details...'}
                 </p>
               </div>
@@ -590,7 +601,7 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
                 </p>
                 <h2 className="font-editorial text-lg sm:text-xl font-bold text-[#7A1C24] dark:text-[#E2858D]">
                   {lang === 'ar'
-                    ? 'افتح صفحة الحرفة ولعبتها فوراً'
+                    ? 'افتح صفحة الحرفة ولعبتها فورًا'
                     : 'Open Any Craft Story & Mini-Game'}
                 </h2>
               </div>

@@ -98,8 +98,8 @@ export const UI_COPY: Record<
     metricRoutes: string;
     metricBusinesses: string;
     metricCraftViews: string;
-    metricContactClicks: string;
-    metricVisitClicks: string;
+    metricRamsaYouth: string;
+    metricYouthTasksCompleted: string;
     craftBreakdownOverline: string;
     craftBreakdownTitle: string;
     savedStopsTitle: string;
@@ -213,8 +213,8 @@ export const UI_COPY: Record<
     metricRoutes: 'Saved Route Stops',
     metricBusinesses: 'Family Businesses',
     metricCraftViews: 'Traditional Craft Views',
-    metricContactClicks: 'Direct Contact Clicks',
-    metricVisitClicks: 'Map & Visit Clicks',
+    metricRamsaYouth: 'Ramsa Youth',
+    metricYouthTasksCompleted: 'Youth Tasks Completed',
     craftBreakdownOverline: 'CRAFT INTEREST BREAKDOWN',
     craftBreakdownTitle: 'Craft Views & Route Stops',
     savedStopsTitle: 'Saved Regional Route Stops',
@@ -243,7 +243,7 @@ export const UI_COPY: Record<
     removeCraftBtn: 'إزالة',
     listenStoryBtn: 'استمع لقصة الحرفي',
     pauseStoryBtn: 'إيقاف قصة الحرفي',
-    loadingVoiceBtn: 'جاري تحميل قصة الحرفي...',
+    loadingVoiceBtn: 'جارٍ تحميل قصة الحرفي...',
     myBadgesTab: 'أوسمة',
     myBadgesTabShort: 'أوسمة',
     youthTab: 'شباب رمسة',
@@ -252,7 +252,7 @@ export const UI_COPY: Record<
     dashboardTabShort: 'رؤى',
     myBadgesTitle: 'أوسمتي التراثية في الظفرة',
     myBadgesDesc:
-      'كل كنز من كنوز السوق التراثي الإماراتي الاثني عشر يمنحك وساماً خاصاً عند إتمام ورشته التفاعلية.',
+      'كل كنز من كنوز السوق التراثي الإماراتي الاثني عشر يمنحك وسامًا خاصًا عند إتمام ورشته التفاعلية.',
     headerKeepRamsa: 'واصل الرمسة',
     headerKeepRamsaShort: 'تواصل',
     headerPostFamilyBtn: 'أضف مشروع عائلتك',
@@ -273,7 +273,7 @@ export const UI_COPY: Record<
     heroTitle: 'لكل حرفة في الظفرة رمسة.',
     heroArabicTag: 'حكايات السدو والخوص والبرقع والمندوس من قلب الواحة',
     heroDesc:
-      'مرحباً بكم في منصة رمسة، بوابتكم لاستكشاف الحرف التراثية الأصيلة، ومزارع النخيل، ومسارات اللؤلؤ البحري، وورش الأسر المنتجة في واحة ليوا ومنطقة الظفرة.',
+      'مرحبًا بكم في منصة رمسة، بوابتكم لاستكشاف الحرف التراثية الأصيلة، ومزارع النخيل، ومسارات اللؤلؤ البحري، وورش الأسر المنتجة في واحة ليوا ومنطقة الظفرة.',
     scanBtn: 'امسح الحرفة أو المنتج',
     keepRamsaQuickBtn: 'واصل الرمسة وتواصل معنا',
     exploreCraftsLabel: 'تصفح جميع كنوز السوق التراثي الإماراتي الـ ١٢ وألعابها التفاعلية',
@@ -283,9 +283,9 @@ export const UI_COPY: Record<
     oasisWisdomTitle: 'من تراث نخيل واحة ليوا',
     tapPalmHint: 'اضغط على سعف النخيل لاكتشاف حكمة جديدة من الواحة',
     backToFestival: 'العودة إلى السوق التراثي',
-    switchTreasure: 'اكتشف كنزاً آخر من السوق التراثي',
+    switchTreasure: 'اكتشف كنزًا آخر من السوق التراثي',
     readyBoothOverline: '١٢ صفحة تراثية تفاعلية',
-    readyBoothTitle: 'اختر كنزاً إماراتياً أعلاه أو امسح المنتج',
+    readyBoothTitle: 'اختر كنزًا إماراتيًا أعلاه أو امسح المنتج',
     readyBoothDesc:
       'كل حرفة تفتح صفحتها الخاصة مع الراوي الصوتي ولعبتها التفاعلية الفريدة؛ من النسيج والدباغة والصقارة إلى مزج العطور وتطريق نحاس المندوس.',
     previewBtn: 'افتح صفحة نسيج السدو',
@@ -315,7 +315,7 @@ export const UI_COPY: Record<
     contactLabel: 'البريد الإلكتروني أو رقم الهاتف',
     interestsPrompt: 'ما الذي يهمك متابعته؟',
     submitConnect: 'واصل الرمسة',
-    submittingConnect: 'جاري الحفظ...',
+    submittingConnect: 'جارٍ الحفظ...',
     dashOverline: 'RAMSA LIVE ACTIVITY · نشاط منصة رمسة',
     dashTitle: 'رؤى رمسة',
     dashDesc:
@@ -326,8 +326,8 @@ export const UI_COPY: Record<
     metricRoutes: 'محطات المسار المحفوظة',
     metricBusinesses: 'مشاريع الأسر',
     metricCraftViews: 'مشاهدات الحرف التقليدية',
-    metricContactClicks: 'نقرات التواصل المباشر',
-    metricVisitClicks: 'نقرات زيارة المواقع والخرائط',
+    metricRamsaYouth: 'شباب رمسة',
+    metricYouthTasksCompleted: 'مهام الشباب المكتملة',
     craftBreakdownOverline: 'توزيع الاهتمام بالحرف',
     craftBreakdownTitle: 'مشاهدات الحرف والمسارات',
     savedStopsTitle: 'الوجهات المحفوظة في الظفرة',

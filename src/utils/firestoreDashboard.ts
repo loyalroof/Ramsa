@@ -137,8 +137,6 @@ export interface FirestoreDashboardCounters {
   craftScanCounts: Record<CraftId, number>;
   routeSaveCounts: Record<string, number>;
   makerProfileViews: number;
-  makerContactClicks: number;
-  routeVisitClicks: number;
   makerStats: Record<string, MakerInteractionStats>;
   milestoneUnlockCounts: MilestoneUnlockCounts;
   registeredAmbassadors?: number | null;
@@ -230,8 +228,6 @@ function parseSnapshotToCounters(
     const item = entry as Record<string, unknown>;
     makerStats[key] = {
       profileViews: getSafeCount(item.profileViews, 0),
-      contactClicks: getSafeCount(item.contactClicks, 0),
-      visitClicks: getSafeCount(item.visitClicks, 0),
     };
   }
 
@@ -247,8 +243,6 @@ function parseSnapshotToCounters(
     craftScanCounts,
     routeSaveCounts,
     makerProfileViews: getSafeCount(raw.makerProfileViews, 0),
-    makerContactClicks: getSafeCount(raw.makerContactClicks, 0),
-    routeVisitClicks: getSafeCount(raw.routeVisitClicks, 0),
     makerStats,
     milestoneUnlockCounts: {
       tier4: getSafeCount(raw.milestone4Unlocks, 0),
@@ -412,9 +406,16 @@ function parseMemoryDoc(id: string, raw: Record<string, unknown>): HeritageMemor
   };
 }
 
+function isBrowserOffline(): boolean {
+  return typeof navigator !== 'undefined' && navigator.onLine === false;
+}
+
 async function resolveApiKey(): Promise<string> {
   if (isValidApiKey(firebaseConfig.apiKey)) {
     return firebaseConfig.apiKey.trim();
+  }
+  if (isBrowserOffline()) {
+    return '';
   }
   try {
     const res = await fetch('/api/firebase-config', { cache: 'no-store' });
@@ -427,6 +428,7 @@ async function resolveApiKey(): Promise<string> {
 }
 
 async function getFirestoreClient(): Promise<Firestore | null> {
+  if (isBrowserOffline()) return null;
   if (firestoreInstance) return firestoreInstance;
   if (initPromise) return initPromise;
 
@@ -530,6 +532,7 @@ async function cleanupPreResetScanDocs(db: Firestore, resetAtMs: number): Promis
 }
 
 async function ensureDashboardDocSeeded(db: Firestore): Promise<void> {
+  if (isBrowserOffline()) return;
   if (seedPromise) return seedPromise;
 
   seedPromise = (async () => {
@@ -547,8 +550,6 @@ async function ensureDashboardDocSeeded(db: Firestore): Promise<void> {
             craftScanCounts: ZERO_CRAFT_SCAN_COUNTS,
             routeSaveCounts: ZERO_ROUTE_SAVE_COUNTS,
             makerProfileViews: 0,
-            makerContactClicks: 0,
-            routeVisitClicks: 0,
             milestone4Unlocks: 0,
             milestone8Unlocks: 0,
             milestone12Unlocks: 0,
@@ -631,8 +632,6 @@ export async function fetchDashboardCountersFromServer(): Promise<FirestoreDashb
         craftScanCounts: { ...ZERO_CRAFT_SCAN_COUNTS },
         routeSaveCounts: { ...ZERO_ROUTE_SAVE_COUNTS },
         makerProfileViews: 0,
-        makerContactClicks: 0,
-        routeVisitClicks: 0,
         makerStats: {},
         milestoneUnlockCounts: {
           tier4: 0,
@@ -652,8 +651,6 @@ export async function fetchDashboardCountersFromServer(): Promise<FirestoreDashb
       craftScanCounts: { ...ZERO_CRAFT_SCAN_COUNTS },
       routeSaveCounts: { ...ZERO_ROUTE_SAVE_COUNTS },
       makerProfileViews: 0,
-      makerContactClicks: 0,
-      routeVisitClicks: 0,
       makerStats: {},
       milestoneUnlockCounts: {
         tier4: 0,
@@ -713,8 +710,6 @@ export function subscribeToDashboardCounters(
               craftScanCounts: { ...ZERO_CRAFT_SCAN_COUNTS },
               routeSaveCounts: { ...ZERO_ROUTE_SAVE_COUNTS },
               makerProfileViews: 0,
-              makerContactClicks: 0,
-              routeVisitClicks: 0,
               makerStats: {},
               milestoneUnlockCounts: {
                 tier4: 0,
@@ -1140,35 +1135,6 @@ export async function incrementMakerProfileViewInFirestore(
   }
 }
 
-export async function incrementMakerContactClickInFirestore(
-  makerNameOrId: string
-): Promise<void> {
-  try {
-    const db = await getFirestoreClient();
-    if (!db) return;
-    await ensureDashboardDocSeeded(db);
-
-    const docRef = doc(db, DASHBOARD_COLLECTION, DASHBOARD_DOC_ID);
-    const makerKey = normalizeMakerStatKey(makerNameOrId);
-
-    await setDoc(
-      docRef,
-      {
-        makerContactClicks: increment(1),
-        makerStats: {
-          [makerKey]: {
-            contactClicks: increment(1),
-          },
-        },
-        updatedAt: serverTimestamp(),
-      },
-      { merge: true }
-    );
-  } catch (err) {
-    console.warn('Firestore maker contact click increment skipped; local state kept:', err);
-  }
-}
-
 export async function updateRouteSaveCountInFirestore(
   destinationId: string,
   saved: boolean
@@ -1207,8 +1173,6 @@ export async function updateRouteSaveCountInFirestore(
             craftScanCounts: ZERO_CRAFT_SCAN_COUNTS,
             routeSaveCounts: nextRouteCounts,
             makerProfileViews: 0,
-            makerContactClicks: 0,
-            routeVisitClicks: 0,
             milestone4Unlocks: 0,
             milestone8Unlocks: 0,
             milestone12Unlocks: 0,
@@ -1276,39 +1240,6 @@ export async function updateCraftBookmarkInFirestore(
     );
   } catch (err) {
     console.warn('Firestore craft bookmark write skipped; local state kept:', err);
-  }
-}
-
-export async function incrementRouteVisitClickInFirestore(
-  makerNameOrId?: string
-): Promise<void> {
-  try {
-    const db = await getFirestoreClient();
-    if (!db) return;
-    await ensureDashboardDocSeeded(db);
-
-    const docRef = doc(db, DASHBOARD_COLLECTION, DASHBOARD_DOC_ID);
-    const makerKey = makerNameOrId ? normalizeMakerStatKey(makerNameOrId) : null;
-
-    await setDoc(
-      docRef,
-      {
-        routeVisitClicks: increment(1),
-        ...(makerKey
-          ? {
-              makerStats: {
-                [makerKey]: {
-                  visitClicks: increment(1),
-                },
-              },
-            }
-          : {}),
-        updatedAt: serverTimestamp(),
-      },
-      { merge: true }
-    );
-  } catch (err) {
-    console.warn('Firestore visit click increment skipped; local state kept:', err);
   }
 }
 
@@ -1408,8 +1339,33 @@ export function mergeFirestoreCountersIntoDashboard(
   base: DashboardState,
   counters: FirestoreDashboardCounters | null,
   liveScans: ScanLog[] | null = null,
-  liveCertificates: CertificateRecipient[] | null = null
+  liveCertificates: CertificateRecipient[] | null = null,
+  youthStats?: {
+    ramsaYouthCount?: number | null;
+    totalTasksCompleted?: number | null;
+    totalVolunteeringHours?: number | null;
+  }
 ): DashboardState {
+  const resolvedYouthCount =
+    typeof youthStats?.ramsaYouthCount === 'number' && Number.isFinite(youthStats.ramsaYouthCount)
+      ? Math.max(0, Math.floor(youthStats.ramsaYouthCount))
+      : typeof counters?.registeredAmbassadors === 'number' &&
+          Number.isFinite(counters.registeredAmbassadors)
+        ? Math.max(0, Math.floor(counters.registeredAmbassadors))
+        : Math.max(0, Math.floor(base.ramsaYouthCount ?? 0));
+
+  const resolvedYouthTasksCompleted =
+    typeof youthStats?.totalTasksCompleted === 'number' &&
+    Number.isFinite(youthStats.totalTasksCompleted)
+      ? Math.max(0, Math.floor(youthStats.totalTasksCompleted))
+      : Math.max(0, Math.floor(base.totalYouthTasksCompleted ?? 0));
+
+  const resolvedVolunteeringHours =
+    typeof youthStats?.totalVolunteeringHours === 'number' &&
+    Number.isFinite(youthStats.totalVolunteeringHours)
+      ? Math.max(0, Math.floor(youthStats.totalVolunteeringHours))
+      : Math.max(0, Math.floor(base.totalVolunteeringHours ?? 0));
+
   return {
     ...base,
     ...(counters
@@ -1427,8 +1383,6 @@ export function mergeFirestoreCountersIntoDashboard(
             ...counters.routeSaveCounts,
           },
           makerProfileViews: counters.makerProfileViews,
-          makerContactClicks: counters.makerContactClicks,
-          routeVisitClicks: counters.routeVisitClicks,
           milestoneUnlockCounts: counters.milestoneUnlockCounts,
           makerStats: {
             ...(base.makerStats || {}),
@@ -1436,6 +1390,9 @@ export function mergeFirestoreCountersIntoDashboard(
           },
         }
       : {}),
+    ramsaYouthCount: resolvedYouthCount,
+    totalYouthTasksCompleted: resolvedYouthTasksCompleted,
+    totalVolunteeringHours: resolvedVolunteeringHours,
     ...(liveScans !== null ? { recentScans: liveScans } : {}),
     ...(liveCertificates !== null ? { certificateRecipients: liveCertificates } : {}),
   };
@@ -1824,8 +1781,6 @@ export async function createYouthAmbassadorInFirestore(payload: {
           craftScanCounts: ZERO_CRAFT_SCAN_COUNTS,
           routeSaveCounts: ZERO_ROUTE_SAVE_COUNTS,
           makerProfileViews: 0,
-          makerContactClicks: 0,
-          routeVisitClicks: 0,
           milestone4Unlocks: 0,
           milestone8Unlocks: 0,
           milestone12Unlocks: 0,
@@ -1917,6 +1872,9 @@ export async function deleteYouthAmbassadorInFirestore(payload: {
   };
 
   try {
+    if (isBrowserOffline()) {
+      return { ok: false, reason: 'unavailable' };
+    }
     const db = await getFirestoreClient();
     if (!db) {
       if (!matchesLocalIdentity()) {
@@ -2124,8 +2082,6 @@ export async function deleteYouthAmbassadorInFirestore(payload: {
             craftScanCounts: ZERO_CRAFT_SCAN_COUNTS,
             routeSaveCounts: ZERO_ROUTE_SAVE_COUNTS,
             makerProfileViews: 0,
-            makerContactClicks: 0,
-            routeVisitClicks: 0,
             milestone4Unlocks: 0,
             milestone8Unlocks: 0,
             milestone12Unlocks: 0,
@@ -2368,30 +2324,60 @@ export function subscribeToYouthLeaderboard(
   };
 }
 
+export interface YouthPlatformStats {
+  activeCount: number;
+  totalTasksCompleted: number;
+  totalVolunteeringHours: number;
+}
+
+function summarizeActiveYouthDocs(
+  docs: Array<{ id: string; data: () => unknown }>
+): YouthPlatformStats {
+  let activeCount = 0;
+  let totalTasksCompleted = 0;
+  let totalVolunteeringHours = 0;
+  for (const d of docs) {
+    const parsed = parseYouthAmbassadorDoc(d.id, d.data() as Record<string, unknown>, false);
+    if (!parsed) continue;
+    activeCount += 1;
+    totalTasksCompleted += getSafeCount(parsed.tasksCompleted, 0);
+    totalVolunteeringHours += getSafeCount(parsed.volunteeringHours, 0);
+  }
+  return {
+    activeCount: Math.max(0, activeCount),
+    totalTasksCompleted: Math.max(0, totalTasksCompleted),
+    totalVolunteeringHours: Math.max(0, totalVolunteeringHours),
+  };
+}
+
 async function countActiveYouthAmbassadorsFromServer(db: Firestore): Promise<number> {
   const snapshot = await getDocsFromServer(
     query(collection(db, YOUTH_AMBASSADORS_COLLECTION), limit(500))
   );
-  return snapshot.docs.reduce((count, d) => {
-    const parsed = parseYouthAmbassadorDoc(d.id, d.data() as Record<string, unknown>, false);
-    return parsed ? count + 1 : count;
-  }, 0);
+  return summarizeActiveYouthDocs(snapshot.docs).activeCount;
 }
 
-export async function fetchActiveYouthAmbassadorsCountFromServer(): Promise<number | null> {
+export async function fetchActiveYouthStatsFromServer(): Promise<YouthPlatformStats | null> {
   try {
     const db = await getFirestoreClient();
     if (!db) return null;
-    const count = await countActiveYouthAmbassadorsFromServer(db);
-    return Math.max(0, count);
+    const q = query(collection(db, YOUTH_AMBASSADORS_COLLECTION), limit(500));
+    const snapshot = await getDocsFromServer(q).catch(() => getDocs(q));
+    return summarizeActiveYouthDocs(snapshot.docs);
   } catch (err) {
-    console.warn('Unable to fetch active Youth Ambassadors count from server:', err);
+    console.warn('Unable to fetch active Youth Ambassadors stats from server:', err);
     return null;
   }
 }
 
-export function subscribeToActiveYouthAmbassadorsCount(
-  onUpdate: (count: number) => void
+export async function fetchActiveYouthAmbassadorsCountFromServer(): Promise<number | null> {
+  const stats = await fetchActiveYouthStatsFromServer();
+  return stats ? stats.activeCount : null;
+}
+
+export function subscribeToActiveYouthStats(
+  onUpdate: (stats: YouthPlatformStats) => void,
+  onError?: (err: unknown) => void
 ): () => void {
   let cancelled = false;
   let unsubscribeSnapshot: (() => void) | null = null;
@@ -2406,22 +2392,16 @@ export function subscribeToActiveYouthAmbassadorsCount(
         q,
         (snapshot) => {
           if (cancelled) return;
-          const activeCount = snapshot.docs.reduce((count, d) => {
-            const parsed = parseYouthAmbassadorDoc(
-              d.id,
-              d.data() as Record<string, unknown>,
-              false
-            );
-            return parsed ? count + 1 : count;
-          }, 0);
-          onUpdate(Math.max(0, activeCount));
+          onUpdate(summarizeActiveYouthDocs(snapshot.docs));
         },
         (err) => {
-          console.warn('Firestore active Youth Ambassadors count listener paused:', err);
+          console.warn('Firestore active Youth Ambassadors stats listener paused:', err);
+          if (!cancelled) onError?.(err);
         }
       );
     } catch (err) {
-      console.warn('Unable to subscribe to active Youth Ambassadors count:', err);
+      console.warn('Unable to subscribe to active Youth Ambassadors stats:', err);
+      if (!cancelled) onError?.(err);
     }
   };
 
@@ -2434,6 +2414,14 @@ export function subscribeToActiveYouthAmbassadorsCount(
       unsubscribeSnapshot = null;
     }
   };
+}
+
+export function subscribeToActiveYouthAmbassadorsCount(
+  onUpdate: (count: number) => void
+): () => void {
+  return subscribeToActiveYouthStats((stats) => {
+    onUpdate(stats.activeCount);
+  });
 }
 
 function parseYouthHelpRequestDoc(
@@ -3550,6 +3538,9 @@ export async function deleteMakerFromFirestore(
   }
 
   try {
+    if (isBrowserOffline()) {
+      return { ok: false, deletedFromFirestore: false, errorCode: 'offline' };
+    }
     const db = await getFirestoreClient();
     if (!db) {
       return { ok: true, deletedFromFirestore: false };
@@ -3908,8 +3899,6 @@ export async function terminateYouthAmbassadorByModeratorInFirestore(payload: {
             craftScanCounts: ZERO_CRAFT_SCAN_COUNTS,
             routeSaveCounts: ZERO_ROUTE_SAVE_COUNTS,
             makerProfileViews: 0,
-            makerContactClicks: 0,
-            routeVisitClicks: 0,
             milestone4Unlocks: 0,
             milestone8Unlocks: 0,
             milestone12Unlocks: 0,

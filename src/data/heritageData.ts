@@ -54,7 +54,7 @@ export const PALM_LORE: { titleEn: string; titleAr: string; bodyEn: string; body
     bodyEn:
       'Every spring in Liwa, families climb the palm crown to pollinate female blossoms by hand so summer Khalas and Dabbas clusters ripen evenly in the warm desert breeze.',
     bodyAr:
-      'في كل ربيع بليوا، يعتني أهالي المزارع بتلقيح النخيل يدوياً لتنضج عذوق الخلاص والدباس في نسيم الصيف الدافئ.',
+      'في كل ربيع بليوا، يعتني أهالي المزارع بتلقيح النخيل يدويًا لتنضج عذوق الخلاص والدباس في نسيم الصيف الدافئ.',
   },
   {
     titleEn: 'Arish — Living Palm Architecture',
@@ -75,6 +75,7 @@ export const PALM_LORE: { titleEn: string; titleAr: string; bodyEn: string; body
 ];
 
 export { CRAFT_STORIES, CRAFT_LIST } from './craftStoriesData';
+export { CRAFT_HERITAGE_ENRICHMENT } from './craftHeritageEnrichment';
 
 export const REGIONAL_DESTINATIONS: RegionalDestination[] = [
   {
@@ -91,7 +92,7 @@ export const REGIONAL_DESTINATIONS: RegionalDestination[] = [
     description:
       'Explore a traditional mudbrick desert fort featuring 10 interactive English and Arabic galleries on Al Dhafra’s history, sunlit courtyard arches, and panoramic upper watchtower views.',
     descriptionAr:
-      'استكشف حصناً صحراوياً تقليدياً من الطين يضم ١٠ معارض تفاعلية بالعربية والإنجليزية حول تاريخ الظفرة، مع عقود الساحة المظلّلة وإطلالات أبراج المراقبة.',
+      'استكشف حصنًا صحراويًا تقليديًا من الطين يضم ١٠ معارض تفاعلية بالعربية والإنجليزية حول تاريخ الظفرة، مع عقود الساحة المظلّلة وإطلالات أبراج المراقبة.',
     familyHighlight: '10 interactive bilingual galleries, sunlit courtyard arches & upper watchtower views',
     familyHighlightAr: '١٠ معارض تفاعلية ثنائية اللغة، عقود الساحة وإطلالات برج المراقبة',
     imageUrl: '/src/assets/images/dest_fort_empty_1796657380113.jpg',
@@ -159,7 +160,7 @@ export const REGIONAL_DESTINATIONS: RegionalDestination[] = [
     descriptionAr:
       'تأمّل قمم الكثبان الرملية الذهبية الممتدة في تل مرعب بالربع الخالي؛ مشهد صحراوي خالص يجمع بين النزهات العائلية الهادئة وتأمل النجوم في السماء الصافية.',
     familyHighlight: 'Untouched golden dune ridges, tranquil desert vistas & dark-sky stargazing',
-    familyHighlightAr: 'كثبان ذهبية صافية، إطلالات صحراوية هادئة وتأمل النجوم ليلاً',
+    familyHighlightAr: 'كثبان ذهبية صافية، إطلالات صحراوية هادئة وتأمل النجوم ليلًا',
     imageUrl: '/src/assets/images/dest_moreeb_empty_1796657382916.jpg',
     mapX: 465,
     mapY: 326,

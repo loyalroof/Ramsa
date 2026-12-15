@@ -56,6 +56,36 @@ export interface CraftStory {
   audioUrl?: string;
 }
 
+export interface CraftHeritageTerm {
+  termEn: string;
+  termAr: string;
+  meaningEn: string;
+  meaningAr: string;
+}
+
+export interface CraftQuizQuestion {
+  id: string;
+  questionEn: string;
+  questionAr: string;
+  options: {
+    id: string;
+    labelEn: string;
+    labelAr: string;
+  }[];
+  correctOptionId: string;
+  explanationEn: string;
+  explanationAr: string;
+}
+
+export interface CraftHeritageEnrichment {
+  contextTitleEn: string;
+  contextTitleAr: string;
+  culturalContextEn: string;
+  culturalContextAr: string;
+  keyTerms: CraftHeritageTerm[];
+  quiz: CraftQuizQuestion[];
+}
+
 export interface RegionalDestination {
   id: string;
   title: string;
@@ -176,8 +206,6 @@ export interface CraftBadgeMeta {
 
 export interface MakerInteractionStats {
   profileViews: number;
-  contactClicks: number;
-  visitClicks: number;
 }
 
 export type MilestoneTier = 4 | 8 | 12;
@@ -220,9 +248,10 @@ export interface DashboardState {
   familyBusinesses: FamilyBusiness[];
   dismissedBusinessKeys?: string[];
   makerProfileViews?: number;
-  makerContactClicks?: number;
-  routeVisitClicks?: number;
   makerStats?: Record<string, MakerInteractionStats>;
+  ramsaYouthCount?: number;
+  totalYouthTasksCompleted?: number;
+  totalVolunteeringHours?: number;
   milestoneUnlockCounts?: MilestoneUnlockCounts;
   certificateRecipients?: CertificateRecipient[];
 }

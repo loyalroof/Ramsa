@@ -21,8 +21,6 @@ interface KeepRamsaGoingFormProps {
   verifiedMakers?: FamilyBusiness[];
   hideTeamEmailCard?: boolean;
   onPlayClick: () => void;
-  onMakerContactClick?: (maker: FamilyBusiness) => void;
-  onWhatsappExternalOpen?: (maker: FamilyBusiness) => void;
   onSignupSubmit: (
     payload: {
       name: string;
@@ -78,8 +76,6 @@ export const KeepRamsaGoingForm: React.FC<KeepRamsaGoingFormProps> = ({
   verifiedMakers = [],
   hideTeamEmailCard = true,
   onPlayClick,
-  onMakerContactClick,
-  onWhatsappExternalOpen,
   onSignupSubmit,
 }) => {
   const copy = UI_COPY[lang];
@@ -196,7 +192,6 @@ export const KeepRamsaGoingForm: React.FC<KeepRamsaGoingFormProps> = ({
   const handleMakerConnectClick = () => {
     if (!selectedMaker) return;
     onPlayClick();
-    onMakerContactClick?.(selectedMaker);
     if (whatsappDigits) {
       setWhatsappPreviewOpen(true);
       setCopiedMsg(false);
@@ -380,7 +375,7 @@ export const KeepRamsaGoingForm: React.FC<KeepRamsaGoingFormProps> = ({
                 className="block text-xs font-semibold uppercase tracking-wider text-[#57534E] dark:text-[#9BA8B5]"
               >
                 {lang === 'ar'
-                  ? 'اختر مشروعاً معتمداً للتواصل المباشر:'
+                  ? 'اختر مشروعًا معتمدًا للتواصل المباشر:'
                   : 'Select Verified Maker to Connect:'}
               </label>
               <select
@@ -399,7 +394,7 @@ export const KeepRamsaGoingForm: React.FC<KeepRamsaGoingFormProps> = ({
                 {prioritizedMakers.length === 0 ? (
                   <option value="">
                     {lang === 'ar'
-                      ? 'لا يوجد حرفيون معتمدون حالياً'
+                      ? 'لا يوجد حرفيون معتمدون حاليًا'
                       : 'No verified makers available yet'}
                   </option>
                 ) : (
@@ -501,7 +496,6 @@ export const KeepRamsaGoingForm: React.FC<KeepRamsaGoingFormProps> = ({
                         rel="noopener noreferrer"
                         onClick={() => {
                           onPlayClick();
-                          onWhatsappExternalOpen?.(selectedMaker);
                         }}
                         className="min-h-[42px] px-4 py-2 rounded-xl bg-[#1E4632] dark:bg-[#266346] text-white text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-95"
                       >

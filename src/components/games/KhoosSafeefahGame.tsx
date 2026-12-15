@@ -286,7 +286,7 @@ export const KhoosSafeefahGame: React.FC<CraftGameProps> = ({
               : phase === 'weave'
                 ? !stripThreaded
                   ? lang === 'ar'
-                    ? `الصف ${activeTierIdx + 1}/٤: اسحب مكوك «${activeTier.stripAr}» أفقياً عبر أعمدة الخوص الخمسة.`
+                    ? `الصف ${activeTierIdx + 1}/٤: اسحب مكوك «${activeTier.stripAr}» أفقيًا عبر أعمدة الخوص الخمسة.`
                     : `Tier ${activeTierIdx + 1}/4: Drag the ${activeTier.stripEn} shuttle horizontally across all 5 warp ribs.`
                   : !patternMatched
                     ? lang === 'ar'

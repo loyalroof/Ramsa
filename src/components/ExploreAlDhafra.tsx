@@ -25,7 +25,6 @@ interface ExploreAlDhafraProps {
   onPlayClick: () => void;
   onOpenRouteTab?: () => void;
   onOpenSouqTab?: () => void;
-  onRouteVisitClick?: (destinationId?: string) => void;
 }
 
 type MapViewMode = 'trail' | 'google';
@@ -66,7 +65,6 @@ export const ExploreAlDhafra: React.FC<ExploreAlDhafraProps> = ({
   onPlayClick,
   onOpenRouteTab,
   onOpenSouqTab,
-  onRouteVisitClick,
 }) => {
   const copy = UI_COPY[lang];
   const [routeDrawerOpen, setRouteDrawerOpen] = useState(false);
@@ -902,7 +900,6 @@ export const ExploreAlDhafra: React.FC<ExploreAlDhafraProps> = ({
                   rel="noopener noreferrer"
                   onClick={() => {
                     onPlayClick();
-                    onRouteVisitClick?.(activeDest.id);
                   }}
                   className="text-xs font-semibold text-[#1E4632] dark:text-[#7CD4A6] hover:underline inline-flex items-center gap-1"
                 >
@@ -1091,7 +1088,6 @@ export const ExploreAlDhafra: React.FC<ExploreAlDhafraProps> = ({
                           rel="noopener noreferrer"
                           onClick={() => {
                             onPlayClick();
-                            onRouteVisitClick?.(dest.id);
                           }}
                           className="ramsa-btn-tactile min-h-[40px] px-3 py-2 rounded-xl border border-[#E6E2DC] dark:border-[#24313F] bg-[#FAF9F6] dark:bg-[#0B1117] text-xs font-semibold text-[#1C1917] dark:text-[#EDEAE4] hover:border-[#9C6631] dark:hover:border-[#D4A36A] inline-flex items-center justify-center gap-1.5"
                         >
@@ -1170,7 +1166,6 @@ export const ExploreAlDhafra: React.FC<ExploreAlDhafraProps> = ({
               rel="noopener noreferrer"
               onClick={() => {
                 onPlayClick();
-                onRouteVisitClick?.('full-route');
               }}
               className="ramsa-btn-tactile min-h-[44px] px-4 py-2 rounded-xl bg-[#1E4632] dark:bg-[#266346] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 hover:opacity-95 shrink-0"
             >
@@ -1203,7 +1198,6 @@ export const ExploreAlDhafra: React.FC<ExploreAlDhafraProps> = ({
                     rel="noopener noreferrer"
                     onClick={() => {
                       onPlayClick();
-                      onRouteVisitClick?.(stop.id);
                     }}
                     className="text-xs font-semibold text-[#1E4632] dark:text-[#7CD4A6] hover:underline inline-flex items-center gap-1"
                   >

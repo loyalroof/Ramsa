@@ -525,7 +525,7 @@ export const AlBurqaStudioGame: React.FC<CraftGameProps> = ({
                   : 'Press and trace smoothly along all 4 tailoring seams (brow arch, both eye openings, and winged lower hem).'
                 : stage === 'burnish'
                   ? lang === 'ar'
-                    ? 'افرك سطح البرقع ذهاباً وإياباً بصدفة المحار حتى يكتمل الصقل المعدني البرونزي في المناطق الست.'
+                    ? 'افرك سطح البرقع ذهابًا وإيابًا بصدفة المحار حتى يكتمل الصقل المعدني البرونزي في المناطق الست.'
                     : 'Rub the smooth cowrie shell back and forth across all 6 indigo zones until every section gleams with bronze-indigo luster.'
                   : lang === 'ar'
                     ? 'اكتمل البرقع الإماراتي المصقول ببريق النيلة الأصيل!'
@@ -1033,7 +1033,7 @@ export const AlBurqaStudioGame: React.FC<CraftGameProps> = ({
                 </g>
                 <text x="210" y="198" textAnchor="middle" fontSize="10.5" fontWeight="600" className="fill-[#57534E] dark:fill-[#9BA8B5]">
                   {lang === 'ar'
-                    ? 'اضغط وحرّك صدفة المحار ذهاباً وإياباً فوق جميع أجزاء البرقع'
+                    ? 'اضغط وحرّك صدفة المحار ذهابًا وإيابًا فوق جميع أجزاء البرقع'
                     : 'Press and rub the cowrie shell back & forth across all 6 indigo sections'}
                 </text>
               </g>

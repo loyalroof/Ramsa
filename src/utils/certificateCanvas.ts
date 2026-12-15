@@ -484,7 +484,7 @@ export async function renderCulturalCertificateCanvas(
   ctx.font = '600 17px "Plus Jakarta Sans", "Noto Sans Arabic", sans-serif';
   ctx.fillText(
     isAr
-      ? 'تُمنح هذه الشهادة تقديراً لـ'
+      ? 'تُمنح هذه الشهادة تقديرًا لـ'
       : 'PRESENTED IN RECOGNITION OF CULTURAL EXPLORATION TO',
     centerX,
     padY + 202

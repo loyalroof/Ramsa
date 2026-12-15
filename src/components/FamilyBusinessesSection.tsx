@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, Clock, Copy, Eye, MapPin, PhoneCall, Plus, ShieldCheck, Store, X } from 'lucide-react';
+import { Check, Clock, Copy, Eye, MapPin, Plus, ShieldCheck, Store, X } from 'lucide-react';
 import {
   AL_DHAFRA_TOWNS,
   AL_DHAFRA_TOWN_AR,
@@ -23,6 +23,7 @@ import { renderTextWithLtrPhones } from '../utils/formatPhoneBidi';
 import { isVerifiedFamilyBusiness } from '../utils/businessStatus';
 import { normalizeMakerStatKey } from '../utils/firestoreDashboard';
 import type { CachedBusinessSubmission } from '../utils/localProgress';
+import { isNetworkOffline, useOnlineStatus } from '../hooks/useOnlineStatus';
 
 interface FamilyBusinessesSectionProps {
   lang?: Lang;
@@ -48,7 +49,6 @@ interface FamilyBusinessesSectionProps {
   showStats?: boolean;
   makerStats?: Record<string, MakerInteractionStats>;
   onMakerProfileView?: (business: FamilyBusiness) => void;
-  onMakerContactClick?: (business: FamilyBusiness) => void;
 }
 
 interface DynamicMakerTranslation {
@@ -78,8 +78,8 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
   showStats = false,
   makerStats,
   onMakerProfileView,
-  onMakerContactClick,
 }) => {
+  const isOnline = useOnlineStatus();
   const [selectedCategory, setSelectedCategory] = useState<'All' | BusinessCategory>('All');
   const [formOpen, setFormOpen] = useState(defaultFormOpen);
   const [copiedBizId, setCopiedBizId] = useState<string | null>(null);
@@ -119,7 +119,7 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
   );
 
   useEffect(() => {
-    if (hideDirectory) return;
+    if (hideDirectory || !isOnline || isNetworkOffline()) return;
     const itemsToTranslate: Array<{
       id: string;
       cacheKey: string;
@@ -257,7 +257,7 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
       controller.abort();
       requestKeys.forEach((key) => inFlightTranslationKeysRef.current.delete(key));
     };
-  }, [lang, verifiedBusinesses, dynamicTranslations, hideDirectory]);
+  }, [lang, verifiedBusinesses, dynamicTranslations, hideDirectory, isOnline]);
 
   const filteredBusinesses =
     selectedCategory === 'All'
@@ -287,6 +287,15 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
       return;
     }
 
+    if (isNetworkOffline() || !isOnline) {
+      setErrorMsg(
+        lang === 'ar'
+          ? 'أنت غير متصل بالإنترنت حاليًا. يرجى الاتصال بالإنترنت لإرسال نشاط الأسرة للمراجعة.'
+          : 'You are currently offline. Please reconnect to submit your family business for verification.'
+      );
+      return;
+    }
+
     setSubmitting(true);
     try {
       const submittedName = businessName.trim();
@@ -311,7 +320,7 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
       setCopiedSubmissionId(false);
       setSuccessMsg(
         lang === 'ar'
-          ? `شكراً لكم — تم إرسال طلب «${submittedName}» وهو الآن بانتظار المراجعة والتحقق قبل ظهوره في دليل سوق الظفرة.`
+          ? `شكرًا لكم — تم إرسال طلب «${submittedName}» وهو الآن بانتظار المراجعة والتحقق قبل ظهوره في دليل سوق الظفرة.`
           : `Thank you — your application for «${submittedName}» is now pending review and verification before appearing in the public Al Dhafra Souq directory.`
       );
       setBusinessName('');
@@ -326,7 +335,7 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
         err instanceof Error
           ? err.message
           : lang === 'ar'
-            ? 'تعذّر نشر مشروع الأسرة حالياً.'
+            ? 'تعذّر نشر مشروع الأسرة حاليًا.'
             : 'Unable to post your family business.'
       );
     } finally {
@@ -524,7 +533,7 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
                 htmlFor="biz-contact"
                 className="block text-xs font-semibold uppercase tracking-wider text-[#57534E] dark:text-[#9BA8B5] mb-1.5"
               >
-                {lang === 'ar' ? 'الهاتف أو واتساب أو انستغرام' : 'Phone, WhatsApp, or Website'}
+                {lang === 'ar' ? 'الهاتف أو واتساب أو إنستغرام' : 'Phone, WhatsApp, or Website'}
               </label>
               <input
                 id="biz-contact"
@@ -636,7 +645,7 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
               <span>
                 {submitting
                   ? lang === 'ar'
-                    ? 'جاري النشر...'
+                    ? 'جارٍ النشر...'
                     : 'Publishing...'
                   : lang === 'ar'
                     ? 'نشر بصمة الأسرة'
@@ -716,7 +725,7 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
                 ? 'لا توجد مشاريع أسرية معتمدة منشورة حتى الآن.'
                 : 'No verified Al Dhafra family businesses listed yet.'
               : lang === 'ar'
-                ? 'لا توجد مشاريع معتمدة ضمن هذا التخصص حالياً.'
+                ? 'لا توجد مشاريع معتمدة ضمن هذا التخصص حاليًا.'
                 : 'No verified makers match this craft category yet.'}
           </p>
           <p className="text-xs sm:text-sm text-[#57534E] dark:text-[#9BA8B5] max-w-lg mx-auto">
@@ -845,13 +854,6 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
                           {lang === 'ar' ? 'المشاهدات:' : 'Views:'} {stats?.profileViews ?? 0}
                         </span>
                       </span>
-                      <span aria-hidden="true">·</span>
-                      <span className="inline-flex items-center gap-1">
-                        <PhoneCall className="w-3 h-3 text-[#1E4632] dark:text-[#7CD4A6] shrink-0" />
-                        <span>
-                          {lang === 'ar' ? 'التواصل:' : 'Contacts:'} {stats?.contactClicks ?? 0}
-                        </span>
-                      </span>
                     </div>
                   )}
                 </div>
@@ -900,7 +902,6 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
                   onClick={(e) => {
                     e.stopPropagation();
                     onPlayClick();
-                    onMakerContactClick?.(biz);
                     setCopiedBizId(biz.id);
                     navigator.clipboard?.writeText(biz.contact).catch(() => {});
                   }}

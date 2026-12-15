@@ -249,7 +249,7 @@ export function useCraftNarration({
         setIsLoading(false);
         setAudioError(
           langRef.current === 'ar'
-            ? 'تعذّر تحميل ملف الصوت الخاص بهذه الحرفة حالياً.'
+            ? 'تعذّر تحميل ملف الصوت الخاص بهذه الحرفة حاليًا.'
             : 'Maker story audio file could not be loaded.'
         );
       };

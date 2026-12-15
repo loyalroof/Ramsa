@@ -67,7 +67,7 @@ const AlSaduComplexGame: React.FC<CraftMiniGamesProps> = ({
     if (shuttleBeatNeeded) {
       setGuidanceMsg(
         lang === 'ar'
-          ? 'اضغط أولاً على «شدّ المنسج» لتثبيت خيوط الصف الأول قبل الانتقال للصف الثاني.'
+          ? 'اضغط أولًا على «شدّ المنسج» لتثبيت خيوط الصف الأول قبل الانتقال للصف الثاني.'
           : 'Tap "Beat the Loom Reed" first to tighten Band 1 before weaving Band 2!'
       );
       return;
@@ -129,7 +129,7 @@ const AlSaduComplexGame: React.FC<CraftMiniGamesProps> = ({
           <p className="text-sm text-[#57534E] dark:text-[#9BA8B5] mt-1">
             {freeWeaveMode
               ? lang === 'ar'
-                ? 'وضع النسج الحر: صمّم شريطاً من ٦ خيوط بألوانك المفضلة.'
+                ? 'وضع النسج الحر: صمّم شريطًا من ٦ خيوط بألوانك المفضلة.'
                 : 'Free-Weave Studio: tap any 6 wool strands to design your own double-band Al-Sadu textile.'
               : lang === 'ar'
                 ? 'انسج الصف الأول (٣ خيوط)، ثم اضغط «شدّ المنسج» وأكمل الصف الثاني (٣ خيوط) لإتمام نقشة الشجرة والضرس.'

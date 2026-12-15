@@ -81,6 +81,7 @@ import {
 import { validateStructuredYouthText } from '../utils/youthModeration';
 import { ScrollReveal } from './ScrollReveal';
 import { DatePalmAccent, SaduTrimDivider } from './SaduTrimDivider';
+import { isNetworkOffline, useOnlineStatus } from '../hooks/useOnlineStatus';
 
 interface RamsaYouthSectionProps {
   lang: Lang;
@@ -407,6 +408,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
   onBackToVisitor,
 }) => {
   const isAr = lang === 'ar';
+  const isOnline = useOnlineStatus();
   const [leaderboard, setLeaderboard] = useState<YouthAmbassador[]>([]);
   const [leaderboardLoaded, setLeaderboardLoaded] = useState(false);
 
@@ -498,6 +500,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
 
   // Real-time leaderboard, registered counter, Souq help requests, and submissions listeners
   useEffect(() => {
+    if (!isOnline || isNetworkOffline()) return;
     const unsubLeaderboard = subscribeToYouthLeaderboard((items) => {
       setLeaderboard(items);
       setLeaderboardLoaded(true);
@@ -519,13 +522,17 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
       unsubRequests();
       unsubSubmissions();
     };
-  }, []);
+  }, [isOnline]);
 
   // Auto-restore saved Ambassador session from localStorage
   useEffect(() => {
     let active = true;
     const saved = loadYouthAmbassadorSession();
     if (!saved) {
+      setSessionRestoring(false);
+      return;
+    }
+    if (!isOnline || isNetworkOffline()) {
       setSessionRestoring(false);
       return;
     }
@@ -546,7 +553,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
     return () => {
       active = false;
     };
-  }, []);
+  }, [isOnline]);
 
   // Keep signed-in ambassador synced with real-time leaderboard snapshot (by newest updatedAt)
   const liveSignedInAmbassador = useMemo(() => {
@@ -586,6 +593,9 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
       setCertificateRequests([]);
       return;
     }
+    if (!isOnline || isNetworkOffline()) {
+      return;
+    }
     const unsubRedemptions = subscribeToYouthRedemptions(
       liveSignedInAmbassador.ambassadorId,
       (items) => setRedemptions(items)
@@ -598,7 +608,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
       unsubRedemptions();
       unsubCertificates();
     };
-  }, [liveSignedInAmbassador?.ambassadorId]);
+  }, [liveSignedInAmbassador?.ambassadorId, isOnline]);
 
   // Restore single-attempt weekly verification quiz lock for the signed-in ambassador
   useEffect(() => {
@@ -664,12 +674,12 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
       {
         craft: CRAFT_STORIES['al-sadu'],
         questionEn: `According to Ramsa's Souq catalog, where do Al-Sadu ground-loom weavers gather natural dye and wool materials in ${CRAFT_STORIES['al-sadu'].oasisOrigin}?`,
-        questionAr: `وفقاً لدليل سوق رمسة في ${CRAFT_STORIES['al-sadu'].oasisOriginAr}، ما هي المواد الطبيعية الأساسية في نسيج السدو؟`,
+        questionAr: `وفقًا لدليل سوق رمسة في ${CRAFT_STORIES['al-sadu'].oasisOriginAr}، ما هي المواد الطبيعية الأساسية في نسيج السدو؟`,
         options: [
           {
             id: 'correct',
             en: 'Hand-spun desert sheep wool, camel hair, pomegranate rind & henna dyes',
-            ar: 'صوف الغنم المغزول يدوياً، وبر الإبل، وأصباغ الرمان والحناء الطبيعية',
+            ar: 'صوف الغنم المغزول يدويًا، وبر الإبل، وأصباغ الرمان والحناء الطبيعية',
           },
           {
             id: 'opt-b',
@@ -741,7 +751,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
         statementEn:
           'Heritage Fact-Check: "During spring Tadbeer in Al Dhafra, Liwa palm farmers hand-pollinate female blossoms so summer Khalas and Dabbas clusters ripen evenly."',
         statementAr:
-          'مراجعة حقيقة تراثية: «خلال موسم التدبير في الظفرة، يلقّح مزارعو ليوا النخيل يدوياً في الربيع لتنضج عذوق الخلاص والدباس بالتساوي.»',
+          'مراجعة حقيقة تراثية: «خلال موسم التدبير في الظفرة، يلقّح مزارعو ليوا النخيل يدويًا في الربيع لتنضج عذوق الخلاص والدباس بالتساوي.»',
         options: [
           {
             id: 'correct',
@@ -771,7 +781,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
           {
             id: 'false-opt',
             en: 'Inaccurate — Brass Dallah pots are reserved strictly for boiling date dibs syrup',
-            ar: 'غير دقيق — الدلة النحاسية تُستخدم حصراً لغلي دبس التمر فقط',
+            ar: 'غير دقيق — الدلة النحاسية تُستخدم حصرًا لغلي دبس التمر فقط',
           },
         ],
       },
@@ -861,7 +871,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanedEmail)) {
       setAuthError(
         isAr
-          ? 'يرجى إدخال بريد إلكتروني صحيح (يبقى خاصاً ولا يُنشر).'
+          ? 'يرجى إدخال بريد إلكتروني صحيح (يبقى خاصًا ولا يُنشر).'
           : 'Please enter a valid email address (kept private, never shown publicly).'
       );
       return;
@@ -871,6 +881,15 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
         isAr
           ? 'يرجى إدخال رمز سري مكوّن من ٤ أرقام بالضبط.'
           : 'Please enter a 4-digit numeric PIN.'
+      );
+      return;
+    }
+
+    if (isNetworkOffline() || !isOnline) {
+      setAuthError(
+        isAr
+          ? 'أنت غير متصل بالإنترنت حاليًا. يرجى الاتصال بالإنترنت لإنشاء ملف سفير شباب رمسة.'
+          : 'You are currently offline. Please reconnect to create your Youth Ambassador profile.'
       );
       return;
     }
@@ -892,7 +911,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
               ? 'يرجى التحقق من الاسم والبريد الإلكتروني والرمز السري.'
               : 'Please verify your name, email address, and 4-digit PIN.'
             : isAr
-              ? 'تعذر إنشاء الملف حالياً. تأكد من الاتصال بالإنترنت وحاول مجدداً.'
+              ? 'تعذر إنشاء الملف حاليًا. تأكد من الاتصال بالإنترنت وحاول مجددًا.'
               : 'Unable to create your Ambassador profile right now. Please check your connection and try again.'
         );
         return;
@@ -938,6 +957,15 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
       return;
     }
 
+    if (isNetworkOffline() || !isOnline) {
+      setAuthError(
+        isAr
+          ? 'أنت غير متصل بالإنترنت حاليًا. يرجى الاتصال بالإنترنت لتسجيل الدخول كسفير شباب رمسة.'
+          : 'You are currently offline. Please reconnect to sign in to your Youth Ambassador account.'
+      );
+      return;
+    }
+
     setSubmittingAuth(true);
     try {
       const result = await loginYouthAmbassadorInFirestore(normalizedId, cleanedPin);
@@ -957,7 +985,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
         } else {
           setAuthError(
             isAr
-              ? 'تعذر تسجيل الدخول حالياً. حاول مجدداً.'
+              ? 'تعذر تسجيل الدخول حاليًا. حاول مجددًا.'
               : 'Unable to sign in right now. Please try again.'
           );
         }
@@ -1025,6 +1053,15 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
       return;
     }
 
+    if (isNetworkOffline() || !isOnline) {
+      setDeleteAccountError(
+        isAr
+          ? 'أنت غير متصل بالإنترنت حاليًا. يلزم الاتصال بالإنترنت لحذف حساب السفير.'
+          : 'You are currently offline. Please reconnect to delete your Youth Ambassador account.'
+      );
+      return;
+    }
+
     setDeletingAccount(true);
     try {
       const targetId = liveSignedInAmbassador.ambassadorId;
@@ -1048,7 +1085,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
               ? 'معرف السفير / الاسم أو الرمز السري غير مطابق. لم يتم حذف الحساب.'
               : 'Ambassador ID / Display Name or 4-digit PIN did not match. Account was not deleted.'
             : isAr
-              ? 'تعذر حذف الحساب الآن. حاول مجدداً.'
+              ? 'تعذر حذف الحساب الآن. حاول مجددًا.'
               : 'Unable to delete your account right now. Please try again.'
         );
         return;
@@ -1082,7 +1119,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
       setRouteGuideSuccess(null);
       setDeletedNotice(
         isAr
-          ? 'تم حذف حساب السفير نهائياً وإزالته من لوحة الشرف وتسجيل الخروج بنجاح.'
+          ? 'تم حذف حساب السفير نهائيًا وإزالته من لوحة الشرف وتسجيل الخروج بنجاح.'
           : 'Your Youth Ambassador account, coin balance, and unredeemed progress have been permanently deleted and signed out.'
       );
       onPlayConfirm();
@@ -1091,7 +1128,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
       console.error('Unexpected error during Youth Ambassador account deletion:', msg, err);
       setDeleteAccountError(
         isAr
-          ? 'تعذر حذف الحساب الآن. حاول مجدداً.'
+          ? 'تعذر حذف الحساب الآن. حاول مجددًا.'
           : 'Unable to delete your account right now. Please try again.'
       );
     } finally {
@@ -1128,6 +1165,14 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
     if (!liveSignedInAmbassador || claimingCycleKey) return;
     onPlayClick();
     setTaskBannerMessage(null);
+    if (isNetworkOffline() || !isOnline) {
+      setTaskBannerMessage(
+        isAr
+          ? 'أنت غير متصل بالإنترنت حاليًا. يرجى الاتصال لحفظ عملات رمسة في حسابك.'
+          : 'You are currently offline. Please reconnect to claim Ramsa Coins.'
+      );
+      return;
+    }
     setClaimingCycleKey(cycleKey);
 
     try {
@@ -1147,7 +1192,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
         } else {
           setTaskBannerMessage(
             isAr
-              ? 'تعذر حفظ النقاط في قاعدة البيانات الآن. حاول مجدداً.'
+              ? 'تعذر حفظ النقاط في قاعدة البيانات الآن. حاول مجددًا.'
               : 'Unable to record Ramsa Coins right now. Please try again.'
           );
         }
@@ -1234,6 +1279,14 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
 
   const handleFlagVisitorRequest = async (requestId: string) => {
     onPlayClick();
+    if (isNetworkOffline() || !isOnline) {
+      setContributionError(
+        isAr
+          ? 'أنت غير متصل بالإنترنت حاليًا. يلزم الاتصال للإبلاغ عن الاستفسار.'
+          : 'You are currently offline. Please reconnect to flag a visitor question.'
+      );
+      return;
+    }
     setFlaggingRequestId(requestId);
     try {
       const ok = await flagYouthRequestInFirestore(requestId);
@@ -1273,6 +1326,15 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
       return;
     }
 
+    if (isNetworkOffline() || !isOnline) {
+      setContributionError(
+        isAr
+          ? 'أنت غير متصل بالإنترنت حاليًا. مسودتك محفوظة — يرجى الاتصال لإرسال مشاركتك.'
+          : 'You are currently offline. Your draft is preserved — please reconnect to submit.'
+      );
+      return;
+    }
+
     setSubmittingContribution(true);
     try {
       const res = await submitYouthContributionInFirestore({
@@ -1293,7 +1355,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
       if (!res.ok) {
         setContributionError(
           isAr
-            ? 'تعذر إرسال المشاركة الآن. يرجى المحاولة مجدداً.'
+            ? 'تعذر إرسال المشاركة الآن. يرجى المحاولة مجددًا.'
             : 'Unable to submit your heritage contribution right now. Please try again.'
         );
         return;
@@ -1324,7 +1386,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
 
     if (weeklyTipLimitReached) {
       const limitMsg = isAr
-        ? `وصلت للحد الأسبوعي (${MAX_WEEKLY_YOUTH_SUBMISSIONS}/${MAX_WEEKLY_YOUTH_SUBMISSIONS}) لنصائح المسار والتراث هذا الأسبوع (${weekKey}). يفتح مجدداً الأسبوع القادم.`
+        ? `وصلت للحد الأسبوعي (${MAX_WEEKLY_YOUTH_SUBMISSIONS}/${MAX_WEEKLY_YOUTH_SUBMISSIONS}) لنصائح المسار والتراث هذا الأسبوع (${weekKey}). يفتح مجددًا الأسبوع القادم.`
         : `Weekly limit reached (${MAX_WEEKLY_YOUTH_SUBMISSIONS}/${MAX_WEEKLY_YOUTH_SUBMISSIONS}) for Verified Tips this week (${weekKey}). Unlocks next week.`;
       setTipFormError(limitMsg);
       return;
@@ -1333,6 +1395,15 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
     const validation = validateStructuredYouthText(verifiedTipText, 240, 30);
     if (!validation.ok) {
       setTipFormError(isAr ? validation.reasonAr : validation.reasonEn);
+      return;
+    }
+
+    if (isNetworkOffline() || !isOnline) {
+      setTipFormError(
+        isAr
+          ? 'أنت غير متصل بالإنترنت حاليًا. يرجى الاتصال لإرسال النصيحة للمراجعة.'
+          : 'You are currently offline. Please reconnect to submit your verified tip for review.'
+      );
       return;
     }
 
@@ -1356,7 +1427,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
         } else {
           setTipFormError(
             isAr
-              ? 'تعذر إرسال المعلومة للمراجعة الآن. حاول مجدداً.'
+              ? 'تعذر إرسال المعلومة للمراجعة الآن. حاول مجددًا.'
               : 'Unable to submit this verified tip for review right now. Please try again.'
           );
         }
@@ -1391,6 +1462,15 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
       return;
     }
 
+    if (isNetworkOffline() || !isOnline) {
+      setRedemptionError(
+        isAr
+          ? 'أنت غير متصل بالإنترنت حاليًا. يلزم الاتصال لاستبدال ساعات التطوع.'
+          : 'You are currently offline. Please reconnect to redeem volunteering hours.'
+      );
+      return;
+    }
+
     setRedeemingOptionId('vol-1hr');
     try {
       const res = await redeemYouthVolunteeringHoursInFirestore({
@@ -1407,7 +1487,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
               ? 'رصيد عملات رمسة غير كافٍ.'
               : 'Insufficient Ramsa Coins balance.'
             : isAr
-              ? 'تعذر تسجيل استبدال ساعة التطوع الآن. حاول مجدداً.'
+              ? 'تعذر تسجيل استبدال ساعة التطوع الآن. حاول مجددًا.'
               : 'Unable to redeem volunteering hour right now. Please try again.'
         );
         return;
@@ -1439,6 +1519,15 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
       return;
     }
 
+    if (isNetworkOffline() || !isOnline) {
+      setRouteGuideError(
+        isAr
+          ? 'أنت غير متصل بالإنترنت حاليًا. يرجى الاتصال لإرسال إرشاد المسار للمراجعة.'
+          : 'You are currently offline. Please reconnect to submit your route guide for review.'
+      );
+      return;
+    }
+
     const stopMeta =
       REGIONAL_DESTINATIONS.find((d) => d.id === selectedGuideStopId) ?? REGIONAL_DESTINATIONS[0];
     setClaimingCycleKey(routeGuideCycleKey);
@@ -1459,7 +1548,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
       if (!res.ok) {
         setRouteGuideError(
           isAr
-            ? 'تعذر إرسال إرشاد المسار للمراجعة الآن. حاول مجدداً.'
+            ? 'تعذر إرسال إرشاد المسار للمراجعة الآن. حاول مجددًا.'
             : 'Unable to submit this visitor guide for review right now. Please try again.'
         );
         return;
@@ -1494,6 +1583,15 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
       return;
     }
 
+    if (isNetworkOffline() || !isOnline) {
+      setCertificateError(
+        isAr
+          ? 'أنت غير متصل بالإنترنت حاليًا. يرجى الاتصال لإرسال طلب شهادة التطوع.'
+          : 'You are currently offline. Please reconnect to request your volunteering certificate.'
+      );
+      return;
+    }
+
     setRequestingCertificate(true);
     try {
       const res = await requestYouthCertificateInFirestore({
@@ -1507,7 +1605,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
               ? `تحتاج إلى ${YOUTH_CERTIFICATE_MIN_HOURS} ساعات تطوع معتمدة على الأقل قبل طلب الشهادة.`
               : `At least ${YOUTH_CERTIFICATE_MIN_HOURS} Verified Volunteering Hours are required before requesting a certificate.`
             : isAr
-              ? 'تعذر إرسال طلب شهادة التطوع حالياً. حاول مجدداً.'
+              ? 'تعذر إرسال طلب شهادة التطوع حاليًا. حاول مجددًا.'
               : 'Unable to submit your volunteering certificate request right now. Please try again.'
         );
         return;
@@ -1634,7 +1732,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
         {sessionRestoring ? (
           <div className="rounded-2xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] p-6 sm:p-8 flex items-center justify-center gap-3 text-sm text-[#57534E] dark:text-[#CBD5E1]">
             <Loader2 className="w-5 h-5 animate-spin text-[#6e262c] dark:text-[#E2858D]" />
-            <span>{isAr ? 'جاري استعادة ملف السفير...' : 'Restoring your Ambassador pass...'}</span>
+            <span>{isAr ? 'جارٍ استعادة ملف السفير...' : 'Restoring your Ambassador pass...'}</span>
           </div>
         ) : !liveSignedInAmbassador ? (
           <div className="rounded-2xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] shadow-sm overflow-hidden">
@@ -1845,7 +1943,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                     <span>
                       {submittingAuth
                         ? isAr
-                          ? 'جاري إنشاء الملف...'
+                          ? 'جارٍ إنشاء الملف...'
                           : 'Creating Pass...'
                         : isAr
                           ? 'إنشاء ملف السفير'
@@ -1912,7 +2010,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                     <KeyRound className="w-3.5 h-3.5 text-[#9C6631] dark:text-[#D4A36A] shrink-0" />
                     <span>
                       {isAr
-                        ? 'يُحفظ دخولك محلياً على هذا الجهاز تلقائياً.'
+                        ? 'يُحفظ دخولك محليًا على هذا الجهاز تلقائيًا.'
                         : 'Your pass stays cached on this device so you remain signed in.'}
                     </span>
                   </p>
@@ -1929,7 +2027,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                     <span>
                       {submittingAuth
                         ? isAr
-                          ? 'جاري الدخول...'
+                          ? 'جارٍ الدخول...'
                           : 'Signing In...'
                         : isAr
                           ? 'تسجيل الدخول'
@@ -2068,7 +2166,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
               </div>
               {!liveSignedInAmbassador && (
                 <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-[#FAF9F6] dark:bg-[#0E151D] border border-[#E6E2DC] dark:border-[#2C3A4A] text-[#57534E] dark:text-[#9BA8B5]">
-                  {isAr ? 'أنشئ ملفاً للمطالبة بالعملات' : 'Sign in above to claim coins'}
+                  {isAr ? 'أنشئ ملفًا للمطالبة بالعملات' : 'Sign in above to claim coins'}
                 </span>
               )}
             </div>
@@ -2087,7 +2185,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                   <div className="min-w-0 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="px-2 py-0.5 rounded-full bg-[#6e262c]/12 text-[#6e262c] dark:bg-[#E2858D]/15 dark:text-[#F4A6AD] text-[10px] font-bold uppercase tracking-wider">
-                        {isAr ? 'تحدي أسبوعي' : 'Weekly Challenge'}
+                        {isAr ? 'تحدٍ أسبوعي' : 'Weekly Challenge'}
                       </span>
                       <span className="inline-flex items-center gap-1 text-xs font-bold text-[#9C6631] dark:text-[#D4A36A]">
                         <RamsaCoinEmblem className="w-4 h-4" />
@@ -2101,7 +2199,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                     </h3>
                     <p className="text-xs text-[#57534E] dark:text-[#CBD5E1]">
                       {isAr
-                        ? 'اضغط على أي حرفة للانتقال إلى سوق الظفرة، وتُحتسب تلقائياً فور فتحها واستكشافها داخل السوق.'
+                        ? 'اضغط على أي حرفة للانتقال إلى سوق الظفرة، وتُحتسب تلقائيًا فور فتحها واستكشافها داخل السوق.'
                         : 'Click any craft chip to visit Al Dhafra Souq — each craft checks off automatically once opened & explored there.'}
                     </p>
                   </div>
@@ -2210,7 +2308,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                   <div className="min-w-0 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="px-2 py-0.5 rounded-full bg-[#6e262c]/12 text-[#6e262c] dark:bg-[#E2858D]/15 dark:text-[#F4A6AD] text-[10px] font-bold uppercase tracking-wider">
-                        {isAr ? 'تحدي أسبوعي' : 'Weekly Challenge'}
+                        {isAr ? 'تحدٍ أسبوعي' : 'Weekly Challenge'}
                       </span>
                       <span className="inline-flex items-center gap-1 text-xs font-bold text-[#9C6631] dark:text-[#D4A36A]">
                         <RamsaCoinEmblem className="w-4 h-4" />
@@ -2269,7 +2367,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                   <span className="text-[11px] font-medium text-[#57534E] dark:text-[#9BA8B5]">
                     {!liveSignedInAmbassador
                       ? isAr
-                        ? 'سجّل الدخول أعلاه للإجابة على سؤال هذا الأسبوع (محاولة واحدة أسبوعياً).'
+                        ? 'سجّل الدخول أعلاه للإجابة على سؤال هذا الأسبوع (محاولة واحدة أسبوعيًا).'
                         : 'Sign in above to answer this week’s quiz (1 attempt per week).'
                       : verifyFeedback === 'correct'
                         ? isAr
@@ -2363,7 +2461,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                       <span>
                         {liveSignedInAmbassador
                           ? isAr
-                            ? `متبقي ${remainingWeeklyTips}/${MAX_WEEKLY_YOUTH_SUBMISSIONS} هذا الأسبوع`
+                            ? `متبقٍ ${remainingWeeklyTips}/${MAX_WEEKLY_YOUTH_SUBMISSIONS} هذا الأسبوع`
                             : `${remainingWeeklyTips}/${MAX_WEEKLY_YOUTH_SUBMISSIONS} left this week`
                           : isAr
                             ? `الحد: ${MAX_WEEKLY_YOUTH_SUBMISSIONS}/أسبوع`
@@ -2420,7 +2518,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                           ? 'سجّل الدخول أعلاه لكتابة وإرسال نصيحتك عن مسار سوق الظفرة أو التراث...'
                           : 'Sign in above to write and submit your own Souq route tip or heritage fact...'
                         : isAr
-                          ? 'اكتب نصيحتك الخاصة لزوار سوق الظفرة أو معلومة موثقة عن النخيل والحرف (٣٠ حرفاً على الأقل)...'
+                          ? 'اكتب نصيحتك الخاصة لزوار سوق الظفرة أو معلومة موثقة عن النخيل والحرف (٣٠ حرفًا على الأقل)...'
                           : 'Write your own Souq route tip, seasonal harvest advice, or heritage fact (min 30 characters)...'
                     }
                     className="w-full px-3 py-2.5 rounded-xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] text-xs sm:text-sm text-[#1C1917] dark:text-[#F4F1EA] placeholder:text-[#57534E]/75 dark:placeholder:text-[#9BA8B5]/70 focus:outline-none focus:border-[#9C6631] disabled:opacity-60"
@@ -2428,7 +2526,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                   <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#57534E] dark:text-[#9BA8B5]">
                     <span>
                       {isAr
-                        ? 'يتطلب ٣٠ حرفاً على الأقل ويُراجع من المشرف قبل إضافة +50 عملة.'
+                        ? 'يتطلب ٣٠ حرفًا على الأقل ويُراجع من المشرف قبل إضافة +50 عملة.'
                         : 'Minimum 30 characters · Reviewed by a moderator before +50 Coins are awarded.'}
                     </span>
                     <span className="tabular-nums font-semibold">
@@ -2453,7 +2551,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                 {weeklyTipLimitReached && liveSignedInAmbassador && (
                   <p className="text-[11px] font-medium text-[#B91C1C] dark:text-[#FCA5A5] bg-[#FEF2F2] dark:bg-[#450A0A]/40 border border-[#FECACA] dark:border-[#7F1D1D] rounded-lg px-3 py-2">
                     {isAr
-                      ? `استخدمت جميع المشاركات الأسبوعية (${MAX_WEEKLY_YOUTH_SUBMISSIONS}/${MAX_WEEKLY_YOUTH_SUBMISSIONS}) لهذا الأسبوع (${weekKey}). تفتح مجدداً الأسبوع القادم.`
+                      ? `استخدمت جميع المشاركات الأسبوعية (${MAX_WEEKLY_YOUTH_SUBMISSIONS}/${MAX_WEEKLY_YOUTH_SUBMISSIONS}) لهذا الأسبوع (${weekKey}). تفتح مجددًا الأسبوع القادم.`
                       : `Weekly limit reached (3/3 used for ${weekKey}). Unlocks automatically next week.`}
                   </p>
                 )}
@@ -2480,7 +2578,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                           ? 'مقفل حتى الأسبوع القادم (٣/٣)'
                           : 'Locked Until Next Week (3/3)'
                         : isAr
-                          ? `إرسال للمراجعة (+50 · متبقي ${remainingWeeklyTips}/${MAX_WEEKLY_YOUTH_SUBMISSIONS})`
+                          ? `إرسال للمراجعة (+50 · متبقٍ ${remainingWeeklyTips}/${MAX_WEEKLY_YOUTH_SUBMISSIONS})`
                           : `Submit Tip (+50 · ${remainingWeeklyTips}/${MAX_WEEKLY_YOUTH_SUBMISSIONS} left)`}
                     </span>
                   </button>
@@ -2553,7 +2651,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                   <span className="text-[11px] font-medium text-[#57534E] dark:text-[#9BA8B5]">
                     {!liveSignedInAmbassador
                       ? isAr
-                        ? 'سجّل الدخول أعلاه لتدقيق حقيقة اليوم (محاولة واحدة يومياً).'
+                        ? 'سجّل الدخول أعلاه لتدقيق حقيقة اليوم (محاولة واحدة يوميًا).'
                         : 'Sign in above for today’s fact-check (1 attempt per day).'
                       : factFeedback === 'correct'
                         ? isAr
@@ -2561,10 +2659,10 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                           : 'Fact-check verified against Al Dhafra heritage lore!'
                         : factFeedback === 'wrong'
                           ? isAr
-                            ? `تم تثبيت محاولة اليوم (${dayKey}). يعود التحدي غداً!`
+                            ? `تم تثبيت محاولة اليوم (${dayKey}). يعود التحدي غدًا!`
                             : `Attempt locked for ${dayKey}. A new fact-check opens tomorrow!`
                           : isAr
-                            ? 'تحقق من الحقيقة بدقة — محاولة واحدة يومياً.'
+                            ? 'تحقق من الحقيقة بدقة — محاولة واحدة يوميًا.'
                             : 'Verify carefully — 1 daily attempt.'}
                   </span>
 
@@ -2627,7 +2725,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                     </h3>
                     <p className="text-xs text-[#57534E] dark:text-[#CBD5E1]">
                       {isAr
-                        ? 'اختر معلماً من الظفرة واكتب نصيحة عملية للعائلات أو الزوار (آداب المجلس، أوقات الزيارة، أو أبرز الحرف هناك).'
+                        ? 'اختر معلمًا من الظفرة واكتب نصيحة عملية للعائلات أو الزوار (آداب المجلس، أوقات الزيارة، أو أبرز الحرف هناك).'
                         : 'Select an Al Dhafra destination below and share a helpful family orientation note—reviewed by a moderator before +80 Coins are credited.'}
                     </p>
                   </div>
@@ -2677,7 +2775,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                           ? 'سجّل الدخول أعلاه لإضافة دليل إرشاد للزوار...'
                           : 'Sign in above to write an orientation guide for Al Dhafra visitors...'
                         : isAr
-                          ? 'مثال: يُفضّل زيارة حصن الظفرة صباحاً للاستمتاع بالساحة المظلّلة ومتابعة القاعات التفاعلية مع الأطفال (٢٥ حرفاً على الأقل)...'
+                          ? 'مثال: يُفضّل زيارة حصن الظفرة صباحًا للاستمتاع بالساحة المظلّلة ومتابعة القاعات التفاعلية مع الأطفال (٢٥ حرفًا على الأقل)...'
                           : 'e.g., Visit Al Dhafra Fort before noon to enjoy shaded courtyard arches and bilingual craft galleries (min 25 chars)...'
                     }
                     className="w-full px-3 py-2 rounded-xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] text-xs sm:text-sm text-[#1C1917] dark:text-[#F4F1EA] placeholder:text-[#57534E]/75 dark:placeholder:text-[#9BA8B5]/70 focus:outline-none focus:border-[#6e262c] disabled:opacity-60"
@@ -2685,7 +2783,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                   <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#57534E] dark:text-[#9BA8B5]">
                     <span>
                       {isAr
-                        ? 'يتطلب ٢٥ حرفاً على الأقل · يُراجع إشرافياً بدون حد أسبوعي.'
+                        ? 'يتطلب ٢٥ حرفًا على الأقل · يُراجع إشرافيًا بدون حد أسبوعي.'
                         : 'Minimum 25 characters · Moderator reviewed · No weekly cap.'}
                     </span>
                     <span className="tabular-nums font-semibold">
@@ -2786,7 +2884,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
               {activeVisitorRequests.length === 0 ? (
                 <div className="rounded-xl bg-[#FAF9F6] dark:bg-[#0E151D] border border-dashed border-[#E6E2DC] dark:border-[#24313F] p-4 text-xs text-[#57534E] dark:text-[#9BA8B5]">
                   {isAr
-                    ? 'لا توجد أسئلة زوار مفتوحة حالياً. يمكنك إرسال معلومة تراثية موجهة أدناه.'
+                    ? 'لا توجد أسئلة زوار مفتوحة حاليًا. يمكنك إرسال معلومة تراثية موجهة أدناه.'
                     : 'No incoming Souq visitor questions right now. You can still submit a Guided Craft Heritage Note below!'}
                 </div>
               ) : (
@@ -2933,7 +3031,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                 ) : (
                   <p className="text-xs text-[#57534E] dark:text-[#9BA8B5]">
                     {isAr
-                      ? 'لا يوجد استفسار محدد. اختر استفساراً من الأعلى أو انتقل إلى "معلومة حرفة تراثية".'
+                      ? 'لا يوجد استفسار محدد. اختر استفسارًا من الأعلى أو انتقل إلى "معلومة حرفة تراثية".'
                       : 'No visitor request selected. Pick a question above or switch to "Guided Craft Note".'}
                   </p>
                 )
@@ -2967,7 +3065,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                     className="font-semibold text-[#1C1917] dark:text-[#EDEAE4]"
                   >
                     {isAr
-                      ? 'اكتب إرشاداً موثقاً ومناسباً للعائلات (بدون روابط أو أرقام هواتف):'
+                      ? 'اكتب إرشادًا موثقًا ومناسبًا للعائلات (بدون روابط أو أرقام هواتف):'
                       : 'Write a family-friendly heritage note (no links, emails, or phone numbers):'}
                   </label>
                   <span className="text-[11px] tabular-nums text-[#57534E] dark:text-[#9BA8B5]">
@@ -3119,7 +3217,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
               {!leaderboardLoaded ? (
                 <div className="py-8 flex items-center justify-center gap-2 text-xs text-[#57534E] dark:text-[#9BA8B5]">
                   <Loader2 className="w-4 h-4 animate-spin text-[#7A1C24] dark:text-[#E2858D]" />
-                  <span>{isAr ? 'جاري تحميل الترتيب المباشر...' : 'Loading live leaderboard...'}</span>
+                  <span>{isAr ? 'جارٍ تحميل الترتيب المباشر...' : 'Loading live leaderboard...'}</span>
                 </div>
               ) : leaderboard.length === 0 ? (
                 <div className="rounded-xl bg-[#FAF9F6] dark:bg-[#0E151D] border border-dashed border-[#D4A36A]/55 p-6 text-center space-y-2">
@@ -3348,14 +3446,14 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                   <p className="text-[11px] text-[#57534E] dark:text-[#9BA8B5]">
                     {!liveSignedInAmbassador
                       ? isAr
-                        ? `تحتاج إلى ${YOUTH_CERTIFICATE_MIN_HOURS} ساعات تطوع محفوظة (أي ١٠٬٠٠٠ عملة رمسة إجمالاً) لفتح طلب الشهادة.`
+                        ? `تحتاج إلى ${YOUTH_CERTIFICATE_MIN_HOURS} ساعات تطوع محفوظة (أي ١٠٬٠٠٠ عملة رمسة إجمالًا) لفتح طلب الشهادة.`
                         : `Earn 1,000 Coins per Volunteering Hour and collect ${YOUTH_CERTIFICATE_MIN_HOURS} stored hours to unlock your official certificate.`
                       : hoursLeft === 0
                         ? isAr
                           ? 'مبارك! استوفيت الحد الأدنى (١٠ ساعات تطوع) ويمكنك إرسال طلب الشهادة الآن.'
                           : 'Milestone reached! You have met the 10-hour minimum and can request your Volunteering Certificate below.'
                         : isAr
-                          ? `متبقي ${hoursLeft} ${hoursLeft === 1 ? 'ساعة' : 'ساعات'} تطوع معتمدة للوصول إلى حد الشهادة (${YOUTH_CERTIFICATE_MIN_HOURS} ساعات).`
+                          ? `متبقٍ ${hoursLeft} ${hoursLeft === 1 ? 'ساعة' : 'ساعات'} تطوع معتمدة للوصول إلى حد الشهادة (${YOUTH_CERTIFICATE_MIN_HOURS} ساعات).`
                           : `${hoursLeft} more Volunteering ${hoursLeft === 1 ? 'Hour' : 'Hours'} needed to reach the ${YOUTH_CERTIFICATE_MIN_HOURS}-hour certificate milestone.`}
                   </p>
                 </div>
@@ -3430,7 +3528,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                       </h3>
                       <p className="text-xs text-[#57534E] dark:text-[#CBD5E1] leading-relaxed">
                         {isAr
-                          ? 'يخصم ١٬٠٠٠ عملة رمسة فورياً ويضيف +١ ساعة تطوع معتمدة إلى رصيدك المحفوظ نحو حد الشهادة (١٠ ساعات).'
+                          ? 'يخصم ١٬٠٠٠ عملة رمسة فوريًا ويضيف +١ ساعة تطوع معتمدة إلى رصيدك المحفوظ نحو حد الشهادة (١٠ ساعات).'
                           : 'Atomically deducts 1,000 Ramsa Coins and stores +1 Verified Volunteering Hour toward your 10-hour certificate minimum.'}
                       </p>
                     </div>
@@ -3500,7 +3598,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                       </h3>
                       <p className="text-xs text-[#57534E] dark:text-[#CBD5E1] leading-relaxed">
                         {isAr
-                          ? `عند وصولك إلى ${YOUTH_CERTIFICATE_MIN_HOURS} ساعات تطوع معتمدة على الأقل في ملفك، أرسل طلباً لتوثيق ساعاتك وإصدار شهادتك الرسمية.`
+                          ? `عند وصولك إلى ${YOUTH_CERTIFICATE_MIN_HOURS} ساعات تطوع معتمدة على الأقل في ملفك، أرسل طلبًا لتوثيق ساعاتك وإصدار شهادتك الرسمية.`
                           : `Once you reach at least ${YOUTH_CERTIFICATE_MIN_HOURS} stored Volunteering Hours, submit an official certificate request recorded with your Ambassador ID, hours, and email.`}
                       </p>
                     </div>
@@ -3516,7 +3614,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                               ? `مؤهل (${storedHours} ساعة)`
                               : `Eligible (${storedHours} hrs)`
                             : isAr
-                              ? `يتطلب ${YOUTH_CERTIFICATE_MIN_HOURS} ساعات (متبقي ${remainingHours})`
+                              ? `يتطلب ${YOUTH_CERTIFICATE_MIN_HOURS} ساعات (متبقٍ ${remainingHours})`
                               : `Requires ${YOUTH_CERTIFICATE_MIN_HOURS} hrs (${remainingHours} more needed)`}
                       </span>
 
@@ -3643,7 +3741,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                 </p>
                 <h2 className="font-editorial text-lg sm:text-xl font-bold text-[#6e262c] dark:text-[#F4A6AD]">
                   {isAr
-                    ? 'قسائم السوق وورش العمل التراثية (قريباً)'
+                    ? 'قسائم السوق وورش العمل التراثية (قريبًا)'
                     : 'Local Souq Coupons, Workshop Passes & Sponsor Perks'}
                 </h2>
               </div>
@@ -3654,7 +3752,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
               <Info className="w-4 h-4 text-[#9C6631] dark:text-[#D4A36A] shrink-0 mt-0.5" />
               <p className="leading-relaxed">
                 {isAr
-                  ? `ملاحظة شفافة: المكافآت النقدية أو المالية غير متاحة حالياً. يمكنك استبدال عملات رمسة الآن بساعات تطوع معتمدة (١٬٠٠٠ عملة = ١ ساعة) وصولاً إلى شهادة التطوع الرسمية (${YOUTH_CERTIFICATE_MIN_HOURS} ساعات)، كما نعمل حالياً مع شركاء الظفرة لتوفير قسائم السوق وورش العمل قريباً.`
+                  ? `ملاحظة شفافة: المكافآت النقدية أو المالية غير متاحة حاليًا. يمكنك استبدال عملات رمسة الآن بساعات تطوع معتمدة (١٬٠٠٠ عملة = ١ ساعة) وصولًا إلى شهادة التطوع الرسمية (${YOUTH_CERTIFICATE_MIN_HOURS} ساعات)، كما نعمل حاليًا مع شركاء الظفرة لتوفير قسائم السوق وورش العمل قريبًا.`
                   : `Transparent Notice: Monetary or cash rewards are not currently available. Coins can be redeemed today for Verified Volunteering Hours (1,000 Coins = 1 hr toward the ${YOUTH_CERTIFICATE_MIN_HOURS}-hour certificate), while local Souq partner coupons, cultural workshop passes, and sponsor recognition perks are upcoming features we are actively working toward.`}
               </p>
             </div>
@@ -3701,7 +3799,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                     <div className="flex items-center justify-between gap-2">
                       <IconComp className="w-4 h-4 text-[#9C6631] dark:text-[#D4A36A] shrink-0" />
                       <span className="px-2 py-0.5 rounded-full bg-[#9C6631]/14 text-[#855220] dark:bg-[#D4A36A]/18 dark:text-[#E8BA84] text-[10px] font-bold">
-                        {isAr ? 'قريباً' : 'Coming Soon'}
+                        {isAr ? 'قريبًا' : 'Coming Soon'}
                       </span>
                     </div>
                     <h3 className="text-xs sm:text-sm font-bold text-[#1C1917] dark:text-[#F4F1EA]">
@@ -3780,7 +3878,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                   <AlertTriangle className="w-4 h-4 text-[#7A1C24] dark:text-[#F4A6AD] shrink-0 mt-0.5" />
                   <p className="text-xs text-[#6e262c] dark:text-[#F5EFE6] leading-relaxed font-medium">
                     {isAr
-                      ? 'تحذير: سيؤدي حذف حسابك إلى إزالة ملف السفير الخاص بك، ورصيد عملات رمسة، وساعات التطوع والتقدّم غير المستبدل نهائياً من قاعدة البيانات ولوحة الشرف. لا يمكن التراجع عن هذا الإجراء.'
+                      ? 'تحذير: سيؤدي حذف حسابك إلى إزالة ملف السفير الخاص بك، ورصيد عملات رمسة، وساعات التطوع والتقدّم غير المستبدل نهائيًا من قاعدة البيانات ولوحة الشرف. لا يمكن التراجع عن هذا الإجراء.'
                       : 'Warning: Deleting your account permanently removes your Youth Ambassador profile, Ramsa Coins balance, stored volunteering progress, and leaderboard rank. This action cannot be undone.'}
                   </p>
                 </div>
@@ -3870,10 +3968,10 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                     <span>
                       {deletingAccount
                         ? isAr
-                          ? 'جاري الحذف النهائي...'
+                          ? 'جارٍ الحذف النهائي...'
                           : 'Deleting...'
                         : isAr
-                          ? 'حذف الحساب نهائياً'
+                          ? 'حذف الحساب نهائيًا'
                           : 'Permanently Delete Account'}
                     </span>
                   </button>

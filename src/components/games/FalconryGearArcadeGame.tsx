@@ -36,7 +36,7 @@ const GEAR_ITEMS: GearItemSpec[] = [
     enTitle: 'Al-Menqala (Padded Arm Gauntlet)',
     arTitle: 'المنقلة (واقي الساعد المبطن)',
     enSub: 'Layer thick camel leather, weave wool bands & fasten brass buckles',
-    arSub: 'تبطنين الجلد المقوى ونسج صوف الصدمات وتثبيت الإبزيم',
+    arSub: 'تبطين الجلد المقوى ونسج صوف الصدمات وتثبيت الإبزيم',
     steps: [
       { en: 'Layer Padded Leather Core', ar: 'تبطين طبقة الجلد السميك', icon: 'pad' },
       { en: 'Weave Protective Wool Bands', ar: 'نسج صفوف الصوف الماص للصدمات', icon: 'wool' },

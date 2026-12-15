@@ -81,7 +81,7 @@ export const MyBadgesView: React.FC<MyBadgesViewProps> = ({
       subtitle: lang === 'ar' ? 'المستوى الأول · ٤ / ١٢' : 'Tier 1 · 4 of 12 Milestones',
       reward:
         lang === 'ar'
-          ? 'فتح لقب مستكشف الظفرة المميّز تقديراً لاكتشاف أول ٤ حرف تراثية.'
+          ? 'فتح لقب مستكشف الظفرة المميّز تقديرًا لاكتشاف أول ٤ حرف تراثية.'
           : 'Unlocks the Al Dhafra Explorer title recognizing your first four hands-on Souq craft workshops.',
       icon: Compass,
     },

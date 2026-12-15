@@ -296,7 +296,7 @@ export const FamilyHeritagePostcardStudio: React.FC<FamilyHeritagePostcardStudio
             </div>
             <p className="text-[11px] text-[#57534E] dark:text-[#9BA8B5] tabular-nums">
               {lang === 'ar'
-                ? `متبقي ${remainingCount} أوسمة لفتح استوديو البطاقات`
+                ? `متبقٍ ${remainingCount} أوسمة لفتح استوديو البطاقات`
                 : `${remainingCount} ${remainingCount === 1 ? 'milestone' : 'milestones'} remaining to unlock`}
             </p>
           </div>
@@ -383,7 +383,7 @@ export const FamilyHeritagePostcardStudio: React.FC<FamilyHeritagePostcardStudio
 
       setSaveFeedback(
         lang === 'ar'
-          ? 'تم تجهيز البطاقة التراثية بدقة عالية! إذا حظرت نافذة المعاينة التنزيل التلقائي، يمكنك النقر بزر الماوس الأيمن أو الضغط مطولاً على الصورة أدناه لحفظها مباشرة.'
+          ? 'تم تجهيز البطاقة التراثية بدقة عالية! إذا حظرت نافذة المعاينة التنزيل التلقائي، يمكنك النقر بزر الماوس الأيمن أو الضغط مطولًا على الصورة أدناه لحفظها مباشرة.'
           : 'High-resolution postcard rendered! If preview framing blocks automatic downloads, right-click or long-press the postcard image below to save it directly.'
       );
     } catch {
@@ -669,7 +669,7 @@ export const FamilyHeritagePostcardStudio: React.FC<FamilyHeritagePostcardStudio
                 <span>
                   {generatingImg
                     ? lang === 'ar'
-                      ? 'جاري تجهيز البطاقة...'
+                      ? 'جارٍ تجهيز البطاقة...'
                       : 'Rendering Postcard...'
                     : lang === 'ar'
                       ? 'تنزيل / حفظ البطاقة'
@@ -781,7 +781,7 @@ export const FamilyHeritagePostcardStudio: React.FC<FamilyHeritagePostcardStudio
             <div className="space-y-2">
               <label className="block text-xs font-semibold text-[#1C1917] dark:text-[#EDEAE4]">
                 {lang === 'ar'
-                  ? '٢. اختر حكمة أو تأملًا إماراتياً للحرفة'
+                  ? '٢. اختر حكمة أو تأملًا إماراتيًا للحرفة'
                   : '2. Select an Emirati Proverb / Reflection'}
               </label>
               <div className="space-y-2">

@@ -124,6 +124,9 @@ function readStringField(row: Record<string, unknown>, keys: string[]): string {
 }
 
 export async function fetchVerifiedMakersFromSheet(): Promise<FamilyBusiness[]> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return [];
+  }
   try {
     const res = await fetch(GOOGLE_SHEET_WEBHOOK_URL, {
       method: 'GET',
@@ -269,6 +272,9 @@ export async function fetchVerifiedMakersFromSheet(): Promise<FamilyBusiness[]> 
 export async function postToGoogleSheetWebhook(
   payload: VisitorWebhookPayload | MakerWebhookPayload
 ): Promise<void> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return;
+  }
   try {
     await fetch(GOOGLE_SHEET_WEBHOOK_URL, {
       method: 'POST',

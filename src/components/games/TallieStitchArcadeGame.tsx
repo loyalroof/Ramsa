@@ -492,7 +492,7 @@ export const TallieStitchArcadeGame: React.FC<CraftGameProps> = ({
                       ? 'أحسنت! اكتمل شريط التلي الذهبي'
                       : 'Tallie Trim Complete!'
                     : lang === 'ar'
-                      ? 'انتهى الوقت! حاول مجدداً'
+                      ? 'انتهى الوقت! حاول مجددًا'
                       : "Time's Up!"}
                 </h4>
                 <p className="text-xs sm:text-sm text-[#57534E] dark:text-[#9BA8B5] mt-1">

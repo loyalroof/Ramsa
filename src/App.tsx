@@ -6,6 +6,7 @@ import {
   BookmarkCheck,
   Camera,
   Compass,
+  Globe,
   Handshake,
   Menu,
   Moon,
@@ -46,8 +47,10 @@ import {
   MY_BUSINESS_SUBMISSIONS_KEY,
   getOrCreateCertificateRecordId,
   loadCachedBusinessSubmissions,
+  loadCachedYouthStats,
   loadLocalUserProgress,
   saveCachedBusinessSubmission,
+  saveCachedYouthStats,
   saveLocalUserProgress,
   type CachedBusinessSubmission,
   type LocalUserProgress,
@@ -58,16 +61,14 @@ import {
   getCraftCursorOption,
 } from './utils/craftCursors';
 import {
-  fetchActiveYouthAmbassadorsCountFromServer,
+  fetchActiveYouthStatsFromServer,
   fetchCertificatesFromServer,
   fetchDashboardCountersFromServer,
   fetchRecentScansFromServer,
   fetchVerifiedMakersFromFirestore,
   incrementBadgeEarnedInFirestore,
-  incrementMakerContactClickInFirestore,
   incrementMakerProfileViewInFirestore,
   incrementMilestoneUnlockInFirestore,
-  incrementRouteVisitClickInFirestore,
   mergeFirestoreCountersIntoDashboard,
   normalizeMakerStatKey,
   recordCertificateRecipientInFirestore,
@@ -75,7 +76,7 @@ import {
   recordCraftCardViewInFirestore,
   recordTraditionalCraftScanInFirestore,
   recordVerifiedMakerInFirestore,
-  subscribeToActiveYouthAmbassadorsCount,
+  subscribeToActiveYouthStats,
   subscribeToCertificates,
   subscribeToDashboardCounters,
   subscribeToRecentScans,
@@ -107,6 +108,8 @@ import { MyDhafraRouteView } from './components/MyDhafraRouteView';
 import { RamsaYouthSection } from './components/RamsaYouthSection';
 import { ScrollReveal } from './components/ScrollReveal';
 import { SiteFooter } from './components/SiteFooter';
+import { OfflineIndicator } from './components/OfflineIndicator';
+import { isNetworkOffline, useOnlineStatus } from './hooks/useOnlineStatus';
 
 type ActiveTab =
   | 'visitor'
@@ -165,9 +168,10 @@ const INITIAL_DASHBOARD_FALLBACK: DashboardState = {
   recentScans: [],
   familyBusinesses: [],
   makerProfileViews: 0,
-  makerContactClicks: 0,
-  routeVisitClicks: 0,
   makerStats: {},
+  ramsaYouthCount: 0,
+  totalYouthTasksCompleted: 0,
+  totalVolunteeringHours: 0,
   milestoneUnlockCounts: {
     tier4: 0,
     tier8: 0,
@@ -249,6 +253,7 @@ export default function App() {
     };
   }, [headerMenuOpen]);
   const [lang, setLang] = useState<Lang>('en');
+  const isOnline = useOnlineStatus();
   useEffect(() => {
     document.documentElement.lang = lang;
   }, [lang]);
@@ -301,7 +306,13 @@ export default function App() {
     null
   );
   const [activeYouthAmbassadorsCount, setActiveYouthAmbassadorsCount] = useState<number | null>(
-    null
+    () => loadCachedYouthStats()?.activeCount ?? null
+  );
+  const [totalYouthTasksCompleted, setTotalYouthTasksCompleted] = useState<number | null>(
+    () => loadCachedYouthStats()?.totalTasksCompleted ?? null
+  );
+  const [totalVolunteeringHours, setTotalVolunteeringHours] = useState<number | null>(
+    () => loadCachedYouthStats()?.totalVolunteeringHours ?? null
   );
   const [liveScans, setLiveScans] = useState<ScanLog[] | null>(null);
   const [liveCertificates, setLiveCertificates] = useState<CertificateRecipient[] | null>(null);
@@ -358,8 +369,6 @@ export default function App() {
       traditionalCraftViews:
         prevState?.traditionalCraftViews ?? serverState.traditionalCraftViews ?? 0,
       makerProfileViews: prevState?.makerProfileViews ?? serverState.makerProfileViews ?? 0,
-      makerContactClicks: prevState?.makerContactClicks ?? serverState.makerContactClicks ?? 0,
-      routeVisitClicks: prevState?.routeVisitClicks ?? serverState.routeVisitClicks ?? 0,
       makerStats: prevState?.makerStats ?? serverState.makerStats ?? {},
       routeSaveCounts: prevState?.routeSaveCounts ?? serverState.routeSaveCounts,
       craftScanCounts: prevState?.craftScanCounts ?? serverState.craftScanCounts,
@@ -505,6 +514,7 @@ export default function App() {
   }, [effectiveCraftCursor]);
 
   const fetchDashboardState = async () => {
+    if (isNetworkOffline()) return;
     try {
       const [
         stateRes,
@@ -513,7 +523,7 @@ export default function App() {
         liveCounters,
         fetchedScans,
         fetchedCertificates,
-        fetchedYouthCount,
+        fetchedYouthStats,
       ] = await Promise.all([
         fetch('/api/state').catch(() => null),
         fetchVerifiedMakersFromSheet(),
@@ -521,7 +531,7 @@ export default function App() {
         fetchDashboardCountersFromServer(),
         fetchRecentScansFromServer(),
         fetchCertificatesFromServer(),
-        fetchActiveYouthAmbassadorsCountFromServer(),
+        fetchActiveYouthStatsFromServer(),
       ]);
       if (stateRes && stateRes.ok) {
         const data = (await stateRes.json().catch(() => null)) as DashboardState | null;
@@ -551,8 +561,18 @@ export default function App() {
       if (fetchedCertificates) {
         setLiveCertificates(fetchedCertificates);
       }
-      if (typeof fetchedYouthCount === 'number') {
-        setActiveYouthAmbassadorsCount(Math.max(0, fetchedYouthCount));
+      if (fetchedYouthStats) {
+        const nextCount = Math.max(0, fetchedYouthStats.activeCount);
+        const nextTasks = Math.max(0, fetchedYouthStats.totalTasksCompleted);
+        const nextHours = Math.max(0, fetchedYouthStats.totalVolunteeringHours);
+        setActiveYouthAmbassadorsCount(nextCount);
+        setTotalYouthTasksCompleted(nextTasks);
+        setTotalVolunteeringHours(nextHours);
+        saveCachedYouthStats({
+          activeCount: nextCount,
+          totalTasksCompleted: nextTasks,
+          totalVolunteeringHours: nextHours,
+        });
       }
       setSheetVerifiedMakers(sheetMakers);
       setFirestoreVerifiedMakers(firestoreMakers);
@@ -562,11 +582,17 @@ export default function App() {
   };
 
   useEffect(() => {
-    void preloadCraftAudioVersions();
-    void fetchDashboardState();
     if (initialLocalProgress.current?.earnedBadgeIds?.length) {
       syncNewlyUnlockedMilestones(initialLocalProgress.current.earnedBadgeIds);
     }
+  }, []);
+
+  useEffect(() => {
+    if (!isOnline) {
+      return;
+    }
+    void preloadCraftAudioVersions();
+    void fetchDashboardState();
     const unsubscribeFirestore = subscribeToDashboardCounters((counters) => {
       setFirestoreCounters((prev) => {
         if (!prev) return counters;
@@ -592,17 +618,32 @@ export default function App() {
     const unsubscribeCertificates = subscribeToCertificates((certificates) => {
       setLiveCertificates(certificates);
     });
-    const unsubscribeYouthAmbassadors = subscribeToActiveYouthAmbassadorsCount((count) => {
-      setActiveYouthAmbassadorsCount(Math.max(0, count));
-    });
+    const unsubscribeYouthStats = subscribeToActiveYouthStats(
+      (stats) => {
+        const nextCount = Math.max(0, stats.activeCount);
+        const nextTasks = Math.max(0, stats.totalTasksCompleted);
+        const nextHours = Math.max(0, stats.totalVolunteeringHours);
+        setActiveYouthAmbassadorsCount(nextCount);
+        setTotalYouthTasksCompleted(nextTasks);
+        setTotalVolunteeringHours(nextHours);
+        saveCachedYouthStats({
+          activeCount: nextCount,
+          totalTasksCompleted: nextTasks,
+          totalVolunteeringHours: nextHours,
+        });
+      },
+      () => {
+        // Keep last known live or cached Youth stats on listener error
+      }
+    );
     return () => {
       unsubscribeFirestore();
       unsubscribeScans();
       unsubscribeMakers();
       unsubscribeCertificates();
-      unsubscribeYouthAmbassadors();
+      unsubscribeYouthStats();
     };
-  }, []);
+  }, [isOnline]);
 
   useEffect(() => {
     const handleStorageSync = (event: StorageEvent) => {
@@ -710,6 +751,10 @@ export default function App() {
         },
       };
     });
+
+    if (isNetworkOffline()) {
+      return;
+    }
 
     pendingViewScanWritesRef.current += 1;
     const firestoreViewPromise = recordCraftCardViewInFirestore(craftId, {
@@ -819,6 +864,9 @@ export default function App() {
     });
 
     syncNewlyUnlockedMilestones(nextEarnedIds);
+    if (isNetworkOffline()) {
+      return;
+    }
     void incrementBadgeEarnedInFirestore();
 
     try {
@@ -973,7 +1021,7 @@ export default function App() {
       },
     }));
 
-    if (delta === 0) {
+    if (delta === 0 || isNetworkOffline()) {
       return;
     }
 
@@ -1067,6 +1115,10 @@ export default function App() {
       savedCraftIds: nextIds,
     }));
 
+    if (isNetworkOffline()) {
+      return;
+    }
+
     void updateCraftBookmarkInFirestore(craftId, nextSaved);
 
     try {
@@ -1124,6 +1176,14 @@ export default function App() {
       sourceCraft?: string;
     } & PrivacyConsentMetadata
   ) => {
+    if (isNetworkOffline()) {
+      throw new Error(
+        lang === 'ar'
+          ? 'أنت غير متصل بالإنترنت حاليًا. يرجى الاتصال بالإنترنت لحفظ تواصلك مع مجتمع رمسة.'
+          : 'You are currently offline. Please reconnect to save your Ramsa community connection.'
+      );
+    }
+
     const webhookPromise = postToGoogleSheetWebhook({
       type: 'visitor',
       name: payload.name,
@@ -1169,6 +1229,14 @@ export default function App() {
       contact: string;
     } & PrivacyConsentMetadata
   ): Promise<{ submissionId: string; businessName: string }> => {
+    if (isNetworkOffline()) {
+      throw new Error(
+        lang === 'ar'
+          ? 'أنت غير متصل بالإنترنت حاليًا. يرجى الاتصال بالإنترنت لإرسال نشاط الأسرة للمراجعة.'
+          : 'You are currently offline. Please reconnect to submit your family business for verification.'
+      );
+    }
+
     const submissionId = generateBusinessSubmissionId();
 
     const webhookPromise = postToGoogleSheetWebhook({
@@ -1246,8 +1314,6 @@ export default function App() {
       const prevStats = prev.makerStats || {};
       const existingStat = prevStats[makerKey] || {
         profileViews: 0,
-        contactClicks: 0,
-        visitClicks: 0,
       };
       return {
         ...prev,
@@ -1262,58 +1328,6 @@ export default function App() {
       };
     });
     void incrementMakerProfileViewInFirestore(business.businessName);
-  };
-
-  const handleMakerContactClick = (business: FamilyBusiness) => {
-    playConfirmationPop(isMuted);
-    const makerKey = normalizeMakerStatKey(business.businessName);
-    setDashboard((prev) => {
-      const prevStats = prev.makerStats || {};
-      const existingStat = prevStats[makerKey] || {
-        profileViews: 0,
-        contactClicks: 0,
-        visitClicks: 0,
-      };
-      return {
-        ...prev,
-        makerContactClicks: (prev.makerContactClicks ?? 0) + 1,
-        makerStats: {
-          ...prevStats,
-          [makerKey]: {
-            ...existingStat,
-            contactClicks: existingStat.contactClicks + 1,
-          },
-        },
-      };
-    });
-    void incrementMakerContactClickInFirestore(business.businessName);
-  };
-
-  const handleRouteVisitClick = (destinationId?: string, makerName?: string) => {
-    const statSource = makerName || destinationId;
-    const makerKey = statSource ? normalizeMakerStatKey(statSource) : null;
-    setDashboard((prev) => {
-      const prevStats = prev.makerStats || {};
-      const existingStat = makerKey
-        ? prevStats[makerKey] || { profileViews: 0, contactClicks: 0, visitClicks: 0 }
-        : null;
-      return {
-        ...prev,
-        routeVisitClicks: (prev.routeVisitClicks ?? 0) + 1,
-        ...(makerKey && existingStat
-          ? {
-              makerStats: {
-                ...prevStats,
-                [makerKey]: {
-                  ...existingStat,
-                  visitClicks: existingStat.visitClicks + 1,
-                },
-              },
-            }
-          : {}),
-      };
-    });
-    void incrementRouteVisitClickInFirestore(statSource);
   };
 
   const handleCyclePalmLore = () => {
@@ -1421,7 +1435,12 @@ export default function App() {
     },
     firestoreCounters,
     liveScans,
-    liveCertificates
+    liveCertificates,
+    {
+      ramsaYouthCount: activeYouthAmbassadorsCount,
+      totalTasksCompleted: totalYouthTasksCompleted,
+      totalVolunteeringHours,
+    }
   );
 
   const totalSavedCount =
@@ -1443,7 +1462,7 @@ export default function App() {
 
       {/* Compact Single-Line Sticky Top Header + Woven Al-Sadu Trim Below */}
       <header className="print:hidden sticky top-0 z-40 bg-[#FAF9F6]/94 dark:bg-[#15120f]/94 backdrop-blur-md">
-        <div className="w-full max-w-none mx-auto px-2.5 sm:px-5 lg:px-6 py-2.5 flex items-center justify-between gap-2 sm:gap-4 flex-nowrap">
+        <div className="w-full max-w-none mx-auto px-2 sm:px-5 lg:px-6 py-2.5 flex items-center justify-between gap-1.5 sm:gap-4 flex-nowrap">
           {/* Brand Alone on Left / Start Side */}
           <button
             type="button"
@@ -1466,7 +1485,7 @@ export default function App() {
             <img
               src={HEADER_LOGO_SRC}
               alt={lang === 'ar' ? 'شعار رمسة' : 'Ramsa'}
-              className="block h-7 sm:h-10 lg:h-11 max-h-7 sm:max-h-10 lg:max-h-11 w-auto max-w-[88px] sm:max-w-[144px] lg:max-w-[165px] bg-transparent object-contain shrink-0 select-none"
+              className="block h-7 sm:h-10 lg:h-11 max-h-7 sm:max-h-10 lg:max-h-11 w-auto max-w-[68px] min-[390px]:max-w-[84px] sm:max-w-[144px] lg:max-w-[165px] bg-transparent object-contain shrink-0 select-none"
             />
           </button>
 
@@ -1519,10 +1538,11 @@ export default function App() {
                   handleClickSound();
                   setLang((prev) => (prev === 'en' ? 'ar' : 'en'));
                 }}
-                aria-label={lang === 'en' ? 'Translate app to Arabic' : 'Translate app to English'}
+                aria-label={lang === 'en' ? 'Switch language to Arabic' : 'Switch language to English'}
                 title={lang === 'en' ? 'العربية' : 'English'}
-                className="h-8 w-8 sm:h-10 sm:w-10 rounded-lg border border-[#E6E2DC] dark:border-[#26211c] bg-[#FFFFFF] dark:bg-[#15120f] text-[11px] sm:text-xs font-bold text-[#1C1917] dark:text-[#f5efe6] flex items-center justify-center hover:border-[#9C6631] dark:hover:border-[#d89b48] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="min-h-[38px] sm:min-h-[40px] min-w-[56px] min-[390px]:min-w-[60px] sm:min-w-[74px] px-2 sm:px-3 rounded-lg border border-[#9C6631]/55 dark:border-[#d89b48]/55 bg-[#FAF9F6] dark:bg-[#1f1a17] text-[11px] sm:text-xs font-bold text-[#7A1C24] dark:text-[#f5efe6] inline-flex items-center justify-center gap-1 hover:border-[#7A1C24] dark:hover:border-[#e56b55] transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-2xs"
               >
+                <Globe className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#9C6631] dark:text-[#d89b48] shrink-0" aria-hidden="true" />
                 <span>{lang === 'en' ? 'عربي' : 'EN'}</span>
               </button>
 
@@ -1693,6 +1713,25 @@ export default function App() {
                         <span>{copy.headerPostFamilyBtn}</span>
                       </button>
 
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          handleClickSound();
+                          setHeaderMenuOpen(false);
+                          setLang((prev) => (prev === 'en' ? 'ar' : 'en'));
+                        }}
+                        className="w-full min-h-[42px] px-3 py-2 rounded-xl text-start text-xs font-semibold text-[#1C1917] dark:text-[#f5efe6] hover:bg-[#FAF9F6] dark:hover:bg-[#0d0b09] flex items-center justify-between gap-2 cursor-pointer"
+                      >
+                        <span className="inline-flex items-center gap-2.5">
+                          <Globe className="w-4 h-4 text-[#9C6631] dark:text-[#D4A36A] shrink-0" />
+                          <span>{lang === 'en' ? 'Switch to Arabic' : 'التبديل إلى الإنجليزية'}</span>
+                        </span>
+                        <span className="text-[11px] font-bold text-[#7A1C24] dark:text-[#d89b48]">
+                          {lang === 'en' ? 'عربي' : 'EN'}
+                        </span>
+                      </button>
+
                       <div className="my-1 border-t border-[#E6E2DC] dark:border-[#26211c]" />
 
                       <button
@@ -1764,8 +1803,6 @@ export default function App() {
               onLoomTap={(stepIdx) => playLoomTap(isMuted, stepIdx)}
               onPlayClick={handleClickSound}
               onBadgeEarned={handleBadgeEarned}
-              onMakerContactClick={handleMakerContactClick}
-              onWhatsappExternalOpen={(maker) => handleRouteVisitClick(maker.id, maker.businessName)}
               onSignupSubmit={handleSignupSubmit}
             />
           ) : (
@@ -2126,7 +2163,6 @@ export default function App() {
                 savedRouteIds={dashboard.savedRouteIds}
                 onToggleRoute={handleToggleRoute}
                 onPlayClick={handleClickSound}
-                onRouteVisitClick={(destId) => handleRouteVisitClick(destId)}
                 onOpenRouteTab={() => {
                   clearKeepRamsaTimer();
                   setActiveTab('route');
@@ -2147,8 +2183,6 @@ export default function App() {
                 verifiedMakers={mergedDashboard.familyBusinesses}
                 hideTeamEmailCard
                 onPlayClick={handleClickSound}
-                onMakerContactClick={handleMakerContactClick}
-                onWhatsappExternalOpen={(maker) => handleRouteVisitClick(maker.id, maker.businessName)}
                 onSignupSubmit={handleSignupSubmit}
               />
             </>
@@ -2171,7 +2205,6 @@ export default function App() {
             onNavigatePostBusiness={navigateToFamilyFootprint}
             onNavigateKeepRamsa={navigateToKeepRamsa}
             onMakerProfileView={handleMakerProfileView}
-            onMakerContactClick={handleMakerContactClick}
             onPlayClick={handleClickSound}
           />
         ) : activeTab === 'route' ? (
@@ -2185,8 +2218,6 @@ export default function App() {
             onToggleSaveBusiness={handleToggleSaveBusiness}
             onOpenCraft={(craftId) => handleSelectCraft(craftId)}
             onToggleRoute={handleToggleRoute}
-            onRouteVisitClick={(destId) => handleRouteVisitClick(destId)}
-            onMakerContactClick={handleMakerContactClick}
             onPlayClick={handleClickSound}
             onBackToVisitor={() => {
               clearKeepRamsaTimer();
@@ -2366,6 +2397,8 @@ export default function App() {
         onPlayClick={handleClickSound}
       />
 
+      <OfflineIndicator isOnline={isOnline} lang={lang} />
+
       {/* Subtle Active Craft Emblem Indicator on Touch/Mobile Screens (Tier 1 Reward >= 4/12) */}
       {effectiveCraftCursor !== 'default' && (() => {
         const activeOption = getCraftCursorOption(effectiveCraftCursor);
@@ -2390,7 +2423,7 @@ export default function App() {
                 : `Active craft emblem: ${emblemLabel}`
             }
             title={emblemLabel}
-            className="print:hidden fixed bottom-16 end-3 sm:end-4 z-30 flex items-center justify-center gap-1.5 md:gap-2 p-2 md:px-3 md:py-1.5 rounded-full bg-[#FFFFFF]/95 dark:bg-[#131B24]/95 border border-[#1E4632]/40 dark:border-[#7CD4A6]/45 shadow-sm backdrop-blur-md text-[11px] font-semibold text-[#1C1917] dark:text-[#EDEAE4] max-w-[calc(100vw-24px)] box-border overflow-hidden cursor-pointer"
+            className="print:hidden fixed bottom-[68px] sm:bottom-[72px] end-3 sm:end-4 z-30 flex items-center justify-center gap-1.5 md:gap-2 p-2 md:px-3 md:py-1.5 rounded-full bg-[#FFFFFF]/95 dark:bg-[#131B24]/95 border border-[#1E4632]/40 dark:border-[#7CD4A6]/45 shadow-sm backdrop-blur-md text-[11px] font-semibold text-[#1C1917] dark:text-[#EDEAE4] max-w-[calc(100vw-24px)] box-border overflow-hidden cursor-pointer"
           >
             <img
               src={buildCursorDataUri(activeOption.svgMarkup)}
@@ -2406,7 +2439,7 @@ export default function App() {
       {/* Fixed Bottom Tab Bar (5 Tabs: Visitor Experience · Al Dhafra Souq · My Badges · Ramsa Youth · Ramsa Insights) */}
       <nav
         aria-label="Primary application navigation"
-        className="print:hidden fixed bottom-0 left-0 right-0 z-40 h-14 bg-[#FFFFFF]/95 dark:bg-[#15120f]/95 backdrop-blur-md border-t border-[#E6E2DC] dark:border-[#26211c]"
+        className="print:hidden fixed bottom-0 left-0 right-0 z-40 h-[62px] sm:h-16 px-1 sm:px-2 bg-[#FFFFFF]/95 dark:bg-[#15120f]/95 backdrop-blur-md border-t border-[#E6E2DC] dark:border-[#26211c]"
       >
         <div className="grid grid-cols-5 w-full h-full">
           <button
@@ -2423,13 +2456,13 @@ export default function App() {
             }}
             aria-label={copy.visitorTab}
             aria-current={!scannerOpen && activeTab === 'visitor' ? 'page' : undefined}
-            className={`min-h-[44px] flex flex-col items-center justify-center w-full gap-0.5 text-[10px] sm:text-xs font-semibold transition-colors px-1 cursor-pointer ${
+            className={`min-h-[48px] h-full flex flex-col items-center justify-center w-full gap-1 text-[11px] leading-tight sm:text-xs font-semibold transition-colors px-1 cursor-pointer ${
               !scannerOpen && activeTab === 'visitor'
                 ? 'text-[#7A1C24] dark:text-[#e56b55]'
                 : 'text-[#57534E] dark:text-[#b8aea4] hover:text-[#1C1917] dark:hover:text-[#f5efe6]'
             }`}
           >
-            <Compass className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
+            <Compass className="w-[18px] h-[18px] sm:w-5 sm:h-5 shrink-0" />
             <span className="sm:hidden whitespace-nowrap truncate max-w-full">{copy.visitorTabShort}</span>
             <span className="hidden sm:inline whitespace-nowrap truncate max-w-full">{copy.visitorTab}</span>
           </button>
@@ -2449,13 +2482,13 @@ export default function App() {
             }}
             aria-label={copy.souqTab}
             aria-current={!scannerOpen && activeTab === 'souq' ? 'page' : undefined}
-            className={`min-h-[44px] flex flex-col items-center justify-center w-full gap-0.5 text-[10px] sm:text-xs font-semibold transition-colors px-1 cursor-pointer ${
+            className={`min-h-[48px] h-full flex flex-col items-center justify-center w-full gap-1 text-[11px] leading-tight sm:text-xs font-semibold transition-colors px-1 cursor-pointer ${
               !scannerOpen && activeTab === 'souq'
                 ? 'text-[#7A1C24] dark:text-[#e56b55]'
                 : 'text-[#57534E] dark:text-[#b8aea4] hover:text-[#1C1917] dark:hover:text-[#f5efe6]'
             }`}
           >
-            <Store className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
+            <Store className="w-[18px] h-[18px] sm:w-5 sm:h-5 shrink-0" />
             <span className="sm:hidden whitespace-nowrap truncate max-w-full">{copy.souqTabShort}</span>
             <span className="hidden sm:inline whitespace-nowrap truncate max-w-full">{copy.souqTab}</span>
           </button>
@@ -2472,15 +2505,24 @@ export default function App() {
                 window.scrollTo(0, 0);
               }
             }}
-            aria-label={copy.myBadgesTab}
+            aria-label={`${copy.myBadgesTab} (${earnedBadgeCount}/${CRAFT_LIST.length})`}
             aria-current={!scannerOpen && activeTab === 'badges' ? 'page' : undefined}
-            className={`min-h-[44px] flex flex-col items-center justify-center w-full gap-0.5 text-[10px] sm:text-xs font-semibold transition-colors px-1 cursor-pointer ${
+            className={`min-h-[48px] h-full flex flex-col items-center justify-center w-full gap-1 text-[11px] leading-tight sm:text-xs font-semibold transition-colors px-1 cursor-pointer ${
               !scannerOpen && activeTab === 'badges'
                 ? 'text-[#7A1C24] dark:text-[#e56b55]'
                 : 'text-[#57534E] dark:text-[#b8aea4] hover:text-[#1C1917] dark:hover:text-[#f5efe6]'
             }`}
           >
-            <Award className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
+            <span className="relative inline-flex">
+              <Award className="w-[18px] h-[18px] sm:w-5 sm:h-5 shrink-0" />
+              <span
+                aria-hidden="true"
+                dir="ltr"
+                className="absolute -top-1.5 -right-5 text-[10px] font-bold leading-none pointer-events-none tabular-nums text-[#9a6726] dark:text-[#d89b48]"
+              >
+                {earnedBadgeCount}/{CRAFT_LIST.length}
+              </span>
+            </span>
             <span className="sm:hidden whitespace-nowrap truncate max-w-full">{copy.myBadgesTabShort}</span>
             <span className="hidden sm:inline whitespace-nowrap truncate max-w-full">{copy.myBadgesTab}</span>
           </button>
@@ -2500,13 +2542,13 @@ export default function App() {
             }}
             aria-label={copy.youthTab}
             aria-current={!scannerOpen && activeTab === 'youth' ? 'page' : undefined}
-            className={`min-h-[44px] flex flex-col items-center justify-center w-full gap-0.5 text-[10px] sm:text-xs font-semibold transition-colors px-1 cursor-pointer ${
+            className={`min-h-[48px] h-full flex flex-col items-center justify-center w-full gap-1 text-[11px] leading-tight sm:text-xs font-semibold transition-colors px-1 cursor-pointer ${
               !scannerOpen && activeTab === 'youth'
                 ? 'text-[#7A1C24] dark:text-[#e56b55]'
                 : 'text-[#57534E] dark:text-[#b8aea4] hover:text-[#1C1917] dark:hover:text-[#f5efe6]'
             }`}
           >
-            <Handshake className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
+            <Handshake className="w-[18px] h-[18px] sm:w-5 sm:h-5 shrink-0" />
             <span className="sm:hidden whitespace-nowrap truncate max-w-full">{copy.youthTabShort}</span>
             <span className="hidden sm:inline whitespace-nowrap truncate max-w-full">{copy.youthTab}</span>
           </button>
@@ -2526,13 +2568,13 @@ export default function App() {
             }}
             aria-label={copy.dashboardTab}
             aria-current={!scannerOpen && activeTab === 'dashboard' ? 'page' : undefined}
-            className={`min-h-[44px] flex flex-col items-center justify-center w-full gap-0.5 text-[10px] sm:text-xs font-semibold transition-colors px-1 cursor-pointer ${
+            className={`min-h-[48px] h-full flex flex-col items-center justify-center w-full gap-1 text-[11px] leading-tight sm:text-xs font-semibold transition-colors px-1 cursor-pointer ${
               !scannerOpen && activeTab === 'dashboard'
                 ? 'text-[#7A1C24] dark:text-[#e56b55]'
                 : 'text-[#57534E] dark:text-[#b8aea4] hover:text-[#1C1917] dark:hover:text-[#f5efe6]'
             }`}
           >
-            <BarChart3 className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
+            <BarChart3 className="w-[18px] h-[18px] sm:w-5 sm:h-5 shrink-0" />
             <span className="sm:hidden whitespace-nowrap truncate max-w-full">{copy.dashboardTabShort}</span>
             <span className="hidden sm:inline whitespace-nowrap truncate max-w-full">{copy.dashboardTab}</span>
           </button>

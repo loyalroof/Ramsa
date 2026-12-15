@@ -194,7 +194,7 @@ export const AlMandoosChestArcadeGame: React.FC<CraftGameProps> = ({
           </h3>
           <p className="text-sm text-[#57534E] dark:text-[#9BA8B5] mt-1 max-w-2xl">
             {lang === 'ar'
-              ? 'ثبّت الزوايا النحاسية والقفل المركزي، ثم دقّ ١٢ مسماراً قبابياً مذهباً على خشب الأرز قبل نفاد مؤقت الـ ٥٠ ثانية!'
+              ? 'ثبّت الزوايا النحاسية والقفل المركزي، ثم دقّ ١٢ مسمارًا قبابيًا مذهبًا على خشب الأرز قبل نفاد مؤقت الـ ٥٠ ثانية!'
               : 'Fit the brass corner brackets, mount the central hasp lock, and hammer all 12 domed brass studs into the cedar wood before the 50s timer expires!'}
           </p>
         </div>
@@ -519,7 +519,7 @@ export const AlMandoosChestArcadeGame: React.FC<CraftGameProps> = ({
                       ? 'مبارك! أتقنت تطعيم وتثبيت مندوس العروس'
                       : 'Master Mandoos Inlay Victory!'
                     : lang === 'ar'
-                      ? 'انتهى الوقت! حاول مجدداً'
+                      ? 'انتهى الوقت! حاول مجددًا'
                       : "Time's Up!"}
                 </h4>
                 <p className="text-xs sm:text-sm text-[#57534E] dark:text-[#9BA8B5] mt-1">

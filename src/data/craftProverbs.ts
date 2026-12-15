@@ -17,7 +17,7 @@ export const CRAFT_POSTCARD_PROVERBS: Record<CraftId, PostcardProverb[]> = {
     {
       id: 'al-sadu-2',
       en: 'A house woven together with patience and family warmth stands strong through every desert wind.',
-      ar: 'البيت المنسوج بالصبر والمودة يظل ثابتاً أمام كل ريح.',
+      ar: 'البيت المنسوج بالصبر والمودة يظل ثابتًا أمام كل ريح.',
     },
     {
       id: 'al-sadu-3',
@@ -34,7 +34,7 @@ export const CRAFT_POSTCARD_PROVERBS: Record<CraftId, PostcardProverb[]> = {
     {
       id: 'khoos-2',
       en: 'Joined palm fronds hold together tightly—just as a family thrives when every hand helps.',
-      ar: 'خوص النخل يشد بعضه بعضاً، مثل الأهل يوم تتكاتف قلوبهم.',
+      ar: 'خوص النخل يشد بعضه بعضًا، مثل الأهل يوم تتكاتف قلوبهم.',
     },
     {
       id: 'khoos-3',
@@ -90,7 +90,7 @@ export const CRAFT_POSTCARD_PROVERBS: Record<CraftId, PostcardProverb[]> = {
     {
       id: 'dallah-3',
       en: 'A single Finjan shared with elders brings wisdom that no book can replace.',
-      ar: 'فنجان قهوة بصحبة الكبار يساوي سنيناً من الحكمة والسنع.',
+      ar: 'فنجان قهوة بصحبة الكبار يساوي سنين من الحكمة والسنع.',
     },
   ],
   tallie: [
@@ -107,7 +107,7 @@ export const CRAFT_POSTCARD_PROVERBS: Record<CraftId, PostcardProverb[]> = {
     {
       id: 'tallie-3',
       en: 'Like silver and crimson threads on the kajoohah, respect and affection belong woven side by side.',
-      ar: 'مثل خيوط الفضة والحرير على الكاجوجة، الاحترام والمحبة يزدانان معاً.',
+      ar: 'مثل خيوط الفضة والحرير على الكاجوجة، الاحترام والمحبة يزدانان معًا.',
     },
   ],
   bukhoor: [
@@ -192,7 +192,7 @@ export const CRAFT_POSTCARD_PROVERBS: Record<CraftId, PostcardProverb[]> = {
     {
       id: 'mukhallat-3',
       en: 'The finest blends take time—just like every lasting bond within a home.',
-      ar: 'أثمن المخلطات تحتاج وقتاً لتعتّق، تماماً كأجمل الروابط العائلية.',
+      ar: 'أثمن المخلطات تحتاج وقتًا لتعتّق، تمامًا كأجمل الروابط العائلية.',
     },
   ],
   'al-mandoos': [

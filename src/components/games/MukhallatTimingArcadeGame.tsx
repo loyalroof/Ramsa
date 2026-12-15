@@ -255,7 +255,7 @@ export const MukhallatTimingArcadeGame: React.FC<CraftGameProps> = ({
           ok: true,
           text: isBullseye
             ? lang === 'ar'
-              ? `قطرة أولى في المركز تماماً! أضف القطرة الثانية لموازنة ${currentSpec.ar}.`
+              ? `قطرة أولى في المركز تمامًا! أضف القطرة الثانية لموازنة ${currentSpec.ar}.`
               : `Bullseye drop (1/2)! Infuse 1 more drop to balance ${currentSpec.en}.`
             : lang === 'ar'
               ? `تم تقطير القطرة الأولى بنجاح! أضف القطرة الثانية لموازنة الطبقة.`
@@ -269,10 +269,10 @@ export const MukhallatTimingArcadeGame: React.FC<CraftGameProps> = ({
         text:
           pos < currentSpec.minPct
             ? lang === 'ar'
-              ? 'مبكّر قليلاً — انتظر انزلاق المؤشر داخل النطاق المستهدف!'
+              ? 'مبكّر قليلًا — انتظر انزلاق المؤشر داخل النطاق المستهدف!'
               : 'Slightly early — wait for the needle to glide into the target zone!'
             : lang === 'ar'
-              ? 'تجاوزت النطاق قليلاً — اضغط بدقة داخل المنطقة المحددة!'
+              ? 'تجاوزت النطاق قليلًا — اضغط بدقة داخل المنطقة المحددة!'
               : 'Slightly past — tap right inside the glowing target zone!',
       });
     }
@@ -644,7 +644,7 @@ export const MukhallatTimingArcadeGame: React.FC<CraftGameProps> = ({
                       ? 'نجحت في تقطير وموازنة جميع الزيوت العطرية السبعة (١٤ قطرة متقنة) في الوقت المحدد.'
                       : 'You balanced all 7 royal botanical layers (14 calibrated drops) inside the crystal Tolah bottle before time ran out.'
                     : lang === 'ar'
-                      ? 'أعد المحاولة لإكمال وموازنة الطبقات السبعة قبل انتهاء الثواني الـ ٧٥.'
+                      ? 'أعد المحاولة لإكمال وموازنة الطبقات السبع قبل انتهاء الثواني الـ ٧٥.'
                       : 'Play another round to distill and balance all 7 essence layers within 75 seconds.'}
                 </p>
               </div>

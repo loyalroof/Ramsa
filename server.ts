@@ -284,7 +284,7 @@ async function startServer() {
       res.status(503).json({
         error:
           lang === 'ar'
-            ? 'يتطلب المسح الذكي إعداد GEMINI_API_KEY في Settings > Secrets. يمكنك أيضاً اختيار أي حرفة من الصفحة الرئيسية.'
+            ? 'يتطلب المسح الذكي إعداد GEMINI_API_KEY في Settings > Secrets. يمكنك أيضًا اختيار أي حرفة من الصفحة الرئيسية.'
             : 'Gemini Vision requires GEMINI_API_KEY in Settings > Secrets. You can also explore any of the twelve crafts below right away.',
       });
       return;
@@ -556,12 +556,12 @@ async function startServer() {
       ) {
         friendlyMessage =
           lang === 'ar'
-            ? 'خدمة التعرف على الحرف تشهد ضغطاً مؤقتاً الآن. يرجى الضغط على التقاط أو رفع الصورة مجدداً بعد ثوانٍ.'
+            ? 'خدمة التعرف على الحرف تشهد ضغطًا مؤقتًا الآن. يرجى الضغط على التقاط أو رفع الصورة مجددًا بعد ثوانٍ.'
             : 'The craft vision service is experiencing a brief high-demand spike. Please tap Capture or Upload again in a few seconds.';
       } else if (statusCode === 404 || rawMessage.includes('NOT_FOUND')) {
         friendlyMessage =
           lang === 'ar'
-            ? 'نموذج الرؤية الذكية غير متوفر حالياً. يرجى تحديث الإعدادات أو اختيار الحرفة من القائمة.'
+            ? 'نموذج الرؤية الذكية غير متوفر حاليًا. يرجى تحديث الإعدادات أو اختيار الحرفة من القائمة.'
             : 'The configured vision model returned not found. Please check model availability or explore any craft from the home screen.';
       } else if (statusCode === 400 || rawMessage.includes('INVALID_ARGUMENT')) {
         friendlyMessage =
@@ -801,7 +801,7 @@ async function startServer() {
     if (cleanText.length < 8) {
       failClosed(
         'Please share a slightly longer heritage memory (at least a short sentence) before submitting.',
-        'يرجى كتابة ذكرى تراثية أطول قليلاً (جملة قصيرة على الأقل) قبل الإرسال.'
+        'يرجى كتابة ذكرى تراثية أطول قليلًا (جملة قصيرة على الأقل) قبل الإرسال.'
       );
       return;
     }
@@ -827,7 +827,7 @@ async function startServer() {
     if (hasEmail || hasUrl || hasHandle || hasPhoneDigits || hasCrudeSlang) {
       failClosed(
         'For family-friendly community safety, please remove crude language, slang, or personal contact details and rewrite your memory respectfully.',
-        'حرصاً على سلامة المجتمع العائلي، يرجى إزالة الألفاظ غير اللائقة أو بيانات التواصل وإعادة صياغة الذكرى بأسلوب محترم.'
+        'حرصًا على سلامة المجتمع العائلي، يرجى إزالة الألفاظ غير اللائقة أو بيانات التواصل وإعادة صياغة الذكرى بأسلوب محترم.'
       );
       return;
     }
@@ -836,7 +836,7 @@ async function startServer() {
     if (!ai) {
       failClosed(
         'Our AI heritage safety check is temporarily unavailable right now, so your draft could not be published yet. Your text is safe—please try again shortly.',
-        'فحص السلامة الذكي غير متاح مؤقتاً الآن، لذا لم يتم نشر الذكرى بعد. مسودتك محفوظة، يرجى المحاولة مرة أخرى بعد قليل.',
+        'فحص السلامة الذكي غير متاح مؤقتًا الآن، لذا لم يتم نشر الذكرى بعد. مسودتك محفوظة، يرجى المحاولة مرة أخرى بعد قليل.',
         503
       );
       return;

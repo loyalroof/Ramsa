@@ -76,6 +76,9 @@ export function preloadCraftAudioVersions(): Promise<Record<string, string>> {
   if (cachedAudioVersions) {
     return Promise.resolve(cachedAudioVersions);
   }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return Promise.resolve({});
+  }
   if (audioVersionsPromise) {
     return audioVersionsPromise;
   }
@@ -92,6 +95,9 @@ export function preloadCraftAudioVersions(): Promise<Record<string, string>> {
     .then((versions) => {
       cachedAudioVersions = versions;
       return versions;
+    })
+    .finally(() => {
+      audioVersionsPromise = null;
     });
 
   return audioVersionsPromise;

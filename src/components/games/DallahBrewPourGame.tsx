@@ -160,7 +160,7 @@ export const DallahBrewPourGame: React.FC<CraftGameProps> = ({
         onLoomTap(0);
         setPourFeedback(
           lang === 'ar'
-            ? 'انسكب الفنجان! في المجلس يُصبّ الفنجان إلى منتصفه تقريباً — أفرغه وأعد الصب بهدوء.'
+            ? 'انسكب الفنجان! في المجلس يُصبّ الفنجان إلى منتصفه تقريبًا — أفرغه وأعد الصب بهدوء.'
             : 'Overfilled! In the majlis, a Finjan is poured around half-full. Empty & re-pour this cup smoothly.'
         );
         setCupFills((prev) => {
@@ -222,7 +222,7 @@ export const DallahBrewPourGame: React.FC<CraftGameProps> = ({
     } else if (fill < cupSpec.minPct && fill > 0) {
       setPourFeedback(
         lang === 'ar'
-          ? `استمر بالضغط قليلاً لرفع مستوى الفنجان إلى النطاق المطلوب (${cupSpec.minPct}%–${cupSpec.maxPct}%).`
+          ? `استمر بالضغط قليلًا لرفع مستوى الفنجان إلى النطاق المطلوب (${cupSpec.minPct}%–${cupSpec.maxPct}%).`
           : `Hold a moment longer to reach the Finjan target band (${cupSpec.minPct}%–${cupSpec.maxPct}%).`
       );
     }
@@ -595,7 +595,7 @@ export const DallahBrewPourGame: React.FC<CraftGameProps> = ({
                   <span className="font-semibold">
                     {!allIngredientsAdded
                       ? lang === 'ar'
-                        ? 'أضف المكونات أولاً'
+                        ? 'أضف المكونات أولًا'
                         : 'Add ingredients first'
                       : infusionDone
                         ? lang === 'ar'
@@ -603,7 +603,7 @@ export const DallahBrewPourGame: React.FC<CraftGameProps> = ({
                           : 'Brew Ready ✓'
                         : tooHot
                           ? lang === 'ar'
-                            ? 'حرارة مرتفعة — خفّض الجمر قليلاً'
+                            ? 'حرارة مرتفعة — خفّض الجمر قليلًا'
                             : 'Too hot — ease ember slider down'
                           : inSweetSpot
                             ? lang === 'ar'
@@ -659,7 +659,7 @@ export const DallahBrewPourGame: React.FC<CraftGameProps> = ({
                   setSelectedHand('left');
                   setHandNotice(
                     lang === 'ar'
-                      ? 'في السنع الإماراتي، يُمسك الفنجان ويُقدّم للضيف باليد اليمنى دائماً.'
+                      ? 'في السنع الإماراتي، يُمسك الفنجان ويُقدّم للضيف باليد اليمنى دائمًا.'
                       : 'In Emirati majlis custom, always offer and receive the Finjan with your Right Hand.'
                   );
                 }}

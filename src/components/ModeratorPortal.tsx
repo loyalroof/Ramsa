@@ -49,6 +49,7 @@ import {
 } from '../utils/firestoreDashboard';
 import { renderTextWithLtrPhones } from '../utils/formatPhoneBidi';
 import { normalizeCheckStatusBucket } from '../utils/businessStatus';
+import { isNetworkOffline, useOnlineStatus } from '../hooks/useOnlineStatus';
 import { SaduTrimDivider } from './SaduTrimDivider';
 
 type PortalTab = 'submissions' | 'ambassadors' | 'businesses';
@@ -132,20 +133,26 @@ export const ModeratorPasscodeModal: React.FC<ModeratorPasscodeModalProps> = ({
     setVerifying(true);
     try {
       let isAuthorized = false;
-      try {
-        const resp = await fetch('/api/youth-moderator/verify', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ passcode: cleaned }),
-        });
-        const data = (await resp.json().catch(() => ({}))) as { ok?: boolean; error?: string };
-        if (resp.ok && data.ok) {
-          isAuthorized = true;
-        }
-      } catch {
-        // Fallback check if server endpoint is unreachable
+      if (isNetworkOffline()) {
         if (cleaned === 'RAMSA-2026') {
           isAuthorized = true;
+        }
+      } else {
+        try {
+          const resp = await fetch('/api/youth-moderator/verify', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ passcode: cleaned }),
+          });
+          const data = (await resp.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+          if (resp.ok && data.ok) {
+            isAuthorized = true;
+          }
+        } catch {
+          // Fallback check if server endpoint is unreachable
+          if (cleaned === 'RAMSA-2026') {
+            isAuthorized = true;
+          }
         }
       }
 
@@ -372,7 +379,7 @@ function getSchoolLevelLabel(level: YouthSchoolLevel, isAr: boolean): string {
 
 function formatShortDate(iso: string, isAr: boolean): string {
   const dt = new Date(iso);
-  if (Number.isNaN(dt.getTime())) return isAr ? 'حديثاً' : 'Recently';
+  if (Number.isNaN(dt.getTime())) return isAr ? 'حديثًا' : 'Recently';
   return dt.toLocaleDateString(isAr ? 'ar-AE' : 'en-US', {
     month: 'short',
     day: 'numeric',
@@ -394,6 +401,7 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
   onPlayConfirm,
 }) => {
   const isAr = lang === 'ar';
+  const isOnline = useOnlineStatus();
   const [activeTab, setActiveTab] = useState<PortalTab>('submissions');
   const [submissionFilter, setSubmissionFilter] = useState<SubmissionFilter>('pending');
   const [businessFilter, setBusinessFilter] = useState<BusinessFilter>('all');
@@ -432,6 +440,7 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
   }, [actionBanner]);
 
   useEffect(() => {
+    if (!isOnline || isNetworkOffline()) return;
     const unsubSubs = subscribeToYouthSubmissions(setSubmissions);
     const unsubReqs = subscribeToYouthHelpRequests(setRequests);
     const unsubMsgs = subscribeToCommunityMessagesForModerator(setFirestoreMessages);
@@ -452,7 +461,7 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
       unsubMakers();
       unsubCounters();
     };
-  }, []);
+  }, [isOnline]);
 
   // Merge incoming community messages from Firestore + local server store (deduped by name|contact|createdAt day)
   const mergedCommunityMessages = useMemo(() => {
@@ -772,6 +781,15 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
   ) => {
     if (busyItemId) return;
     onPlayClick();
+    if (isNetworkOffline() || !isOnline) {
+      setActionBanner({
+        tone: 'error',
+        text: isAr
+          ? 'أنت غير متصل بالإنترنت حاليًا — يرجى الاتصال لتنفيذ إجراءات الإشراف المباشرة.'
+          : 'You are currently offline — please reconnect to perform live moderation actions.',
+      });
+      return;
+    }
     setBusyItemId(item.key);
     setActionBanner(null);
 
@@ -885,6 +903,15 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
     if (!confirmTerminateAmbassador || terminatingId) return;
     const target = confirmTerminateAmbassador;
     onPlayClick();
+    if (isNetworkOffline() || !isOnline) {
+      setActionBanner({
+        tone: 'error',
+        text: isAr
+          ? 'أنت غير متصل بالإنترنت حاليًا — يرجى الاتصال لتنفيذ إنهاء حساب السفير.'
+          : 'You are currently offline — please reconnect to terminate an ambassador account.',
+      });
+      return;
+    }
     setTerminatingId(target.ambassadorId);
     setActionBanner(null);
 
@@ -906,7 +933,7 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
         setActionBanner({
           tone: 'error',
           text: isAr
-            ? 'تعذر إنهاء حساب السفير حالياً.'
+            ? 'تعذر إنهاء حساب السفير حاليًا.'
             : 'Unable to terminate Youth Ambassador account right now.',
         });
       }
@@ -922,6 +949,15 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
   ) => {
     if (entry.sheetOnly || busyItemId) return;
     onPlayClick();
+    if (isNetworkOffline() || !isOnline) {
+      setActionBanner({
+        tone: 'error',
+        text: isAr
+          ? 'أنت غير متصل بالإنترنت حاليًا — يرجى الاتصال لتحديث حالة توثيق المشروع.'
+          : 'You are currently offline — please reconnect to update business verification status.',
+      });
+      return;
+    }
     setBusyItemId(entry.key);
     setActionBanner(null);
 
@@ -984,7 +1020,7 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
                   ? `تم إلغاء توثيق «${entry.business.businessName}» وإخفاؤه من الدليل العام.`
                   : `Revoked verification for "${entry.business.businessName}" and hidden from the public directory.`
                 : isAr
-                  ? `تم رفض طلب «${entry.business.businessName}» وإبقاؤه مخفياً عن الدليل العام.`
+                  ? `تم رفض طلب «${entry.business.businessName}» وإبقاؤه مخفيًا عن الدليل العام.`
                   : `Declined "${entry.business.businessName}".`,
         });
       } else {
@@ -1003,6 +1039,15 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
   const handleConfirmDeleteBusiness = async (entry: MergedModeratorBusiness) => {
     if (busyItemId || deletingBusinessKey) return;
     onPlayClick();
+    if (isNetworkOffline() || !isOnline) {
+      setActionBanner({
+        tone: 'error',
+        text: isAr
+          ? 'أنت غير متصل بالإنترنت حاليًا — يرجى الاتصال لحذف المشروع من قاعدة البيانات.'
+          : 'You are currently offline — please reconnect to delete this business from the database.',
+      });
+      return;
+    }
     setDeletingBusinessKey(entry.key);
 
     try {
@@ -1060,7 +1105,7 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
       setActionBanner({
         tone: 'success',
         text: isAr
-          ? `تم حذف مشروع «${entry.business.businessName}» نهائياً وإزالته من الدليل العام والبحث.`
+          ? `تم حذف مشروع «${entry.business.businessName}» نهائيًا وإزالته من الدليل العام والبحث.`
           : `Permanently deleted "${entry.business.businessName}" from the database and all public views.`,
       });
     } finally {
@@ -1129,6 +1174,20 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
         </div>
         <SaduTrimDivider compact animate={false} />
       </section>
+
+      {!isOnline && (
+        <div
+          role="status"
+          className="rounded-xl border border-[#9C6631]/40 dark:border-[#D4A36A]/45 bg-[#FAF9F6] dark:bg-[#15120f] px-4 py-3 text-xs sm:text-sm font-medium text-[#7A1C24] dark:text-[#D4A36A] flex items-center gap-2"
+        >
+          <AlertTriangle className="w-4 h-4 shrink-0 text-[#9C6631] dark:text-[#D4A36A]" />
+          <span>
+            {isAr
+              ? 'أنت في وضع عدم الاتصال حاليًا — تتطلب إجراءات الاعتماد والرفض والحذف اتصالًا مباشرًا بالإنترنت.'
+              : 'You are currently offline — moderator approvals, rejections, and deletions require a live internet connection.'}
+          </span>
+        </div>
+      )}
 
       {/* Live Summary KPI Cards */}
       <section
@@ -1362,7 +1421,7 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
             {filteredModerationItems.length === 0 ? (
               <div className="rounded-xl bg-[#FAF9F6] dark:bg-[#0d0b09] border border-[#E6E2DC] dark:border-[#26211c] p-8 text-center text-sm text-[#57534E] dark:text-[#b8aea4]">
                 {isAr
-                  ? 'لا توجد عناصر مطابقة لهذا التصنيف حالياً.'
+                  ? 'لا توجد عناصر مطابقة لهذا التصنيف حاليًا.'
                   : 'No messages or submissions match this filter right now.'}
               </div>
             ) : (
@@ -1564,7 +1623,7 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
                     </h3>
                     <p className="text-xs sm:text-sm text-[#1C1917] dark:text-[#f5efe6] leading-relaxed">
                       {isAr
-                        ? 'سيؤدي هذا الإجراء إلى حذف ملف السفير ورصيده من العملات وساعات التطوع نهائياً وتحديث عداد السفراء المسجلين. لا يمكن التراجع عن هذا الإجراء.'
+                        ? 'سيؤدي هذا الإجراء إلى حذف ملف السفير ورصيده من العملات وساعات التطوع نهائيًا وتحديث عداد السفراء المسجلين. لا يمكن التراجع عن هذا الإجراء.'
                         : 'This permanently removes or tombstones the ambassador record, Ramsa Coins balance, and volunteering log, and decrements the platform registered ambassador counter. This cannot be undone.'}
                     </p>
                   </div>
@@ -1594,7 +1653,7 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
                       <Trash2 className="w-4 h-4 shrink-0" />
                     )}
                     <span>
-                      {isAr ? 'تأكيد إنهاء الحساب نهائياً' : 'Confirm Permanent Termination'}
+                      {isAr ? 'تأكيد إنهاء الحساب نهائيًا' : 'Confirm Permanent Termination'}
                     </span>
                   </button>
                 </div>
@@ -1821,7 +1880,7 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
             {filteredBusinesses.length === 0 ? (
               <div className="rounded-xl bg-[#FAF9F6] dark:bg-[#0d0b09] border border-[#E6E2DC] dark:border-[#26211c] p-8 text-center text-sm text-[#57534E] dark:text-[#b8aea4]">
                 {isAr
-                  ? 'لا توجد مشاريع أو حرفيون مطابقون حالياً.'
+                  ? 'لا توجد مشاريع أو حرفيون مطابقون حاليًا.'
                   : 'No family businesses or makers match your filter right now.'}
               </div>
             ) : (

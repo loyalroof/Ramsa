@@ -464,3 +464,54 @@ export function saveYouthFactCheckAttempt(
     // Gracefully ignore blocked storage
   }
 }
+
+const YOUTH_PLATFORM_STATS_CACHE_KEY = 'ramsa_youth_platform_stats_v1';
+
+export interface CachedYouthPlatformStats {
+  activeCount: number;
+  totalTasksCompleted: number;
+  totalVolunteeringHours?: number;
+}
+
+export function loadCachedYouthStats(): CachedYouthPlatformStats | null {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    const raw = window.localStorage.getItem(YOUTH_PLATFORM_STATS_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CachedYouthPlatformStats> | null;
+    if (!parsed || typeof parsed !== 'object') return null;
+    const activeCount =
+      typeof parsed.activeCount === 'number' && Number.isFinite(parsed.activeCount)
+        ? Math.max(0, Math.floor(parsed.activeCount))
+        : 0;
+    const totalTasksCompleted =
+      typeof parsed.totalTasksCompleted === 'number' &&
+      Number.isFinite(parsed.totalTasksCompleted)
+        ? Math.max(0, Math.floor(parsed.totalTasksCompleted))
+        : 0;
+    const totalVolunteeringHours =
+      typeof parsed.totalVolunteeringHours === 'number' &&
+      Number.isFinite(parsed.totalVolunteeringHours)
+        ? Math.max(0, Math.floor(parsed.totalVolunteeringHours))
+        : 0;
+    return { activeCount, totalTasksCompleted, totalVolunteeringHours };
+  } catch {
+    return null;
+  }
+}
+
+export function saveCachedYouthStats(stats: CachedYouthPlatformStats): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(
+      YOUTH_PLATFORM_STATS_CACHE_KEY,
+      JSON.stringify({
+        activeCount: Math.max(0, Math.floor(stats.activeCount)),
+        totalTasksCompleted: Math.max(0, Math.floor(stats.totalTasksCompleted)),
+        totalVolunteeringHours: Math.max(0, Math.floor(stats.totalVolunteeringHours ?? 0)),
+      })
+    );
+  } catch {
+    // Gracefully ignore blocked storage
+  }
+}

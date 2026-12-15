@@ -197,7 +197,7 @@ export const CulturalCertificate: React.FC<CulturalCertificateProps> = ({
             <div className="space-y-1.5">
               <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#9C6631] dark:text-[#D4A36A]">
                 {lang === 'ar'
-                  ? 'المستوى ١٢ / ١٢ · شهادة مقفلة حالياً'
+                  ? 'المستوى ١٢ / ١٢ · شهادة مقفلة حاليًا'
                   : '12 / 12 MILESTONE · STRICTLY LOCKED UNTIL COMPLETION'}
               </p>
               <h2
@@ -235,7 +235,7 @@ export const CulturalCertificate: React.FC<CulturalCertificateProps> = ({
             </div>
             <p className="text-[11px] text-[#57534E] dark:text-[#9BA8B5] tabular-nums">
               {lang === 'ar'
-                ? `متبقي ${remainingCount} أوسمة لفتح الشهادة`
+                ? `متبقٍ ${remainingCount} أوسمة لفتح الشهادة`
                 : `${remainingCount} ${remainingCount === 1 ? 'milestone' : 'milestones'} remaining to unlock`}
             </p>
           </div>
@@ -315,7 +315,7 @@ export const CulturalCertificate: React.FC<CulturalCertificateProps> = ({
     }
 
     setPrintingPdf(true);
-    setPdfStatusMessage(lang === 'ar' ? 'جاري تجهيز وتصدير ملف PDF...' : 'Generating PDF certificate...');
+    setPdfStatusMessage(lang === 'ar' ? 'جارٍ تجهيز وتصدير ملف PDF...' : 'Generating PDF certificate...');
     setPdfDownloadUrl(null);
     setCertificatePreviewImg(null);
 
@@ -370,14 +370,14 @@ export const CulturalCertificate: React.FC<CulturalCertificateProps> = ({
 
       setPdfStatusMessage(
         lang === 'ar'
-          ? 'تم إنشاء الشهادة بنجاح! نظرًا لأن المعاينة محاطة بنظام حماية (Sandbox)، يمكنك النقر بزر الماوس الأيمن (أو الضغط مطولاً) على معاينة الشهادة أدناه لحفظها كصورة أو استخدم زر التحميل المباشر.'
+          ? 'تم إنشاء الشهادة بنجاح! نظرًا لأن المعاينة محاطة بنظام حماية (Sandbox)، يمكنك النقر بزر الماوس الأيمن (أو الضغط مطولًا) على معاينة الشهادة أدناه لحفظها كصورة أو استخدم زر التحميل المباشر.'
           : 'Certificate generated successfully! Because sandboxed previews block automatic file downloads, you can right-click or long-press the certificate preview image below to save it directly, or use the download link.'
       );
     } catch (err) {
       console.warn('PDF export fallback triggered:', err);
       setPdfStatusMessage(
         lang === 'ar'
-          ? 'تعذر إنشاء ملف PDF تلقائياً، جاري فتح نافذة الطباعة...'
+          ? 'تعذر إنشاء ملف PDF تلقائيًا، جارٍ فتح نافذة الطباعة...'
           : 'Automatic PDF export blocked by sandbox; opening print preview...'
       );
       window.print();
@@ -652,7 +652,7 @@ export const CulturalCertificate: React.FC<CulturalCertificateProps> = ({
               <span>
                 {printingPdf
                   ? lang === 'ar'
-                    ? 'جاري تجهيز PDF...'
+                    ? 'جارٍ تجهيز PDF...'
                     : 'Generating PDF...'
                   : lang === 'ar'
                     ? 'طباعة / حفظ PDF'
@@ -680,7 +680,7 @@ export const CulturalCertificate: React.FC<CulturalCertificateProps> = ({
                   <span>
                     {copyingPng
                       ? lang === 'ar'
-                        ? 'جاري تجهيز PNG...'
+                        ? 'جارٍ تجهيز PNG...'
                         : 'Rendering PNG...'
                       : lang === 'ar'
                         ? 'نسخ الشهادة PNG'
@@ -700,7 +700,7 @@ export const CulturalCertificate: React.FC<CulturalCertificateProps> = ({
               <span>
                 {sharingCert
                   ? lang === 'ar'
-                    ? 'جاري المشاركة...'
+                    ? 'جارٍ المشاركة...'
                     : 'Preparing Share...'
                   : lang === 'ar'
                     ? 'مشاركة الشهادة'
@@ -725,7 +725,7 @@ export const CulturalCertificate: React.FC<CulturalCertificateProps> = ({
               {isNameLocked && (
                 <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#1E4632] dark:text-[#7CD4A6]">
                   <Lock className="w-3 h-3 shrink-0" />
-                  <span>{lang === 'ar' ? 'الاسم مثبّت نهائياً' : 'Name Permanently Locked'}</span>
+                  <span>{lang === 'ar' ? 'الاسم مثبّت نهائيًا' : 'Name Permanently Locked'}</span>
                 </span>
               )}
             </div>
@@ -798,7 +798,7 @@ export const CulturalCertificate: React.FC<CulturalCertificateProps> = ({
             <span>
               {saving
                 ? lang === 'ar'
-                  ? 'جاري الحفظ...'
+                  ? 'جارٍ الحفظ...'
                   : 'Recording...'
                 : isNameLocked
                   ? lang === 'ar'
@@ -846,7 +846,7 @@ export const CulturalCertificate: React.FC<CulturalCertificateProps> = ({
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
               <p className="font-semibold text-[#1E4632] dark:text-[#7CD4A6]">
                 {lang === 'ar'
-                  ? 'صورة الشهادة عالية الدقة (PNG) — انقر بزر الماوس الأيمن أو اضغط مطولاً للحفظ، أو نزّل الملف مباشرة:'
+                  ? 'صورة الشهادة عالية الدقة (PNG) — انقر بزر الماوس الأيمن أو اضغط مطولًا للحفظ، أو نزّل الملف مباشرة:'
                   : 'High-Resolution Certificate PNG — right-click or long-press image to save, or download directly:'}
               </p>
               {pngDownloadUrl && (
@@ -894,7 +894,7 @@ export const CulturalCertificate: React.FC<CulturalCertificateProps> = ({
               <div className="rounded-xl bg-[#FAF9F6] dark:bg-[#0B1117] border border-[#E6E2DC] dark:border-[#24313F] p-3 space-y-2">
                 <p className="text-[11px] font-semibold text-[#57534E] dark:text-[#9BA8B5]">
                   {lang === 'ar'
-                    ? 'معاينة الشهادة القابلة للحفظ (انقر بزر الماوس الأيمن أو اضغط مطولاً لحفظ الصورة):'
+                    ? 'معاينة الشهادة القابلة للحفظ (انقر بزر الماوس الأيمن أو اضغط مطولًا لحفظ الصورة):'
                     : 'Saveable Certificate Preview (Right-click or long-press image to save directly):'}
                 </p>
                 <div className="overflow-x-auto rounded-lg border border-[#E6E2DC] dark:border-[#24313F] bg-white">
@@ -965,7 +965,7 @@ export const CulturalCertificate: React.FC<CulturalCertificateProps> = ({
               <div className="text-center space-y-4 max-w-2xl mx-auto">
                 <p className="text-xs sm:text-sm uppercase tracking-[0.16em] text-[#57534E] dark:text-[#9BA8B5]">
                   {lang === 'ar'
-                    ? 'تُمنح هذه الشهادة تقديراً لـ'
+                    ? 'تُمنح هذه الشهادة تقديرًا لـ'
                     : 'Presented in recognition of cultural exploration to'}
                 </p>
 

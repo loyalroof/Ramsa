@@ -24,6 +24,7 @@ import {
   loadCachedBusinessSubmissions,
   type CachedBusinessSubmission,
 } from '../utils/localProgress';
+import { isNetworkOffline, useOnlineStatus } from '../hooks/useOnlineStatus';
 import { SaduTrimDivider } from './SaduTrimDivider';
 
 interface CheckBusinessStatusCardProps {
@@ -70,6 +71,7 @@ export const CheckBusinessStatusCard: React.FC<CheckBusinessStatusCardProps> = (
   cachedSubmissions,
 }) => {
   const isAr = lang === 'ar';
+  const isOnline = useOnlineStatus();
   const [queryInput, setQueryInput] = useState('');
   const [checking, setChecking] = useState(false);
   const [activeCheckingId, setActiveCheckingId] = useState<string | null>(null);
@@ -110,22 +112,25 @@ export const CheckBusinessStatusCard: React.FC<CheckBusinessStatusCardProps> = (
       return;
     }
 
+    const offline = isNetworkOffline() || !isOnline;
     setChecking(true);
     setActiveCheckingId(cleaned.toUpperCase());
     try {
-      const [firestoreRes, apiRes] = await Promise.all([
-        lookupMakerSubmissionStatusInFirestore(cleaned).catch(() => null),
-        fetch(`/api/businesses/status?query=${encodeURIComponent(cleaned)}`)
-          .then(async (r) => {
-            if (!r.ok) return null;
-            const data = (await r.json().catch(() => null)) as {
-              found?: boolean;
-              result?: BusinessStatusLookupResult;
-            } | null;
-            return data?.found && data.result ? data.result : null;
-          })
-          .catch(() => null),
-      ]);
+      const [firestoreRes, apiRes] = offline
+        ? [null, null]
+        : await Promise.all([
+            lookupMakerSubmissionStatusInFirestore(cleaned).catch(() => null),
+            fetch(`/api/businesses/status?query=${encodeURIComponent(cleaned)}`)
+              .then(async (r) => {
+                if (!r.ok) return null;
+                const data = (await r.json().catch(() => null)) as {
+                  found?: boolean;
+                  result?: BusinessStatusLookupResult;
+                } | null;
+                return data?.found && data.result ? data.result : null;
+              })
+              .catch(() => null),
+          ]);
 
       const candidates: BusinessStatusLookupResult[] = [];
       if (firestoreRes) candidates.push(firestoreRes);
@@ -163,7 +168,16 @@ export const CheckBusinessStatusCard: React.FC<CheckBusinessStatusCardProps> = (
       const resolved = pickMostAuthoritativeResult(candidates);
       if (!resolved) {
         setResult(null);
-        setNotFound(true);
+        if (offline) {
+          setNotFound(false);
+          setErrorMsg(
+            isAr
+              ? 'أنت غير متصل بالإنترنت حاليًا — يرجى الاتصال بالإنترنت للتحقق من حالة الطلب المباشرة من الخادم.'
+              : 'You are currently offline — please reconnect to check live verification status from the server.'
+          );
+        } else {
+          setNotFound(true);
+        }
       } else {
         setResult(resolved);
         setNotFound(false);
@@ -200,7 +214,7 @@ export const CheckBusinessStatusCard: React.FC<CheckBusinessStatusCardProps> = (
             cardBorder: 'border-[#7A1C24]/35 dark:border-[#E2858D]/35',
             icon: <XCircle className="w-4 h-4 shrink-0" />,
             message: isAr
-              ? 'تم رفض طلبكم — يمكنكم تحديث تفاصيل المشروع وإعادة التقديم مجدداً.'
+              ? 'تم رفض طلبكم — يمكنكم تحديث تفاصيل المشروع وإعادة التقديم مجددًا.'
               : 'Your submission was declined — feel free to update your details and submit again.',
           }
         : {
@@ -210,7 +224,7 @@ export const CheckBusinessStatusCard: React.FC<CheckBusinessStatusCardProps> = (
             cardBorder: 'border-[#D97706]/35 dark:border-[#F59E0B]/35',
             icon: <Clock className="w-4 h-4 shrink-0" />,
             message: isAr
-              ? 'طلبكم قيد المراجعة حالياً من قِبل فريق رمسة.'
+              ? 'طلبكم قيد المراجعة حاليًا من قِبل فريق رمسة.'
               : 'Your submission is currently under review by our team.',
           }
     : null;

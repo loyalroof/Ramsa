@@ -18,9 +18,9 @@ export const CRAFT_STORIES: Record<CraftId, CraftStory> = {
     oasisOrigin: 'Mezaira’a, Liwa Oasis — Al Dhafra',
     oasisOriginAr: 'مزيرعة، واحة ليوا — الظفرة',
     generationLineage: 'Third-generation weaver (42 years at the ground loom)',
-    generationLineageAr: 'الجيل الثالث في النسج (٤٢ عاماً على النول الأرضي)',
+    generationLineageAr: 'الجيل الثالث في النسج (٤٢ عامًا على النول الأرضي)',
     materials: 'Hand-spun desert sheep wool, camel hair, pomegranate rind & henna dyes',
-    materialsAr: 'صوف الغنم المغزول يدوياً، وبر الإبل، وأصباغ الرمان والحناء الطبيعية',
+    materialsAr: 'صوف الغنم المغزول يدويًا، وبر الإبل، وأصباغ الرمان والحناء الطبيعية',
     storyParagraphs: [
       'Across the quiet courtyards of Mezaira’a in Liwa, Al-Sadu weaving begins long before the warp threads are stretched across wooden stakes in the sand. Wool is sheared, washed, and spun with a wooden drop spindle (maghzal) while elders share proverbs and family histories.',
       'Each diamond (shajarah) and serrated ridge (durs) woven into the strip reflects the silhouette of Liwa’s dunes, oasis palms, and desert trails—turning everyday tent dividers and cushions into living Emirati memory.',
@@ -93,7 +93,7 @@ export const CRAFT_STORIES: Record<CraftId, CraftStory> = {
     oasisOrigin: 'Al Mariyah & Liwa Crescent — Al Dhafra',
     oasisOriginAr: 'المارية وقوس ليوا — الظفرة',
     generationLineage: 'Over 65 years tending sweet-water oasis palm wells',
-    generationLineageAr: 'أكثر من ٦٥ عاماً في رعاية آبار الواحة العذبة',
+    generationLineageAr: 'أكثر من ٦٥ عامًا في رعاية آبار الواحة العذبة',
     materials: 'Sun-ripened Khalas, Dabbas & Shishi dates cured on woven palm mats',
     materialsAr: 'تمور الخلاص والدباس والشيشي المجففة تحت شمس ليوا على الحصر',
     storyParagraphs: [
@@ -274,11 +274,11 @@ export const CRAFT_STORIES: Record<CraftId, CraftStory> = {
     makerName: 'Traditional Emirati Burqa Craft',
     makerNameAr: 'تراث تفصيل وصقل البرقع الإماراتي',
     makerFamilyRole: 'Indigo Al-Sheel Tailoring & Cowrie Burnishing',
-    makerFamilyRoleAr: 'حرفة قص قماش الشيل وصقله تقليدياً',
+    makerFamilyRoleAr: 'حرفة قص قماش الشيل وصقله تقليديًا',
     oasisOrigin: 'Madinat Zayed & Liwa — Al Dhafra',
     oasisOriginAr: 'مدينة زايد وليوا — الظفرة',
     generationLineage: 'Four generations tailoring hand-burnished indigo burqas',
-    generationLineageAr: 'أربعة أجيال في تفصيل البراقع المصقولة يدوياً',
+    generationLineageAr: 'أربعة أجيال في تفصيل البراقع المصقولة يدويًا',
     materials: 'Stiffened indigo-dyed cotton (al-sheel), carved wooden bridge (al-saif), braided cords (al-shubuq)',
     materialsAr: 'قماش الشيل المصبوغ بالنيلة، عود السيف الخشبي، وخيوط الشبق الحمراء',
     storyParagraphs: [
@@ -365,7 +365,7 @@ export const CRAFT_STORIES: Record<CraftId, CraftStory> = {
     ],
     heritageQuote:
       'A gentle stitch on the leather hood keeps the falcon calm until the desert wind calls.',
-    heritageQuoteAr: 'الصقر خوي النشامى في البر، وبرقعه ومنقلته عز وسمت ورثناه أباً عن جد.',
+    heritageQuoteAr: 'الصقر خوي النشامى في البر، وبرقعه ومنقلته عز وسمت ورثناه أبًا عن جد.',
     gameTitle: 'Stitch & Fit the Falconer’s Burqu’',
     gameTitleAr: 'لعبة خياطة البرقع ونسج المنقلة',
     weavingChallengeTitle: 'Al-Menqala Arm-Cuff Weave',
