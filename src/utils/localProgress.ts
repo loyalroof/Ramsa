@@ -289,6 +289,25 @@ export function saveCachedBusinessSubmission(
   return next;
 }
 
+export function removeCachedBusinessSubmission(
+  submissionId: string
+): CachedBusinessSubmission[] {
+  const cleanId = submissionId.trim().toUpperCase();
+  const existing = loadCachedBusinessSubmissions();
+  if (!cleanId) return existing;
+
+  const next = existing.filter((item) => item.submissionId !== cleanId);
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(MY_BUSINESS_SUBMISSIONS_KEY, JSON.stringify(next));
+    }
+  } catch {
+    // Gracefully ignore storage quota or privacy mode errors
+  }
+
+  return next;
+}
+
 const MEMORY_HEARTS_KEY = 'ramsa_memory_hearts_v1';
 const MEMORY_REPORTS_KEY = 'ramsa_memory_reports_v1';
 

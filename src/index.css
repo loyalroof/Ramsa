@@ -56,6 +56,11 @@
   [dir="rtl"] h4 {
     font-family: "Readex Pro", sans-serif;
   }
+
+  [lang="ar"] body,
+  [dir="rtl"] body {
+    line-height: 1.75;
+  }
 }
 
 /* Warm Espresso-Charcoal Dark Mode Theme Mapping */
@@ -152,6 +157,29 @@
 [dir="rtl"] .font-amiri,
 [dir="rtl"] .font-sans {
   font-family: "Readex Pro", sans-serif !important;
+}
+
+.font-arabic,
+.font-readex-craft,
+[lang="ar"] :is(h2, h3, h4, p, li, label, figcaption, blockquote):not(.leading-none),
+[dir="rtl"] :is(h2, h3, h4, p, li, label, figcaption, blockquote):not(.leading-none) {
+  line-height: 1.75;
+}
+
+[lang="ar"] h1,
+[dir="rtl"] h1 {
+  line-height: 1.45;
+}
+
+.font-arabic.truncate,
+.font-readex-craft.truncate,
+[lang="ar"] .truncate,
+[dir="rtl"] .truncate,
+[lang="ar"].truncate,
+[dir="rtl"].truncate {
+  line-height: 1.75;
+  padding-top: 0.125rem;
+  padding-bottom: 0.125rem;
 }
 
 .map-label-inter {

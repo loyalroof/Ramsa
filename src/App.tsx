@@ -49,6 +49,7 @@ import {
   loadCachedBusinessSubmissions,
   loadCachedYouthStats,
   loadLocalUserProgress,
+  removeCachedBusinessSubmission,
   saveCachedBusinessSubmission,
   saveCachedYouthStats,
   saveLocalUserProgress,
@@ -1309,6 +1310,11 @@ export default function App() {
     };
   };
 
+  const handleRemoveCachedBusinessSubmission = (submissionId: string) => {
+    const nextCached = removeCachedBusinessSubmission(submissionId);
+    setCachedBusinessSubmissions(nextCached);
+  };
+
   const handleMakerProfileView = (business: FamilyBusiness) => {
     const makerKey = normalizeMakerStatKey(business.businessName);
     setDashboard((prev) => {
@@ -1372,6 +1378,19 @@ export default function App() {
       el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       const nameInput = document.getElementById('ramsa-visitor-name') as HTMLInputElement | null;
       nameInput?.focus({ preventScroll: true });
+    }, 60);
+  };
+
+  const navigateToExploreAlDhafra = () => {
+    clearKeepRamsaTimer();
+    handleClickSound();
+    setScannerOpen(false);
+    setActiveTab('visitor');
+    setActiveCraftId(null);
+    keepRamsaTimerRef.current = window.setTimeout(() => {
+      keepRamsaTimerRef.current = null;
+      const el = document.getElementById('explore-al-dhafra');
+      el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }, 60);
   };
 
@@ -1823,7 +1842,7 @@ export default function App() {
                   <div className="relative overflow-hidden px-5 pt-5 pb-6 sm:px-8 sm:pt-8 sm:pb-6 lg:px-10 lg:pt-10 lg:pb-6">
                     <HeroAtmosphere isNightMode={isNightMode} />
                     <div className="relative z-10 grid grid-cols-1 lg:grid-cols-12 lg:grid-rows-[auto_1fr] gap-y-6 lg:gap-x-8 items-start">
-                      <div className="lg:col-span-6 lg:col-start-1 lg:row-start-1 relative space-y-3.5 max-w-3xl min-w-0">
+                      <div className="lg:col-span-7 lg:col-start-1 lg:row-start-1 relative space-y-3.5 max-w-3xl min-w-0">
                         <div className="animate-hero-enter space-y-1.5">
                           <p className="text-[11px] sm:text-xs font-semibold uppercase tracking-[0.18em] text-[#9C6631] dark:text-[#D4A36A] leading-relaxed">
                             {copy.heroOverline}
@@ -1838,7 +1857,9 @@ export default function App() {
                         >
                           <h1
                             id="hero-headline"
-                            className="font-editorial text-3xl sm:text-5xl font-bold leading-[1.1] text-[#7A1C24] dark:text-[#f5efe6] [text-wrap:balance]"
+                            className={`font-editorial text-3xl sm:text-5xl font-bold ${
+                              lang === 'ar' ? 'leading-[1.4]' : 'leading-[1.1]'
+                            } text-[#7A1C24] dark:text-[#f5efe6] [text-wrap:balance]`}
                           >
                             {lang === 'ar' ? (
                               <>
@@ -1852,7 +1873,13 @@ export default function App() {
                               </>
                             )}
                           </h1>
-                          <p className="font-arabic text-base sm:text-lg font-semibold text-[#9C6631] dark:text-[#D4A36A]">
+                          <p
+                            lang="ar"
+                            dir="rtl"
+                            className={`font-arabic text-base sm:text-lg font-semibold leading-relaxed text-[#9C6631] dark:text-[#D4A36A] ${
+                              lang === 'ar' ? 'text-right' : 'text-left'
+                            }`}
+                          >
                             {lang === 'ar' ? (
                               <>
                                 حكايات السدو والخوص والتمور من قلب واحة ليوا —{' '}
@@ -1874,33 +1901,48 @@ export default function App() {
                       </div>
 
                       <div
-                        className="lg:col-span-6 lg:col-start-7 lg:row-start-1 lg:row-span-2 lg:self-center flex items-center justify-center animate-hero-enter"
+                        className="lg:col-span-5 lg:col-start-8 lg:row-start-1 lg:row-span-2 lg:self-center flex items-center justify-center animate-hero-enter"
                         style={{ animationDelay: '180ms' }}
                       >
                         <HeroHeritageIllustration lang={lang} onScanClick={openScanner} />
                       </div>
 
-                      {/* Primary Camera Scan + Keep the Ramsa Going */}
+                      {/* Primary Camera Scan + Keep the Ramsa Going + Explore Al Dhafra Now! */}
                       <div
-                        className="lg:col-span-6 lg:col-start-1 lg:row-start-2 lg:self-start flex flex-wrap items-center gap-3 animate-hero-enter"
+                        className="lg:col-span-7 lg:col-start-1 lg:row-start-2 lg:self-start grid grid-cols-3 sm:inline-flex sm:flex-nowrap items-stretch sm:items-center gap-1.5 sm:gap-2 w-full sm:w-auto animate-hero-enter"
                         style={{ animationDelay: '220ms' }}
                       >
                         <button
                           type="button"
                           onClick={openScanner}
-                          className="min-h-[50px] flex-1 sm:flex-none px-6 py-3 rounded-xl bg-[#1E4632] dark:bg-[#e56b55] text-white dark:text-[#fffaf5] text-sm sm:text-base font-semibold inline-flex items-center justify-center gap-2.5 hover:opacity-95 ramsa-btn-tactile"
+                          className={`min-h-[42px] px-2 sm:px-3 lg:px-2.5 xl:px-3.5 py-2 rounded-xl bg-[#1E4632] dark:bg-[#e56b55] text-white dark:text-[#fffaf5] text-xs sm:text-sm lg:text-xs xl:text-sm font-semibold inline-flex items-center justify-center gap-1 sm:gap-1.5 hover:opacity-95 ramsa-btn-tactile sm:whitespace-nowrap text-center min-w-0 cursor-pointer ${
+                            lang === 'ar' ? 'leading-relaxed' : 'leading-tight'
+                          }`}
                         >
-                          <Camera className="w-5 h-5 shrink-0" />
+                          <Camera className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
                           <span>{copy.scanBtn}</span>
                         </button>
 
                         <button
                           type="button"
                           onClick={navigateToKeepRamsa}
-                          className="min-h-[50px] flex-1 sm:flex-none px-5 py-3 rounded-xl border border-[#7A1C24] dark:border-[#3d332d] bg-[#FAF9F6]/92 dark:bg-[#26201c]/95 text-[#7A1C24] dark:text-[#f5efe6] text-sm font-semibold inline-flex items-center justify-center gap-2 hover:bg-[#FAF9F6] dark:hover:bg-[#26201c] ramsa-btn-tactile"
+                          className={`min-h-[42px] px-2 sm:px-3 lg:px-2.5 xl:px-3.5 py-2 rounded-xl border border-[#7A1C24] dark:border-[#3d332d] bg-[#FAF9F6]/92 dark:bg-[#26201c]/95 text-[#7A1C24] dark:text-[#f5efe6] text-xs sm:text-sm lg:text-xs xl:text-sm font-semibold inline-flex items-center justify-center gap-1 sm:gap-1.5 hover:bg-[#FAF9F6] dark:hover:bg-[#26201c] ramsa-btn-tactile sm:whitespace-nowrap text-center min-w-0 cursor-pointer ${
+                            lang === 'ar' ? 'leading-relaxed' : 'leading-tight'
+                          }`}
                         >
-                          <Send className="w-4 h-4 shrink-0" />
+                          <Send className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
                           <span>{copy.keepRamsaQuickBtn}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={navigateToExploreAlDhafra}
+                          className={`min-h-[42px] px-2 sm:px-3 lg:px-2.5 xl:px-3.5 py-2 rounded-xl border border-[#9C6631] dark:border-[#d89b48] bg-[#FAF9F6]/95 dark:bg-[#1f1a17]/95 text-[#9C6631] dark:text-[#d89b48] text-xs sm:text-sm lg:text-xs xl:text-sm font-semibold inline-flex items-center justify-center gap-1 sm:gap-1.5 hover:bg-[#9C6631]/10 dark:hover:bg-[#d89b48]/15 ramsa-btn-tactile sm:whitespace-nowrap text-center min-w-0 cursor-pointer ${
+                            lang === 'ar' ? 'leading-relaxed' : 'leading-tight'
+                          }`}
+                        >
+                          <Compass className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                          <span>{copy.exploreNowQuickBtn}</span>
                         </button>
                       </div>
                     </div>
@@ -1934,10 +1976,10 @@ export default function App() {
                                 className="w-11 h-11 rounded-lg object-cover shrink-0 border border-[#E6E2DC] dark:border-[#26211c]"
                               />
                               <div className="min-w-0">
-                                <span className="block font-amiri text-sm font-bold text-[#1C1917] dark:text-[#f5efe6] leading-snug">
+                                <span className="block font-amiri text-sm font-bold text-[#1C1917] dark:text-[#f5efe6] leading-relaxed">
                                   {lang === 'ar' ? craft.shortLabelAr : craft.shortLabel}
                                 </span>
-                                <span className="block text-[11px] text-[#9C6631] dark:text-[#D4A36A] leading-snug mt-0.5 truncate">
+                                <span className="block text-[11px] text-[#9C6631] dark:text-[#D4A36A] leading-relaxed mt-0.5 py-0.5 truncate">
                                   {lang === 'ar' ? craft.gameTitleAr : craft.gameTitle}
                                 </span>
                               </div>
@@ -2205,6 +2247,7 @@ export default function App() {
             exploredCraftIds={exploredCraftIds}
             lastSubmittedBusinessId={lastSubmittedBusinessId}
             cachedBusinessSubmissions={cachedBusinessSubmissions}
+            onRemoveCachedBusinessSubmission={handleRemoveCachedBusinessSubmission}
             openFamilyFormSignal={familyFormOpenSignal}
             highlightFamilySection={highlightFamilySection}
             onCreateBusiness={handleCreateBusiness}
@@ -2465,15 +2508,15 @@ export default function App() {
             }}
             aria-label={copy.visitorTab}
             aria-current={!scannerOpen && activeTab === 'visitor' ? 'page' : undefined}
-            className={`min-h-[48px] h-full flex flex-col items-center justify-center w-full gap-1 text-[11px] leading-tight sm:text-xs font-semibold transition-colors px-1 cursor-pointer ${
+            className={`min-h-[48px] h-full flex flex-col items-center justify-center w-full gap-0.5 text-[11px] leading-relaxed sm:text-xs font-semibold transition-colors px-1 cursor-pointer ${
               !scannerOpen && activeTab === 'visitor'
                 ? 'text-[#7A1C24] dark:text-[#e56b55]'
                 : 'text-[#57534E] dark:text-[#b8aea4] hover:text-[#1C1917] dark:hover:text-[#f5efe6]'
             }`}
           >
             <Compass className="w-[18px] h-[18px] sm:w-5 sm:h-5 shrink-0" />
-            <span className="sm:hidden whitespace-nowrap truncate max-w-full">{copy.visitorTabShort}</span>
-            <span className="hidden sm:inline whitespace-nowrap truncate max-w-full">{copy.visitorTab}</span>
+            <span className="sm:hidden whitespace-nowrap truncate max-w-full py-0.5 leading-relaxed">{copy.visitorTabShort}</span>
+            <span className="hidden sm:inline whitespace-nowrap truncate max-w-full py-0.5 leading-relaxed">{copy.visitorTab}</span>
           </button>
 
           <button
@@ -2491,15 +2534,15 @@ export default function App() {
             }}
             aria-label={copy.souqTab}
             aria-current={!scannerOpen && activeTab === 'souq' ? 'page' : undefined}
-            className={`min-h-[48px] h-full flex flex-col items-center justify-center w-full gap-1 text-[11px] leading-tight sm:text-xs font-semibold transition-colors px-1 cursor-pointer ${
+            className={`min-h-[48px] h-full flex flex-col items-center justify-center w-full gap-0.5 text-[11px] leading-relaxed sm:text-xs font-semibold transition-colors px-1 cursor-pointer ${
               !scannerOpen && activeTab === 'souq'
                 ? 'text-[#7A1C24] dark:text-[#e56b55]'
                 : 'text-[#57534E] dark:text-[#b8aea4] hover:text-[#1C1917] dark:hover:text-[#f5efe6]'
             }`}
           >
             <Store className="w-[18px] h-[18px] sm:w-5 sm:h-5 shrink-0" />
-            <span className="sm:hidden whitespace-nowrap truncate max-w-full">{copy.souqTabShort}</span>
-            <span className="hidden sm:inline whitespace-nowrap truncate max-w-full">{copy.souqTab}</span>
+            <span className="sm:hidden whitespace-nowrap truncate max-w-full py-0.5 leading-relaxed">{copy.souqTabShort}</span>
+            <span className="hidden sm:inline whitespace-nowrap truncate max-w-full py-0.5 leading-relaxed">{copy.souqTab}</span>
           </button>
 
           <button
@@ -2516,7 +2559,7 @@ export default function App() {
             }}
             aria-label={`${copy.myBadgesTab} (${earnedBadgeCount}/${CRAFT_LIST.length})`}
             aria-current={!scannerOpen && activeTab === 'badges' ? 'page' : undefined}
-            className={`min-h-[48px] h-full flex flex-col items-center justify-center w-full gap-1 text-[11px] leading-tight sm:text-xs font-semibold transition-colors px-1 cursor-pointer ${
+            className={`min-h-[48px] h-full flex flex-col items-center justify-center w-full gap-0.5 text-[11px] leading-relaxed sm:text-xs font-semibold transition-colors px-1 cursor-pointer ${
               !scannerOpen && activeTab === 'badges'
                 ? 'text-[#7A1C24] dark:text-[#e56b55]'
                 : 'text-[#57534E] dark:text-[#b8aea4] hover:text-[#1C1917] dark:hover:text-[#f5efe6]'
@@ -2532,8 +2575,8 @@ export default function App() {
                 {earnedBadgeCount}/{CRAFT_LIST.length}
               </span>
             </span>
-            <span className="sm:hidden whitespace-nowrap truncate max-w-full">{copy.myBadgesTabShort}</span>
-            <span className="hidden sm:inline whitespace-nowrap truncate max-w-full">{copy.myBadgesTab}</span>
+            <span className="sm:hidden whitespace-nowrap truncate max-w-full py-0.5 leading-relaxed">{copy.myBadgesTabShort}</span>
+            <span className="hidden sm:inline whitespace-nowrap truncate max-w-full py-0.5 leading-relaxed">{copy.myBadgesTab}</span>
           </button>
 
           <button
@@ -2551,15 +2594,15 @@ export default function App() {
             }}
             aria-label={copy.youthTab}
             aria-current={!scannerOpen && activeTab === 'youth' ? 'page' : undefined}
-            className={`min-h-[48px] h-full flex flex-col items-center justify-center w-full gap-1 text-[11px] leading-tight sm:text-xs font-semibold transition-colors px-1 cursor-pointer ${
+            className={`min-h-[48px] h-full flex flex-col items-center justify-center w-full gap-0.5 text-[11px] leading-relaxed sm:text-xs font-semibold transition-colors px-1 cursor-pointer ${
               !scannerOpen && activeTab === 'youth'
                 ? 'text-[#7A1C24] dark:text-[#e56b55]'
                 : 'text-[#57534E] dark:text-[#b8aea4] hover:text-[#1C1917] dark:hover:text-[#f5efe6]'
             }`}
           >
             <Handshake className="w-[18px] h-[18px] sm:w-5 sm:h-5 shrink-0" />
-            <span className="sm:hidden whitespace-nowrap truncate max-w-full">{copy.youthTabShort}</span>
-            <span className="hidden sm:inline whitespace-nowrap truncate max-w-full">{copy.youthTab}</span>
+            <span className="sm:hidden whitespace-nowrap truncate max-w-full py-0.5 leading-relaxed">{copy.youthTabShort}</span>
+            <span className="hidden sm:inline whitespace-nowrap truncate max-w-full py-0.5 leading-relaxed">{copy.youthTab}</span>
           </button>
 
           <button
@@ -2577,15 +2620,15 @@ export default function App() {
             }}
             aria-label={copy.dashboardTab}
             aria-current={!scannerOpen && activeTab === 'dashboard' ? 'page' : undefined}
-            className={`min-h-[48px] h-full flex flex-col items-center justify-center w-full gap-1 text-[11px] leading-tight sm:text-xs font-semibold transition-colors px-1 cursor-pointer ${
+            className={`min-h-[48px] h-full flex flex-col items-center justify-center w-full gap-0.5 text-[11px] leading-relaxed sm:text-xs font-semibold transition-colors px-1 cursor-pointer ${
               !scannerOpen && activeTab === 'dashboard'
                 ? 'text-[#7A1C24] dark:text-[#e56b55]'
                 : 'text-[#57534E] dark:text-[#b8aea4] hover:text-[#1C1917] dark:hover:text-[#f5efe6]'
             }`}
           >
             <BarChart3 className="w-[18px] h-[18px] sm:w-5 sm:h-5 shrink-0" />
-            <span className="sm:hidden whitespace-nowrap truncate max-w-full">{copy.dashboardTabShort}</span>
-            <span className="hidden sm:inline whitespace-nowrap truncate max-w-full">{copy.dashboardTab}</span>
+            <span className="sm:hidden whitespace-nowrap truncate max-w-full py-0.5 leading-relaxed">{copy.dashboardTabShort}</span>
+            <span className="hidden sm:inline whitespace-nowrap truncate max-w-full py-0.5 leading-relaxed">{copy.dashboardTab}</span>
           </button>
         </div>
       </nav>

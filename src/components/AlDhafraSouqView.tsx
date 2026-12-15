@@ -162,6 +162,7 @@ interface AlDhafraSouqViewProps {
   exploredCraftIds?: CraftId[];
   lastSubmittedBusinessId?: string;
   cachedBusinessSubmissions?: CachedBusinessSubmission[];
+  onRemoveCachedBusinessSubmission?: (submissionId: string) => void;
   openFamilyFormSignal?: number;
   highlightFamilySection?: boolean;
   onCreateBusiness: (
@@ -192,6 +193,7 @@ export const AlDhafraSouqView: React.FC<AlDhafraSouqViewProps> = ({
   exploredCraftIds = [],
   lastSubmittedBusinessId,
   cachedBusinessSubmissions,
+  onRemoveCachedBusinessSubmission,
   openFamilyFormSignal = 0,
   highlightFamilySection = false,
   onCreateBusiness,
@@ -1318,6 +1320,7 @@ export const AlDhafraSouqView: React.FC<AlDhafraSouqViewProps> = ({
         lang={lang}
         businesses={businesses}
         cachedSubmissions={cachedBusinessSubmissions}
+        onRemoveCachedSubmission={onRemoveCachedBusinessSubmission}
         lastSubmittedBusinessId={lastSubmittedBusinessId}
         openFormSignal={openFamilyFormSignal}
         highlighted={highlightFamilySection}

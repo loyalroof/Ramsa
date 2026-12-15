@@ -627,10 +627,10 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
                   <div className="min-w-0">
                     {lang === 'ar' ? (
                       <>
-                        <span className="block font-readex-craft font-normal text-sm text-[#1C1917] dark:text-[#EDEAE4] leading-snug">
+                        <span className="block font-readex-craft font-normal text-sm text-[#1C1917] dark:text-[#EDEAE4] leading-relaxed">
                           {craft.shortLabelAr}
                         </span>
-                        <span className="block font-readex-craft font-normal text-[11px] text-[#9C6631] dark:text-[#D4A36A] truncate">
+                        <span className="block font-readex-craft font-normal text-[11px] text-[#9C6631] dark:text-[#D4A36A] leading-relaxed py-0.5 truncate">
                           {craft.gameTitleAr}
                         </span>
                       </>
@@ -639,7 +639,7 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
                         <span className="block font-serif font-medium text-sm text-[#1C1917] dark:text-[#EDEAE4] leading-snug">
                           {craft.shortLabel}
                         </span>
-                        <span className="block font-readex-craft font-bold text-[11px] text-[#9C6631] dark:text-[#D4A36A] truncate">
+                        <span className="block font-readex-craft font-bold text-[11px] text-[#9C6631] dark:text-[#D4A36A] leading-relaxed py-0.5 truncate">
                           {craft.gameTitle}
                         </span>
                       </>

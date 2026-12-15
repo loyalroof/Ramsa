@@ -29,6 +29,7 @@ interface FamilyBusinessesSectionProps {
   lang?: Lang;
   businesses: FamilyBusiness[];
   cachedSubmissions?: CachedBusinessSubmission[];
+  onRemoveCachedSubmission?: (submissionId: string) => void;
   lastSubmittedBusinessId?: string;
   onPlayClick: () => void;
   onCreateBusiness: (
@@ -68,6 +69,7 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
   lang = 'en',
   businesses,
   cachedSubmissions,
+  onRemoveCachedSubmission,
   lastSubmittedBusinessId,
   onPlayClick,
   onCreateBusiness,
@@ -678,6 +680,7 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
         lang={lang}
         businesses={businesses}
         cachedSubmissions={cachedSubmissions}
+        onRemoveCachedSubmission={onRemoveCachedSubmission}
         prefillQuery={submittedSubmissionId ?? lastSubmittedBusinessId ?? undefined}
         onPlayClick={onPlayClick}
       />
@@ -861,7 +864,9 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
                 <div className="space-y-1">
                   <h3
                     dir={isNameAr ? 'rtl' : 'ltr'}
-                    className={`font-editorial text-xl font-bold leading-snug text-[#7A1C24] dark:text-[#E2858D] ${textAlignClass}`}
+                    className={`font-editorial text-xl font-bold ${
+                      isNameAr ? 'leading-relaxed' : 'leading-snug'
+                    } text-[#7A1C24] dark:text-[#E2858D] ${textAlignClass}`}
                   >
                     {displayName}
                   </h3>

@@ -157,6 +157,33 @@ function getCurrentWeekKey(): string {
   return `${utc.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`;
 }
 
+function getEpochDayIndex(dayKey: string): number {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dayKey);
+  if (!match) return 0;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  return Math.floor(Date.UTC(year, month - 1, day) / 86400000);
+}
+
+function getIsoWeekIndex(weekKey: string): number {
+  const match = /^(\d{4})-W(\d{2})$/.exec(weekKey);
+  if (!match) return 0;
+  const year = Number(match[1]);
+  const week = Number(match[2]);
+  const jan4 = new Date(Date.UTC(year, 0, 4));
+  const jan4Day = jan4.getUTCDay() || 7;
+  const week1ThursdayMs = jan4.getTime() + (4 - jan4Day) * 86400000;
+  const targetThursdayMs = week1ThursdayMs + (week - 1) * 7 * 86400000;
+  return Math.floor(targetThursdayMs / (7 * 86400000));
+}
+
+function rotateArrayByOffset<T>(items: readonly T[], offset: number): T[] {
+  if (items.length <= 1) return [...items];
+  const shift = ((offset % items.length) + items.length) % items.length;
+  return [...items.slice(shift), ...items.slice(0, shift)];
+}
+
 function getCurrentMonthLabel(isAr: boolean): string {
   try {
     return new Intl.DateTimeFormat(isAr ? 'ar-AE' : 'en-AE', {
@@ -481,21 +508,51 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
   const [deleteAccountError, setDeleteAccountError] = useState<string | null>(null);
   const [deletedNotice, setDeletedNotice] = useState<string | null>(null);
 
-  const weekKey = getCurrentWeekKey();
-  const dayKey = getCurrentDayKey();
+  const [weekKey, setWeekKey] = useState<string>(() => getCurrentWeekKey());
+  const [dayKey, setDayKey] = useState<string>(() => getCurrentDayKey());
+
+  // Automatically refresh active calendar date (YYYY-MM-DD) and ISO week (YYYY-Www) on midnight/week rollover or tab focus
+  useEffect(() => {
+    const syncCycleKeys = () => {
+      const nextDay = getCurrentDayKey();
+      const nextWeek = getCurrentWeekKey();
+      setDayKey((prev) => (prev === nextDay ? prev : nextDay));
+      setWeekKey((prev) => (prev === nextWeek ? prev : nextWeek));
+    };
+    const intervalId = window.setInterval(syncCycleKeys, 30000);
+    window.addEventListener('focus', syncCycleKeys);
+    document.addEventListener('visibilitychange', syncCycleKeys);
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', syncCycleKeys);
+      document.removeEventListener('visibilitychange', syncCycleKeys);
+    };
+  }, []);
+
+  const epochDayIndex = useMemo(() => getEpochDayIndex(dayKey), [dayKey]);
+  const isoWeekIndex = useMemo(() => getIsoWeekIndex(weekKey), [weekKey]);
+
   const discoveryCycleKey = `weekly_discovery_${weekKey}`;
   const verifyCycleKey = `weekly_verify_${weekKey}`;
   const factCheckCycleKey = `daily_factcheck_${dayKey}`;
   const tipCycleKey = `daily_tip_${dayKey}`;
   const routeGuideCycleKey = `route_guide_${dayKey}`;
 
+  // Rotate featured Souq crafts each ISO week across the full 12-craft heritage bank
+  const featuredDiscoveryCrafts = useMemo(() => {
+    const total = CRAFT_LIST.length;
+    if (total <= 6) return CRAFT_LIST;
+    const offset = (((isoWeekIndex * 3) % total) + total) % total;
+    return Array.from({ length: 6 }, (_, i) => CRAFT_LIST[(offset + i) % total]);
+  }, [isoWeekIndex]);
+
   // Crafts automatically checked off only when actually opened/explored in Al Dhafra Souq
   const exploredDiscoveryCrafts = useMemo(
     () =>
-      CRAFT_LIST.slice(0, 6)
+      featuredDiscoveryCrafts
         .map((c) => c.id)
         .filter((id) => exploredCraftIds.includes(id)),
-    [exploredCraftIds]
+    [featuredDiscoveryCrafts, exploredCraftIds]
   );
 
   // Real-time leaderboard, registered counter, Souq help requests, and submissions listeners
@@ -657,23 +714,56 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
     };
   }, [deleteModalOpen, deletingAccount]);
 
+  const rankedLeaderboard = useMemo(() => {
+    const sorted = [...leaderboard].sort((a, b) => {
+      if (b.coins !== a.coins) return b.coins - a.coins;
+      if (b.tasksCompleted !== a.tasksCompleted) return b.tasksCompleted - a.tasksCompleted;
+      return a.ambassadorId.localeCompare(b.ambassadorId);
+    });
+    let currentRankValue = 0;
+    let prevCoins: number | null = null;
+    return sorted.map((ambassador, index) => {
+      if (prevCoins === null || ambassador.coins !== prevCoins) {
+        currentRankValue = index + 1;
+        prevCoins = ambassador.coins;
+      }
+      return { ambassador, rank: currentRankValue };
+    });
+  }, [leaderboard]);
+
+  const rankCounts = useMemo(() => {
+    const counts: Record<number, number> = {};
+    for (const item of rankedLeaderboard) {
+      counts[item.rank] = (counts[item.rank] ?? 0) + 1;
+    }
+    return counts;
+  }, [rankedLeaderboard]);
+
+  const podiumTiers = useMemo(() => {
+    return [1, 2, 3]
+      .map((rank) => ({
+        rank,
+        entries: rankedLeaderboard.filter((item) => item.rank === rank),
+      }))
+      .filter((tier) => tier.entries.length > 0);
+  }, [rankedLeaderboard]);
+
   const currentRank = useMemo(() => {
     if (!liveSignedInAmbassador) return null;
-    const idx = leaderboard.findIndex(
-      (item) => item.ambassadorId === liveSignedInAmbassador.ambassadorId
+    const match = rankedLeaderboard.find(
+      (item) => item.ambassador.ambassadorId === liveSignedInAmbassador.ambassadorId
     );
-    return idx >= 0 ? idx + 1 : null;
-  }, [leaderboard, liveSignedInAmbassador]);
+    return match ? match.rank : null;
+  }, [rankedLeaderboard, liveSignedInAmbassador]);
 
-  const topAmbassador = leaderboard.length > 0 ? leaderboard[0] : null;
   const monthLabel = getCurrentMonthLabel(isAr);
 
-  // Weekly guided verification prompt derived from CRAFT_STORIES (rotates smoothly by week)
+  // Weekly guided verification prompt derived from CRAFT_STORIES (rotates cleanly through all 12 crafts by ISO week)
   const verificationPrompt = useMemo(() => {
-    const prompts = [
+    const bank = [
       {
         craft: CRAFT_STORIES['al-sadu'],
-        questionEn: `According to Ramsa's Souq catalog, where do Al-Sadu ground-loom weavers gather natural dye and wool materials in ${CRAFT_STORIES['al-sadu'].oasisOrigin}?`,
+        questionEn: `According to Ramsa's Souq catalog, what natural materials and dyes do Al-Sadu ground-loom weavers use in ${CRAFT_STORIES['al-sadu'].oasisOrigin}?`,
         questionAr: `وفقًا لدليل سوق رمسة في ${CRAFT_STORIES['al-sadu'].oasisOriginAr}، ما هي المواد الطبيعية الأساسية في نسيج السدو؟`,
         options: [
           {
@@ -717,14 +807,259 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
           },
         ],
       },
+      {
+        craft: CRAFT_STORIES['liwa-dates'],
+        questionEn:
+          'Which celebrated Liwa Oasis date varieties are cured naturally under the desert sun on woven palm mats in Al Dhafra?',
+        questionAr:
+          'ما أبرز أصناف تمور واحة ليوا التي تُجفف طبيعيًا تحت الشمس على الحصر المنسوجة في الظفرة؟',
+        options: [
+          {
+            id: 'correct',
+            en: 'Sun-ripened Khalas, Dabbas & Shishi dates watered by sweet oasis wells',
+            ar: 'تمور الخلاص والدباس والشيشي المروية من عيون الواحة العذبة',
+          },
+          {
+            id: 'opt-b',
+            en: 'Wild alpine berries dried inside cedar storage chests',
+            ar: 'ثمار جبلية مجففة داخل صناديق خشب الأرز',
+          },
+          {
+            id: 'opt-c',
+            en: 'Saltwater mangrove pods roasted over iron griddles',
+            ar: 'قرون القرم البحرية المحمصة على الصاج الحديدي',
+          },
+        ],
+      },
+      {
+        craft: CRAFT_STORIES.kharas,
+        questionEn:
+          'How did Al Dhafra families traditionally keep Liwa dates cool and collect pure amber date syrup (dibs) before modern refrigeration?',
+        questionAr:
+          'كيف كان أهالي الظفرة يحفظون تمور ليوا باردة ويستخلصون الدبس الصافي قبل الثلاجات الحديثة؟',
+        options: [
+          {
+            id: 'correct',
+            en: 'By sealing harvests in breathable fired clay Kharas jars and stone madbasa presses',
+            ar: 'بحفظ التمور في جرار الخرس الفخارية المسامية والمدبسة الحجرية',
+          },
+          {
+            id: 'opt-b',
+            en: 'By storing dates in airtight tin barrels buried beneath coastal salt flats',
+            ar: 'بتخزين التمور في براميل معدنية مدفونة في السبخات الساحلية',
+          },
+          {
+            id: 'opt-c',
+            en: 'By boiling fresh dates with rosewater inside glass tolah flasks',
+            ar: 'بغلي الرطب مع ماء الورد داخل قوارير التولة الزجاجية',
+          },
+        ],
+      },
+      {
+        craft: CRAFT_STORIES.dallah,
+        questionEn:
+          'What natural filter is tucked inside the curved spout of an Emirati brass Dallah to strain cardamom and lightly roasted coffee beans?',
+        questionAr:
+          'ما المادة الطبيعية التي تُوضع داخل مصب الدلة الإماراتية لتصفية القهوة والهيل؟',
+        options: [
+          {
+            id: 'correct',
+            en: 'Natural palm-fiber lifah tucked neatly into the curved crescent spout',
+            ar: 'ليف النخل الطبيعي الموضوع داخل المصب الهلالي للدلة',
+          },
+          {
+            id: 'opt-b',
+            en: 'Double-layered indigo al-sheel cotton stiffened with beeswax',
+            ar: 'قماش الشيل المصبوغ بالنيلة والمثبت بشمع النحل',
+          },
+          {
+            id: 'opt-c',
+            en: 'Fine desert quartz gravel rinsed in falaj water',
+            ar: 'حصى الصحراء الناعم المغسول بماء الفلج',
+          },
+        ],
+      },
+      {
+        craft: CRAFT_STORIES.tallie,
+        questionEn:
+          'Which traditional cushioned dome and bobbin technique produces the shimmering Tallie braid stitched onto Emirati dresses?',
+        questionAr:
+          'ما الأداة التراثية المستخدمة لضفر خيوط التلي الفضية والحريرية لتزيين الأزياء الإماراتية؟',
+        options: [
+          {
+            id: 'correct',
+            en: 'The cushioned kajoohah pillow with 6 to 12 wooden bobbins crossed in rhythm',
+            ar: 'وسادة الكاجوجة التي تُدار عليها بكرات الخوصة الفضية والحرير بانتظام',
+          },
+          {
+            id: 'opt-b',
+            en: 'A wooden drop spindle (maghzal) staked directly into desert dunes',
+            ar: 'المغزل الخشبي المثبت مباشرة بأوتاد في الرمال',
+          },
+          {
+            id: 'opt-c',
+            en: 'Carved brass hammer studs driven onto cedar chest edges',
+            ar: 'مسامير النحاس المطروقة على أطراف خشب الأرز',
+          },
+        ],
+      },
+      {
+        craft: CRAFT_STORIES.bukhoor,
+        questionEn:
+          'What vessel and aromatic ingredients create the welcoming fragrance of traditional Al Dhafra Majlis Bukhoor?',
+        questionAr:
+          'ما المكونات والأداة التقليدية لإعداد وتبخير المجالس بالبخور الإماراتي في الظفرة؟',
+        options: [
+          {
+            id: 'correct',
+            en: 'Aged oud shavings, Taif rosewater, frankincense & musk warmed in a clay Mabkhara',
+            ar: 'دقة العود المعتق وماء الورد واللبان والمسك على جمر المبخرة الفخارية',
+          },
+          {
+            id: 'opt-b',
+            en: 'Crushed pomegranate rind and acacia bark boiled in leather waterskins',
+            ar: 'قشر الرمان المطحون ولحاء القرظ المغلي في القرب الجلدية',
+          },
+          {
+            id: 'opt-c',
+            en: 'Unbleached desert sheep fleece dyed with green cardamom pods',
+            ar: 'صوف الغنم غير المبيض المصبوغ بحبوب الهيل الأخضر',
+          },
+        ],
+      },
+      {
+        craft: CRAFT_STORIES['al-burqa'],
+        questionEn:
+          'How do Emirati artisans give the indigo-dyed cotton cloth (al-sheel) of Al-Burqa its signature metallic bronze-indigo sheen?',
+        questionAr:
+          'كيف تصقل الحرفيات قماش الشيل المصبوغ بالنيلة في البرقع الإماراتي ليمنح لمعانه البرونزي الأصيل؟',
+        options: [
+          {
+            id: 'correct',
+            en: 'By hand-burnishing the stiffened cloth with a smooth cowrie shell around the al-saif bridge',
+            ar: 'بصقله يدويًا بصدفة المحار الملساء بعد تثبيت عود السيف الخشبي',
+          },
+          {
+            id: 'opt-b',
+            en: 'By soaking the cotton in date dibs syrup inside clay Kharas jars',
+            ar: 'بنقع القماش في دبس التمر داخل جرار الخرس الفخارية',
+          },
+          {
+            id: 'opt-c',
+            en: 'By braiding palm heart fronds into circular safeefah strips',
+            ar: 'بضفر خوص النخيل على شكل سفيفة دائرية',
+          },
+        ],
+      },
+      {
+        craft: CRAFT_STORIES['al-qirba'],
+        questionEn:
+          'Which botanical ingredients were used in Al Dhafra to tan and cure the desert leather waterskin (Al-Qirba)?',
+        questionAr:
+          'ما المواد النباتية التي استُخدمت في دباغة القربة الجلدية لتحفظ الماء باردًا في الظفرة؟',
+        options: [
+          {
+            id: 'correct',
+            en: 'Crushed pomegranate rinds (rumman), acacia pods (qarat) & waxed linen seams',
+            ar: 'قشر الرمان وعيدان القرظ الطبيعية مع خياطة الدروز بخيط الكتان المشمع',
+          },
+          {
+            id: 'opt-b',
+            en: 'Saffron oil, ambergris, and silver metallic khousah thread',
+            ar: 'منقوع الزعفران والعنبر وخيوط الخوصة الفضية',
+          },
+          {
+            id: 'opt-c',
+            en: 'Unglazed terracotta clay fired over palm-frond embers',
+            ar: 'الطين الفخاري غير المزجج المشوي على جمر سعف النخيل',
+          },
+        ],
+      },
+      {
+        craft: CRAFT_STORIES.falconry,
+        questionEn:
+          'What two classic hand-crafted pieces protect and support the falcon in Al Dhafra’s Bedouin falconry heritage?',
+        questionAr:
+          'ما القطعتان التراثيتان اللتان تحفظان هدوء الصقر وتريحانه على يد الصقار في الظفرة؟',
+        options: [
+          {
+            id: 'correct',
+            en: 'The molded leather hood (Al-Burqu’) and thick woven wool arm cuff (Al-Menqala)',
+            ar: 'البرقع الجلدي المرن والمنقلة المنسوجة والمبطنة بصوف السدو',
+          },
+          {
+            id: 'opt-b',
+            en: 'The circular sarood mat and conical mejabah food cover',
+            ar: 'السرود الدائري والمجبة المخروطية لحفظ الطعام',
+          },
+          {
+            id: 'opt-c',
+            en: 'The cedar Al-Mandoos clasp and copper rosewater distiller',
+            ar: 'قفل المندوس النحاسي ومقطّر ماء الورد النحاسي',
+          },
+        ],
+      },
+      {
+        craft: CRAFT_STORIES.mukhallat,
+        questionEn:
+          'What distinguishes authentic Emirati Mukhallat sold in Souq Al Attareen from modern alcohol-based sprays?',
+        questionAr:
+          'ما الذي يميز المخلطات الإماراتية الأصيلة في سوق العطارين عن العطور الكحولية الحديثة؟',
+        options: [
+          {
+            id: 'correct',
+            en: 'Pure oil-based blending of aged oud, Taif rose, saffron & ambergris in crystal tolahs',
+            ar: 'مزيج زيتي نقي من دهن العود المعتق وورد الطائف والزعفران والعنبر في التولة',
+          },
+          {
+            id: 'opt-b',
+            en: 'Sun-cured Khalas date juice bottled inside porous clay vessels',
+            ar: 'عصير تمر الخلاص المعتق في الأواني الفخارية المسامية',
+          },
+          {
+            id: 'opt-c',
+            en: 'Lightly roasted green coffee beans steeped with palm lifah',
+            ar: 'حبوب القهوة الخضراء المحمصة والمنقوعة مع ليف النخيل',
+          },
+        ],
+      },
+      {
+        craft: CRAFT_STORIES['al-mandoos'],
+        questionEn:
+          'Why were traditional Al-Mandoos heirloom chests built from seasoned teak and cedar and clad with hammered brass studs?',
+        questionAr:
+          'لماذا يُصنع المندوس الإماراتي من خشب الساج والأرز المعتق ويزين بشرائط النحاس والمسامير القبابية؟',
+        options: [
+          {
+            id: 'correct',
+            en: 'Aromatic cedar protects textiles and keepsakes safely while brass studs reinforce every joint',
+            ar: 'لأن خشب الأرز يحفظ المنسوجات والمقتنيات بأمان وتقوي مسامير النحاس جميع الزوايا',
+          },
+          {
+            id: 'opt-b',
+            en: 'To allow well water to seep slowly through the wood and cool summer tents',
+            ar: 'ليتسرب ماء البئر ببطء عبر الخشب ويبرد الخيام الصيفية',
+          },
+          {
+            id: 'opt-c',
+            en: 'To press sun-ripened dates into clear amber syrup',
+            ar: 'لكبس التمور الناضجة واستخلاص الدبس الصافي',
+          },
+        ],
+      },
     ];
-    const weekNumber = Number(weekKey.split('-W')[1] || '1');
-    return prompts[weekNumber % prompts.length];
-  }, [weekKey]);
 
-  // Daily Heritage Reflection & Craft Fact-Check prompt derived from PALM_LORE & CRAFT_STORIES
+    const idx = ((isoWeekIndex % bank.length) + bank.length) % bank.length;
+    const chosen = bank[idx];
+    return {
+      ...chosen,
+      options: rotateArrayByOffset(chosen.options, isoWeekIndex),
+    };
+  }, [isoWeekIndex]);
+
+  // Daily Heritage Reflection & Craft Fact-Check prompt derived from PALM_LORE, CRAFT_STORIES & REGIONAL_DESTINATIONS (rotates cleanly every calendar day)
   const factCheckPrompt = useMemo(() => {
-    const prompts = [
+    const bank = [
       {
         badgeEn: 'Oasis Architecture Fact-Check',
         badgeAr: 'تحقق من عمارة الواحة',
@@ -785,47 +1120,199 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
           },
         ],
       },
+      {
+        badgeEn: 'Al-Sadu Loom Patterns',
+        badgeAr: 'نقوش نول السدو',
+        statementEn:
+          'Heritage Fact-Check: "In Mezaira’a, Al-Sadu geometric diamonds (shajarah) and serrated ridges (durs) reflect the silhouettes of Liwa’s dunes and oasis palms."',
+        statementAr:
+          'مراجعة حقيقة تراثية: «في مزيرعة بليوا، تعكس نقوش السدو كالشجرة والضرس خطوط الكثبان الرملية وعروق النخيل.»',
+        options: [
+          {
+            id: 'correct',
+            en: 'Verified True — Every woven motif records Al Dhafra’s landscape and family memory',
+            ar: 'صحيح وموثق — كل نقشة في السدو تحفظ ملامح بيئة الظفرة وذاكرة أهلها',
+          },
+          {
+            id: 'false-opt',
+            en: 'Inaccurate — Al-Sadu textiles were woven strictly in plain monochrome without patterns',
+            ar: 'غير دقيق — منسوجات السدو كانت تُحاك بلون واحد دون أي نقوش هندسية',
+          },
+        ],
+      },
+      {
+        badgeEn: 'Khoos Basketry Craft',
+        badgeAr: 'حرفة سف الخوص',
+        statementEn:
+          'Heritage Fact-Check: "Braided safeefah strips from soaked Liwa date-palm fronds are stitched into circular sarood dining mats, makhrafah harvest baskets, and conical mejabah food covers."',
+        statementAr:
+          'مراجعة حقيقة تراثية: «تُخاط ضفائر السفيفة المصنوعة من خوص النخيل لصناعة السرود الدائري والمخرفة والمجبة التي تحفظ الطعام.»',
+        options: [
+          {
+            id: 'correct',
+            en: 'Verified True — Nothing from the Liwa palm goes to waste in Khoos household crafts',
+            ar: 'صحيح وموثق — كل جزء من نخلة ليوا يُستثمر بإتقان في حرفة الخوص',
+          },
+          {
+            id: 'false-opt',
+            en: 'Inaccurate — Safeefah strips were hammered from copper wire rather than palm fronds',
+            ar: 'غير دقيق — السفيفة كانت تُصنع من أسلاك النحاس وليس من سعف النخيل',
+          },
+        ],
+      },
+      {
+        badgeEn: 'Madbasa & Clay Kharas',
+        badgeAr: 'المدبسة وجرار الخرس',
+        statementEn:
+          'Heritage Fact-Check: "Unglazed porous clay Kharas jars kept pressed Liwa dates cool in winter while stone madbasa presses yielded clear amber date dibs."',
+        statementAr:
+          'مراجعة حقيقة تراثية: «تحفظ جرار الخرس الفخارية المسامية تمور ليوا باردة، بينما تستخلص المدبسة الحجرية دبس التمر الصافي.»',
+        options: [
+          {
+            id: 'correct',
+            en: 'Verified True — Breathable earthenware and gravity pressing cured harvests naturally',
+            ar: 'صحيح وموثق — الفخار المسامي والمدبسة الحجرية يحفظان التمر ويستخلصان الدبس طبيعيًا',
+          },
+          {
+            id: 'false-opt',
+            en: 'Inaccurate — Kharas jars were glazed in neon enamel and used strictly for perfume oils',
+            ar: 'غير دقيق — جرار الخرس كانت مزججة وتُستخدم حصرًا لحفظ العطور',
+          },
+        ],
+      },
+      {
+        badgeEn: 'Desert Qirba Cooling',
+        badgeAr: 'تبريد القربة الصحراوية',
+        statementEn:
+          'Heritage Fact-Check: "Botanical-tanned Al-Qirba waterskins cured with pomegranate rind and acacia bark allowed tiny droplets to evaporate in the breeze, keeping well water cool across Liwa trails."',
+        statementAr:
+          'مراجعة حقيقة تراثية: «تساعد مسام القربة الجلدية المدبوغة بالرمان والقرظ على تبخر قطرات خفيفة في الهواء لتبقي الماء باردًا في الصحراء.»',
+        options: [
+          {
+            id: 'correct',
+            en: 'Verified True — Natural evaporative cooling turned desert winds into cool oasis hydration',
+            ar: 'صحيح وموثق — التبخر الطبيعي عبر الجلد يحفظ الماء باردًا في رحلات الظفرة',
+          },
+          {
+            id: 'false-opt',
+            en: 'Inaccurate — Al-Qirba waterskins were cast from heavy lead and sealed airtight with tar',
+            ar: 'غير دقيق — القربة كانت تُصب من الرصاص الثقيل وتُغلق بالقطران',
+          },
+        ],
+      },
+      {
+        badgeEn: 'Tallie Kajoohah Loom',
+        badgeAr: 'تلي الكاجوجة',
+        statementEn:
+          'Heritage Fact-Check: "Tallie embroidery is hand-braided over a cushioned kajoohah dome using rhythmic pairs of metallic silver khousah and silk bobbins before being stitched onto kandoora cuffs."',
+        statementAr:
+          'مراجعة حقيقة تراثية: «يُضفر التلي الإماراتي على وسادة الكاجوجة بتحريك بكرات الخوصة الفضية والحرير لتزيين أكمام الكنادير وأطواقها.»',
+        options: [
+          {
+            id: 'correct',
+            en: 'Verified True — Four generations of mothers and daughters have passed down kajoohah braiding',
+            ar: 'صحيح وموثق — توارثت الأمهات والبنات ضفر التلي على الكاجوجة عبر أربعة أجيال',
+          },
+          {
+            id: 'false-opt',
+            en: 'Inaccurate — Tallie trim was stamped onto wool blankets with carved wooden blocks',
+            ar: 'غير دقيق — التلي كان يُطبع على البطانيات الصوفية بقوالب خشبية',
+          },
+        ],
+      },
+      {
+        badgeEn: 'Al-Burqa Indigo Sheen',
+        badgeAr: 'صقل البرقع الإماراتي',
+        statementEn:
+          'Heritage Fact-Check: "Artisans craft Al-Burqa from indigo-dyed al-sheel cotton, insert a carved wooden al-saif bridge, and burnish the surface with a smooth cowrie shell."',
+        statementAr:
+          'مراجعة حقيقة تراثية: «يُفصّل البرقع الإماراتي من قماش الشيل المصبوغ بالنيلة مع عود السيف الخشبي ويُصقل بصدفة المحار الملساء.»',
+        options: [
+          {
+            id: 'correct',
+            en: 'Verified True — Cowrie-shell burnishing creates Al-Burqa’s signature bronze-indigo sheen',
+            ar: 'صحيح وموثق — الصقل بصدفة المحار يمنح البرقع لمعانه البرونزي المميز',
+          },
+          {
+            id: 'false-opt',
+            en: 'Inaccurate — Al-Burqa was woven exclusively from stiffened date-palm trunk fibers',
+            ar: 'غير دقيق — البرقع كان يُنسج حصرًا من ألياف جذوع النخيل',
+          },
+        ],
+      },
+      {
+        badgeEn: 'Al-Mandoos Heirloom Chest',
+        badgeAr: 'صناعة المندوس التراثي',
+        statementEn:
+          'Heritage Fact-Check: "Seasoned teak and cedar panels in an Al-Mandoos chest protect woven garments and keepsakes while hammered brass strips and domed studs reinforce every corner."',
+        statementAr:
+          'مراجعة حقيقة تراثية: «تحمي ألواح خشب الساج والأرز المعتق في المندوس المنسوجات والمقتنيات، بينما تقوّي شرائط النحاس والمسامير القبابية زواياه.»',
+        options: [
+          {
+            id: 'correct',
+            en: 'Verified True — Cedar joinery and brass hardware preserved family heirlooms across generations',
+            ar: 'صحيح وموثق — نجارة الأرز وتطريق النحاس حفظت أمانات الأسر عبر الأجيال',
+          },
+          {
+            id: 'false-opt',
+            en: 'Inaccurate — Al-Mandoos chests were molded from sun-dried desert clay without wood',
+            ar: 'غير دقيق — المندوس كان يُشكّل من طين الصحراء المجفف بالشمس دون خشب',
+          },
+        ],
+      },
     ];
-    const dayNumber = Number(dayKey.replace(/-/g, '') || '1');
-    return prompts[dayNumber % prompts.length];
-  }, [dayKey]);
+    const idx = ((epochDayIndex % bank.length) + bank.length) % bank.length;
+    const chosen = bank[idx];
+    return {
+      ...chosen,
+      options: rotateArrayByOffset(chosen.options, epochDayIndex),
+    };
+  }, [epochDayIndex]);
 
   const curatedShareTips = useMemo(() => {
-    const palmTip = PALM_LORE[0];
-    const secondPalmTip = PALM_LORE[1];
-    const fortDest = REGIONAL_DESTINATIONS[0];
-    const souqDest = REGIONAL_DESTINATIONS[1];
-    return [
-      {
-        id: 'tip-tadbeer',
-        titleEn: palmTip.titleEn,
-        titleAr: palmTip.titleAr,
-        textEn: `${palmTip.titleEn}: ${palmTip.bodyEn} — Shared via Ramsa Youth (Al Dhafra)`,
-        textAr: `${palmTip.titleAr}: ${palmTip.bodyAr} — عبر سفراء الظفرة`,
-      },
-      {
-        id: 'tip-arish',
-        titleEn: secondPalmTip.titleEn,
-        titleAr: secondPalmTip.titleAr,
-        textEn: `${secondPalmTip.titleEn}: ${secondPalmTip.bodyEn} — Shared via Ramsa Youth (Al Dhafra)`,
-        textAr: `${secondPalmTip.titleAr}: ${secondPalmTip.bodyAr} — عبر سفراء الظفرة`,
-      },
-      {
-        id: 'tip-souq',
-        titleEn: souqDest.title,
-        titleAr: souqDest.arabicTitle,
-        textEn: `Route Tip — ${souqDest.title} (${souqDest.driveDuration}): ${souqDest.familyHighlight}. Explore Al Dhafra with Ramsa!`,
-        textAr: `نصيحة مسار — ${souqDest.arabicTitle} (${souqDest.driveDurationAr}): ${souqDest.familyHighlightAr}. اكتشف الظفرة مع رمسة!`,
-      },
-      {
-        id: 'tip-fort',
-        titleEn: fortDest.title,
-        titleAr: fortDest.arabicTitle,
-        textEn: `Route Tip — ${fortDest.title} (${fortDest.distanceFromLiwa}): ${fortDest.familyHighlight}. Explore Al Dhafra with Ramsa!`,
-        textAr: `نصيحة مسار — ${fortDest.arabicTitle} (${fortDest.distanceFromLiwaAr}): ${fortDest.familyHighlightAr}. اكتشف الظفرة مع رمسة!`,
-      },
+    const bank = [
+      ...PALM_LORE.map((palm, idx) => ({
+        id: `tip-palm-${idx}`,
+        titleEn: palm.titleEn,
+        titleAr: palm.titleAr,
+        textEn: `${palm.titleEn}: ${palm.bodyEn} — Shared via Ramsa Youth (Al Dhafra)`,
+        textAr: `${palm.titleAr}: ${palm.bodyAr} — عبر سفراء الظفرة`,
+      })),
+      ...REGIONAL_DESTINATIONS.map((dest) => ({
+        id: `tip-dest-${dest.id}`,
+        titleEn: dest.title,
+        titleAr: dest.arabicTitle,
+        textEn: `Route Tip — ${dest.title} (${dest.driveDuration}): ${dest.familyHighlight}. Explore Al Dhafra with Ramsa!`,
+        textAr: `نصيحة مسار — ${dest.arabicTitle} (${dest.driveDurationAr}): ${dest.familyHighlightAr}. اكتشف الظفرة مع رمسة!`,
+      })),
+      ...CRAFT_LIST.slice(0, 4).map((craft) => ({
+        id: `tip-craft-${craft.id}`,
+        titleEn: craft.shortLabel,
+        titleAr: craft.shortLabelAr,
+        textEn: `Craft Spotlight — ${craft.title} (${craft.oasisOrigin}): ${craft.materials}. Discover at Al Dhafra Souq!`,
+        textAr: `إضاءة تراثية — ${craft.arabicTitle} (${craft.oasisOriginAr}): ${craft.materialsAr}. اكتشفها في سوق الظفرة!`,
+      })),
     ];
-  }, []);
+
+    const total = bank.length;
+    const offset = (((epochDayIndex * 2) % total) + total) % total;
+    return Array.from({ length: 4 }, (_, i) => bank[(offset + i) % total]);
+  }, [epochDayIndex]);
+
+  // Gently sync default featured destination & starter index when the calendar day rolls over
+  useEffect(() => {
+    setSelectedTipIndex(0);
+    if (!routeGuideText.trim() && REGIONAL_DESTINATIONS.length > 0) {
+      const dailyStop =
+        REGIONAL_DESTINATIONS[
+          ((epochDayIndex % REGIONAL_DESTINATIONS.length) + REGIONAL_DESTINATIONS.length) %
+            REGIONAL_DESTINATIONS.length
+        ];
+      if (dailyStop) {
+        setSelectedGuideStopId(dailyStop.id);
+      }
+    }
+  }, [dayKey, epochDayIndex]);
 
   const tipStarterPrefixes = useMemo(
     () =>
@@ -1623,56 +2110,72 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
 
   return (
     <div
+      id="ramsa-youth-top"
       aria-label={isAr ? 'سفراء تراث الظفرة' : 'Ramsa Youth'}
-      className="space-y-8"
+      className="space-y-8 pt-0 sm:pt-1 pb-24 scroll-mt-28 sm:scroll-mt-32"
     >
       {/* Top Header Banner */}
-      <ScrollReveal>
-        <section
-          aria-labelledby="ramsa-youth-heading"
-          className="print:hidden animate-hero-enter relative rounded-2xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] overflow-hidden"
-        >
-          <DatePalmAccent className="hidden sm:block absolute top-1 right-2 w-32 h-32 opacity-40 pointer-events-none" flip />
+      <section
+        aria-labelledby="ramsa-youth-heading"
+        className="print:hidden animate-hero-enter relative rounded-2xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] overflow-hidden scroll-mt-28 sm:scroll-mt-32"
+      >
+        <DatePalmAccent className="hidden sm:block absolute top-1 right-2 w-32 h-32 opacity-40 pointer-events-none" flip />
 
-          <div className="relative p-5 sm:p-8 flex flex-col md:flex-row md:items-end justify-between gap-5">
-            <div className="space-y-2 max-w-2xl">
-              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#9C6631] dark:text-[#D4A36A]">
-                {isAr ? 'سفراء التراث · الظفرة' : 'RAMSA YOUTH · HERITAGE AMBASSADORS'}
-              </p>
-              <h1
-                id="ramsa-youth-heading"
-                className="font-editorial text-3xl sm:text-4xl font-bold text-[#7A1C24] dark:text-[#E2858D] [text-wrap:balance]"
-              >
-                {isAr ? 'سفراء تراث الظفرة' : 'Ramsa Youth Ambassadors'}
-              </h1>
-              <p className="text-sm sm:text-base text-[#57534E] dark:text-[#9BA8B5] leading-relaxed">
+        <div className="relative p-5 sm:p-8 flex flex-col lg:flex-row lg:items-end justify-between gap-5">
+          <div className="flex-1 min-w-0 max-w-2xl space-y-2">
+            <p className="text-xs font-semibold uppercase tracking-[0.18em] leading-normal text-[#9C6631] dark:text-[#D4A36A]">
+              {isAr ? 'سفراء التراث · الظفرة' : 'RAMSA YOUTH · HERITAGE AMBASSADORS'}
+            </p>
+            <h1
+              id="ramsa-youth-heading"
+              className="font-editorial text-3xl sm:text-4xl font-bold leading-tight text-[#7A1C24] dark:text-[#E2858D] [text-wrap:balance]"
+            >
+              {isAr ? 'سفراء تراث الظفرة' : 'Ramsa Youth Ambassadors'}
+            </h1>
+            <p className="text-sm sm:text-base text-[#57534E] dark:text-[#9BA8B5] leading-relaxed">
+              {isAr
+                ? 'انضم إلى سفراء تراث الظفرة، وأنجز مهام السوق الأسبوعية الموجهة لكسب عملات رمسة التراثية والتقدم في لوحة شرف الشهر.'
+                : 'Create your Al Dhafra Youth Ambassador pass, complete guided heritage challenges without open posting, collect octagonal Ramsa Coins, and climb the live monthly leaderboard.'}
+            </p>
+            <p className="text-xs font-semibold text-[#1E4632] dark:text-[#7CD4A6] tabular-nums pt-0.5 flex items-center gap-1.5">
+              <ShieldCheck className="w-4 h-4 shrink-0" />
+              <span>
                 {isAr
-                  ? 'انضم إلى سفراء تراث الظفرة، وأنجز مهام السوق الأسبوعية الموجهة لكسب عملات رمسة التراثية والتقدم في لوحة شرف الشهر.'
-                  : 'Create your Al Dhafra Youth Ambassador pass, complete guided heritage challenges without open posting, collect octagonal Ramsa Coins, and climb the live monthly leaderboard.'}
-              </p>
-              <p className="text-xs font-semibold text-[#1E4632] dark:text-[#7CD4A6] tabular-nums pt-0.5 flex items-center gap-1.5">
-                <ShieldCheck className="w-4 h-4 shrink-0" />
-                <span>
-                  {isAr
-                    ? `${displayAmbassadorCount} سفير مسجل معتمد من فريق رمسة`
-                    : `${displayAmbassadorCount} registered ${displayAmbassadorCount === 1 ? 'ambassador' : 'ambassadors'} reviewed by Ramsa`}
-                </span>
-              </p>
-            </div>
+                  ? `${displayAmbassadorCount} سفير مسجل معتمد من فريق رمسة`
+                  : `${displayAmbassadorCount} registered ${displayAmbassadorCount === 1 ? 'ambassador' : 'ambassadors'} reviewed by Ramsa`}
+              </span>
+            </p>
+          </div>
+
+          <div className="flex flex-row flex-wrap sm:flex-nowrap items-center justify-start sm:justify-end self-stretch sm:self-end gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                onPlayClick();
+                const el = document.getElementById('leaderboard-section');
+                if (el) {
+                  el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }
+              }}
+              className="ramsa-btn-tactile min-h-[40px] px-3.5 py-2 rounded-xl bg-[#7A1C24] dark:bg-[#9C323D] hover:bg-[#5c1e24] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
+            >
+              <Trophy className="w-4 h-4 shrink-0" />
+              <span>{isAr ? 'تصفح لوحة الشرف الآن' : 'Check Leaderboard Now'}</span>
+            </button>
 
             <button
               type="button"
               onClick={onBackToVisitor}
-              className="ramsa-btn-tactile min-h-[46px] px-5 py-2.5 rounded-xl bg-[#1E4632] dark:bg-[#266346] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 hover:opacity-95 whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
+              className="ramsa-btn-tactile min-h-[40px] px-3.5 py-2 rounded-xl bg-[#1E4632] dark:bg-[#266346] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 hover:opacity-95 whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
             >
               {isAr ? <ArrowRight className="w-4 h-4 shrink-0" /> : <ArrowLeft className="w-4 h-4 shrink-0" />}
               <span>{isAr ? 'العودة لتجربة الزائر' : 'Back to Visitor View'}</span>
             </button>
           </div>
+        </div>
 
-          <SaduTrimDivider compact />
-        </section>
-      </ScrollReveal>
+        <SaduTrimDivider compact />
+      </section>
 
       {/* Quick-Jump Section Navigation Bar */}
       <ScrollReveal className="print:hidden">
@@ -1710,7 +2213,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
       </ScrollReveal>
 
       {/* Ambassador Onboarding OR Signed-In Ambassador Card */}
-      <div id="ambassador-pass-section" className="scroll-mt-24">
+      <div id="ambassador-pass-section" className="scroll-mt-28 sm:scroll-mt-32">
         <ScrollReveal>
         {deletedNotice && !liveSignedInAmbassador && (
           <div className="mb-4 rounded-xl bg-[#FAF9F6] dark:bg-[#0E151D] border border-[#9C6631]/45 px-4 py-3 text-xs font-semibold text-[#1C1917] dark:text-[#F4F1EA] flex items-center justify-between gap-3">
@@ -2152,7 +2655,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
       {/* Full-Width Stacked Sections with Consistent Vertical Spacing */}
       <div className="space-y-6 sm:space-y-8">
         {/* Guided Weekly & Ongoing Tasks Checklist */}
-        <div id="weekly-tasks-section" className="scroll-mt-24">
+        <div id="weekly-tasks-section" className="scroll-mt-28 sm:scroll-mt-32">
           <ScrollReveal>
           <div className="rounded-2xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] shadow-sm p-5 sm:p-7 space-y-6">
             <div className="flex flex-wrap items-start justify-between gap-3">
@@ -2164,11 +2667,27 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                   {isAr ? 'المهام الأسبوعية واليومية' : 'Weekly & Daily Ambassador Tasks'}
                 </h2>
               </div>
-              {!liveSignedInAmbassador && (
-                <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-[#FAF9F6] dark:bg-[#0E151D] border border-[#E6E2DC] dark:border-[#2C3A4A] text-[#57534E] dark:text-[#9BA8B5]">
-                  {isAr ? 'أنشئ ملفًا للمطالبة بالعملات' : 'Sign in above to claim coins'}
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  dir="ltr"
+                  className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-[#FAF9F6] dark:bg-[#0E151D] border border-[#E6E2DC] dark:border-[#2C3A4A] text-[#57534E] dark:text-[#CBD5E1] tabular-nums"
+                  title={isAr ? 'يتجدد تلقائيًا كل يوم' : 'Resets automatically each calendar day'}
+                >
+                  {isAr ? `اليوم: ${dayKey}` : `Day: ${dayKey}`}
                 </span>
-              )}
+                <span
+                  dir="ltr"
+                  className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-[#FAF9F6] dark:bg-[#0E151D] border border-[#E6E2DC] dark:border-[#2C3A4A] text-[#57534E] dark:text-[#CBD5E1] tabular-nums"
+                  title={isAr ? 'يتجدد تلقائيًا كل أسبوع' : 'Resets automatically each ISO week'}
+                >
+                  {isAr ? `الأسبوع: ${weekKey}` : `Week: ${weekKey}`}
+                </span>
+                {!liveSignedInAmbassador && (
+                  <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-[#FAF9F6] dark:bg-[#0E151D] border border-[#E6E2DC] dark:border-[#2C3A4A] text-[#57534E] dark:text-[#9BA8B5]">
+                    {isAr ? 'أنشئ ملفًا للمطالبة بالعملات' : 'Sign in above to claim coins'}
+                  </span>
+                )}
+              </div>
             </div>
 
             {taskBannerMessage && (
@@ -2213,7 +2732,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                 </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                  {CRAFT_LIST.slice(0, 6).map((craft) => {
+                  {featuredDiscoveryCrafts.map((craft) => {
                     const checked = exploredDiscoveryCrafts.includes(craft.id);
                     return (
                       <button
@@ -2832,7 +3351,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
         </div>
 
         {/* Incoming Souq Help Requests & 100-Coin Guided Heritage Submissions */}
-        <div id="souq-help-section" className="scroll-mt-24">
+        <div id="souq-help-section" className="scroll-mt-28 sm:scroll-mt-32">
           <ScrollReveal>
           <div className="rounded-2xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] shadow-sm p-5 sm:p-7 space-y-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
@@ -3138,7 +3657,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
 
         {/* Ambassador's Own Recent Submissions Status (Standalone Full-Width Card) */}
         {liveSignedInAmbassador && myRecentSubmissions.length > 0 && (
-          <div id="your-submissions-section" className="scroll-mt-24">
+          <div id="your-submissions-section" className="scroll-mt-28 sm:scroll-mt-32">
             <ScrollReveal>
             <div className="rounded-2xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] shadow-sm p-5 sm:p-7 space-y-4">
               <div className="flex items-center justify-between gap-2">
@@ -3196,7 +3715,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
         )}
 
         {/* Live Monthly Leaderboard & #1 Spotlight */}
-        <div id="leaderboard-section" className="scroll-mt-24">
+        <div id="leaderboard-section" className="scroll-mt-28 sm:scroll-mt-32">
           <ScrollReveal>
           <div className="rounded-2xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] shadow-sm overflow-hidden">
             <div className="p-5 sm:p-6 border-b border-[#E6E2DC] dark:border-[#24313F]">
@@ -3235,54 +3754,194 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                 </div>
               ) : (
                 <>
-                  {/* #1 Ambassador of the Month Spotlight Card */}
-                  {topAmbassador && (
-                    <div className="relative overflow-hidden rounded-xl bg-gradient-to-br from-[#FAF9F6] via-[#F7EFE4] to-[#EFE2CE] dark:from-[#1B1713] dark:via-[#241B14] dark:to-[#191511] border border-[#D4A36A]/65 p-4 space-y-3 shadow-xs">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#7A1C24] text-white text-[10px] font-bold uppercase tracking-wider">
-                          <Trophy className="w-3 h-3 shrink-0" />
-                          <span>
-                            {isAr ? '#١ سفير الشهر في الظفرة' : '#1 Ambassador of the Month'}
-                          </span>
-                        </span>
-                        <span className="text-[11px] font-mono font-bold text-[#9C6631] dark:text-[#D4A36A]">
-                          {topAmbassador.ambassadorId}
-                        </span>
-                      </div>
+                  {/* Top-3 Shared Podium Tiers (Supports Tied Co-Winners via Standard Competition Ranking 1, 1, 3) */}
+                  {podiumTiers.length > 0 && (
+                    <div className="space-y-3">
+                      {podiumTiers
+                        .filter((tier) => tier.rank === 1)
+                        .map((tier) => {
+                          const isTied = tier.entries.length > 1;
+                          const sharedCoins = tier.entries[0]?.ambassador.coins ?? 0;
+                          return (
+                            <div
+                              key={`podium-tier-${tier.rank}`}
+                              className="relative overflow-hidden rounded-xl bg-gradient-to-br from-[#FAF9F6] via-[#F7EFE4] to-[#EFE2CE] dark:from-[#1B1713] dark:via-[#241B14] dark:to-[#191511] border border-[#D4A36A]/65 p-4 space-y-3 shadow-xs"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#7A1C24] text-white text-[10px] font-bold uppercase tracking-wider">
+                                  <Trophy className="w-3 h-3 shrink-0" />
+                                  <span>
+                                    {isTied
+                                      ? isAr
+                                        ? `#١ · المركز الأول مكرر (${tier.entries.length} سفراء)`
+                                        : `#1 · Shared 1st Place (${tier.entries.length} Tied)`
+                                      : isAr
+                                        ? '#١ سفير الشهر في الظفرة'
+                                        : '#1 Ambassador of the Month'}
+                                  </span>
+                                </span>
 
-                      <div className="flex items-center justify-between gap-3">
-                        <div className="flex items-center gap-3 min-w-0">
-                          <div className="w-12 h-12 rounded-xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#D4A36A]/60 flex items-center justify-center shrink-0">
-                            <YouthHeritageIcon
-                              iconId={topAmbassador.heritageIcon}
-                              className="w-8 h-8"
-                            />
-                          </div>
-                          <div className="min-w-0">
-                            <p className="font-editorial text-base font-bold text-[#1C1917] dark:text-[#F4F1EA] truncate">
-                              {topAmbassador.displayName}
-                            </p>
-                            <p className="text-[11px] font-medium text-[#57534E] dark:text-[#CBD5E1] truncate">
-                              {getSchoolLevelLabel(topAmbassador.schoolLevel, isAr)}
-                            </p>
-                          </div>
-                        </div>
+                                <div className="flex items-center gap-1.5 px-3 py-1 rounded-xl bg-[#FFFFFF]/90 dark:bg-[#131B24]/90 border border-[#D4A36A]/50 shrink-0">
+                                  <RamsaCoinEmblem className="w-4 h-4 sm:w-5 sm:h-5" />
+                                  <span className="font-editorial text-base sm:text-lg font-bold tabular-nums text-[#7A1C24] dark:text-[#E2858D]">
+                                    {sharedCoins.toLocaleString()}
+                                  </span>
+                                </div>
+                              </div>
 
-                        <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FFFFFF]/90 dark:bg-[#131B24]/90 border border-[#D4A36A]/50 shrink-0">
-                          <RamsaCoinEmblem className="w-5 h-5" />
-                          <span className="font-editorial text-lg font-bold tabular-nums text-[#7A1C24] dark:text-[#E2858D]">
-                            {topAmbassador.coins.toLocaleString()}
-                          </span>
+                              <div
+                                className={
+                                  isTied
+                                    ? 'grid grid-cols-1 sm:grid-cols-2 gap-3'
+                                    : 'space-y-2'
+                                }
+                              >
+                                {tier.entries.map(({ ambassador: entry }) => {
+                                  const isSelf =
+                                    liveSignedInAmbassador?.ambassadorId === entry.ambassadorId;
+                                  return (
+                                    <div
+                                      key={entry.ambassadorId}
+                                      className={`flex items-center justify-between gap-3 ${
+                                        isTied
+                                          ? 'rounded-xl bg-[#FFFFFF]/75 dark:bg-[#131B24]/75 border border-[#D4A36A]/45 p-3'
+                                          : ''
+                                      }`}
+                                    >
+                                      <div className="flex items-center gap-3 min-w-0">
+                                        <div className="w-12 h-12 rounded-xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#D4A36A]/60 flex items-center justify-center shrink-0">
+                                          <YouthHeritageIcon
+                                            iconId={entry.heritageIcon}
+                                            className="w-8 h-8"
+                                          />
+                                        </div>
+                                        <div className="min-w-0">
+                                          <p className="font-editorial text-base font-bold text-[#1C1917] dark:text-[#F4F1EA] truncate">
+                                            {entry.displayName}
+                                            {isSelf && (
+                                              <span className="ms-1.5 text-[10px] font-semibold text-[#6e262c] dark:text-[#F4A6AD]">
+                                                ({isAr ? 'أنت' : 'You'})
+                                              </span>
+                                            )}
+                                          </p>
+                                          <p className="text-[11px] font-medium text-[#57534E] dark:text-[#CBD5E1] truncate">
+                                            {getSchoolLevelLabel(entry.schoolLevel, isAr)} ·{' '}
+                                            <span className="font-mono font-bold text-[#9C6631] dark:text-[#D4A36A]">
+                                              {entry.ambassadorId}
+                                            </span>
+                                          </p>
+                                        </div>
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          );
+                        })}
+
+                      {podiumTiers.some((tier) => tier.rank === 2 || tier.rank === 3) && (
+                        <div
+                          className={`grid grid-cols-1 ${
+                            podiumTiers.filter((t) => t.rank === 2 || t.rank === 3).length > 1
+                              ? 'md:grid-cols-2'
+                              : ''
+                          } gap-3`}
+                        >
+                          {podiumTiers
+                            .filter((tier) => tier.rank === 2 || tier.rank === 3)
+                            .map((tier) => {
+                              const isSecond = tier.rank === 2;
+                              const isTied = tier.entries.length > 1;
+                              const sharedCoins = tier.entries[0]?.ambassador.coins ?? 0;
+                              return (
+                                <div
+                                  key={`podium-tier-${tier.rank}`}
+                                  className="rounded-xl bg-[#FAF9F6] dark:bg-[#0E151D] border border-[#E6E2DC] dark:border-[#24313F] p-3.5 space-y-2.5"
+                                >
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <span
+                                      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${
+                                        isSecond
+                                          ? 'bg-[#CBD5E1] text-[#1C1917]'
+                                          : 'bg-[#A64B2A] text-white'
+                                      }`}
+                                    >
+                                      <Award className="w-3 h-3 shrink-0" />
+                                      <span>
+                                        {isSecond
+                                          ? isTied
+                                            ? isAr
+                                              ? `#٢ · المركز الثاني مكرر (${tier.entries.length})`
+                                              : `#2 · Tied 2nd Place (${tier.entries.length})`
+                                            : isAr
+                                              ? '#٢ · المركز الثاني'
+                                              : '#2 · 2nd Place'
+                                          : isTied
+                                            ? isAr
+                                              ? `#٣ · المركز الثالث مكرر (${tier.entries.length})`
+                                              : `#3 · Tied 3rd Place (${tier.entries.length})`
+                                            : isAr
+                                              ? '#٣ · المركز الثالث'
+                                              : '#3 · 3rd Place'}
+                                      </span>
+                                    </span>
+
+                                    <div className="flex items-center gap-1 text-xs font-bold tabular-nums text-[#7A1C24] dark:text-[#E2858D]">
+                                      <RamsaCoinEmblem className="w-4 h-4" />
+                                      <span>{sharedCoins.toLocaleString()}</span>
+                                    </div>
+                                  </div>
+
+                                  <div className="space-y-2">
+                                    {tier.entries.map(({ ambassador: entry }) => {
+                                      const isSelf =
+                                        liveSignedInAmbassador?.ambassadorId === entry.ambassadorId;
+                                      return (
+                                        <div
+                                          key={entry.ambassadorId}
+                                          className="flex items-center justify-between gap-2.5 rounded-lg bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] px-3 py-2"
+                                        >
+                                          <div className="flex items-center gap-2.5 min-w-0">
+                                            <div className="w-8 h-8 rounded-lg bg-[#FAF9F6] dark:bg-[#0E151D] border border-[#E6E2DC] dark:border-[#2C3A4A] flex items-center justify-center shrink-0">
+                                              <YouthHeritageIcon
+                                                iconId={entry.heritageIcon}
+                                                className="w-5 h-5"
+                                              />
+                                            </div>
+                                            <div className="min-w-0">
+                                              <p className="text-xs sm:text-sm font-bold text-[#1C1917] dark:text-[#F4F1EA] truncate">
+                                                {entry.displayName}
+                                                {isSelf && (
+                                                  <span className="ms-1.5 text-[10px] font-semibold text-[#6e262c] dark:text-[#F4A6AD]">
+                                                    ({isAr ? 'أنت' : 'You'})
+                                                  </span>
+                                                )}
+                                              </p>
+                                              <p className="text-[11px] text-[#57534E] dark:text-[#9BA8B5] truncate">
+                                                {getSchoolLevelLabel(entry.schoolLevel, isAr)} ·{' '}
+                                                <span className="font-mono">{entry.ambassadorId}</span>
+                                              </p>
+                                            </div>
+                                          </div>
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              );
+                            })}
                         </div>
-                      </div>
+                      )}
                     </div>
                   )}
 
-                  {/* Full Ranked Leaderboard List */}
+                  {/* Full Ranked Leaderboard List (Standard Competition Ranking: 1, 1, 3) */}
                   <ul className="space-y-2">
-                    {leaderboard.map((entry, idx) => {
+                    {rankedLeaderboard.map(({ ambassador: entry, rank }) => {
                       const isSelf =
                         liveSignedInAmbassador?.ambassadorId === entry.ambassadorId;
+                      const isTiedRank = (rankCounts[rank] ?? 0) > 1;
                       return (
                         <li
                           key={entry.ambassadorId}
@@ -3295,16 +3954,16 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                           <div className="flex items-center gap-2.5 min-w-0">
                             <span
                               className={`w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-bold tabular-nums shrink-0 ${
-                                idx === 0
+                                rank === 1
                                   ? 'bg-[#D4A36A] text-[#1C1917]'
-                                  : idx === 1
+                                  : rank === 2
                                     ? 'bg-[#CBD5E1] text-[#1C1917]'
-                                    : idx === 2
+                                    : rank === 3
                                       ? 'bg-[#A64B2A] text-white'
                                       : 'bg-[#EAE5DD] dark:bg-[#1C2632] text-[#57534E] dark:text-[#CBD5E1]'
                               }`}
                             >
-                              {idx + 1}
+                              {rank}
                             </span>
 
                             <div className="w-8 h-8 rounded-lg bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#2C3A4A] flex items-center justify-center shrink-0">
@@ -3320,6 +3979,11 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                                 {isSelf && (
                                   <span className="ms-1.5 text-[10px] font-semibold text-[#6e262c] dark:text-[#F4A6AD]">
                                     ({isAr ? 'أنت' : 'You'})
+                                  </span>
+                                )}
+                                {isTiedRank && (
+                                  <span className="ms-1.5 text-[10px] font-semibold text-[#9C6631] dark:text-[#D4A36A]">
+                                    {isAr ? '(مكرر)' : '(Tied)'}
                                   </span>
                                 )}
                               </p>
@@ -3362,7 +4026,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
       </div>
 
       {/* Dedicated Volunteering Hours & Certificate Section (10-Hour Minimum) */}
-      <div id="volunteering-section" className="scroll-mt-24">
+      <div id="volunteering-section" className="scroll-mt-28 sm:scroll-mt-32">
         <ScrollReveal>
         <section
           id="youth-volunteering-studio"
@@ -3727,7 +4391,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
       </div>
 
       {/* Dedicated Community & Partner Perks Roadmap Section */}
-      <div id="perks-roadmap-section" className="scroll-mt-24">
+      <div id="perks-roadmap-section" className="scroll-mt-28 sm:scroll-mt-32">
         <ScrollReveal>
         <div className="rounded-2xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] shadow-sm overflow-hidden">
           <div className="p-5 sm:p-6 space-y-4">

@@ -53,6 +53,7 @@ export const UI_COPY: Record<
     heroDesc: string;
     scanBtn: string;
     keepRamsaQuickBtn: string;
+    exploreNowQuickBtn: string;
     exploreCraftsLabel: string;
     openCraftPageHint: string;
     breezeBtnOn: string;
@@ -162,6 +163,7 @@ export const UI_COPY: Record<
       'Welcome to Ramsa, your gateway to Al Dhafra’s living traditions. Explore authentic handicrafts, date groves, coastal pearl trails, and family heritage workshops across Liwa and the western oases.',
     scanBtn: 'Scan Craft or Product',
     keepRamsaQuickBtn: 'Keep the Ramsa Going',
+    exploreNowQuickBtn: 'Explore Al Dhafra Now!',
     exploreCraftsLabel: 'Explore All 12 UAE Traditional Souq Treasures & Mini-Games',
     openCraftPageHint: 'Tap to open custom craft page & game →',
     breezeBtnOn: 'Oasis Breeze Active',
@@ -276,6 +278,7 @@ export const UI_COPY: Record<
       'مرحبًا بكم في منصة رمسة، بوابتكم لاستكشاف الحرف التراثية الأصيلة، ومزارع النخيل، ومسارات اللؤلؤ البحري، وورش الأسر المنتجة في واحة ليوا ومنطقة الظفرة.',
     scanBtn: 'امسح الحرفة أو المنتج',
     keepRamsaQuickBtn: 'واصل الرمسة وتواصل معنا',
+    exploreNowQuickBtn: 'اكتشف الظفرة الآن!',
     exploreCraftsLabel: 'تصفح جميع كنوز السوق التراثي الإماراتي الـ ١٢ وألعابها التفاعلية',
     openCraftPageHint: 'اضغط لفتح صفحة الحرفة واللعبة ←',
     breezeBtnOn: 'نسيم الواحة نشط',

@@ -292,7 +292,13 @@ export const MyDhafraRouteView: React.FC<MyDhafraRouteViewProps> = ({
                       referrerPolicy="no-referrer"
                       className="w-10 h-10 rounded-lg object-cover shrink-0 border border-[#E6E2DC] dark:border-[#24313F]"
                     />
-                    <span className={lang === 'ar' ? "font-readex-craft font-normal text-sm text-[#1C1917] dark:text-[#EDEAE4] truncate" : "font-serif font-medium text-sm text-[#1C1917] dark:text-[#EDEAE4] truncate"}>
+                    <span
+                      className={
+                        lang === 'ar'
+                          ? 'font-readex-craft font-normal text-sm text-[#1C1917] dark:text-[#EDEAE4] leading-relaxed py-0.5 truncate'
+                          : 'font-serif font-medium text-sm text-[#1C1917] dark:text-[#EDEAE4] truncate'
+                      }
+                    >
                       {lang === 'ar' ? craft.shortLabelAr : craft.shortLabel}
                     </span>
                   </button>

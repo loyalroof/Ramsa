@@ -203,7 +203,7 @@ export const LocalMakerDashboard: React.FC<LocalMakerDashboardProps> = ({
                   key={dest.id}
                   className="flex items-center justify-between text-sm px-3.5 py-2.5 rounded-xl bg-[#FAF9F6] dark:bg-[#0B1117] border border-[#E6E2DC] dark:border-[#24313F]"
                 >
-                  <span className="text-[#1C1917] dark:text-[#EDEAE4] truncate pe-3">
+                  <span className="text-[#1C1917] dark:text-[#EDEAE4] leading-relaxed py-0.5 truncate pe-3">
                     {lang === 'ar' ? dest.arabicTitle : dest.title}
                   </span>
                   <span className="tabular-nums font-bold text-[#9C6631] dark:text-[#D4A36A] shrink-0">

@@ -9,6 +9,7 @@ import {
   MapPin,
   Search,
   ShieldCheck,
+  Trash2,
   XCircle,
 } from 'lucide-react';
 import { AL_DHAFRA_TOWN_AR, BUSINESS_CATEGORY_AR } from '../data/heritageData';
@@ -22,6 +23,7 @@ import { lookupMakerSubmissionStatusInFirestore } from '../utils/firestoreDashbo
 import {
   MY_BUSINESS_SUBMISSIONS_KEY,
   loadCachedBusinessSubmissions,
+  removeCachedBusinessSubmission,
   type CachedBusinessSubmission,
 } from '../utils/localProgress';
 import { isNetworkOffline, useOnlineStatus } from '../hooks/useOnlineStatus';
@@ -33,6 +35,7 @@ interface CheckBusinessStatusCardProps {
   onPlayClick: () => void;
   prefillQuery?: string;
   cachedSubmissions?: CachedBusinessSubmission[];
+  onRemoveCachedSubmission?: (submissionId: string) => void;
 }
 
 function formatSubmissionTimestamp(iso: string, isAr: boolean): string {
@@ -69,6 +72,7 @@ export const CheckBusinessStatusCard: React.FC<CheckBusinessStatusCardProps> = (
   onPlayClick,
   prefillQuery,
   cachedSubmissions,
+  onRemoveCachedSubmission,
 }) => {
   const isAr = lang === 'ar';
   const isOnline = useOnlineStatus();
@@ -373,6 +377,35 @@ export const CheckBusinessStatusCard: React.FC<CheckBusinessStatusCardProps> = (
                           <Search className="w-3.5 h-3.5 shrink-0" />
                         )}
                         <span>{isAr ? 'فحص الحالة' : 'Check Status'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onPlayClick();
+                          setCopiedCachedId((curr) =>
+                            curr === item.submissionId ? null : curr
+                          );
+                          if (onRemoveCachedSubmission) {
+                            onRemoveCachedSubmission(item.submissionId);
+                          } else {
+                            setLocalCachedSubmissions(
+                              removeCachedBusinessSubmission(item.submissionId)
+                            );
+                          }
+                        }}
+                        aria-label={
+                          isAr
+                            ? `إزالة ${item.submissionId} من القائمة المحفوظة`
+                            : `Remove ${item.submissionId} from saved list`
+                        }
+                        title={
+                          isAr ? 'إزالة من هذا الجهاز فقط' : 'Remove from this device'
+                        }
+                        className="ramsa-btn-tactile min-h-[36px] px-2.5 py-1.5 rounded-lg border border-[#E6E2DC] dark:border-[#24313F] bg-[#FFFFFF] dark:bg-[#131B24] hover:border-[#7A1C24]/45 dark:hover:border-[#E2858D]/50 hover:bg-[#7A1C24]/5 dark:hover:bg-[#E2858D]/10 text-xs font-semibold text-[#57534E] dark:text-[#9BA8B5] hover:text-[#7A1C24] dark:hover:text-[#E2858D] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                        <span>{isAr ? 'إزالة' : 'Remove'}</span>
                       </button>
                     </div>
                   </div>

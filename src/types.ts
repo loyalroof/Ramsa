@@ -86,8 +86,15 @@ export interface CraftHeritageEnrichment {
   quiz: CraftQuizQuestion[];
 }
 
+export type DestinationCategory =
+  | 'forts-heritage'
+  | 'oases-farms'
+  | 'coastal-islands'
+  | 'desert-camping';
+
 export interface RegionalDestination {
   id: string;
+  category: DestinationCategory;
   title: string;
   arabicTitle: string;
   regionTag: string;
@@ -102,6 +109,8 @@ export interface RegionalDestination {
   familyHighlight: string;
   familyHighlightAr: string;
   imageUrl?: string;
+  lat?: number;
+  lng?: number;
   mapX?: number;
   mapY?: number;
   mapRegionType?: 'island' | 'coast' | 'oasis' | 'desert';
