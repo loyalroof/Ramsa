@@ -54,7 +54,6 @@ import {
 } from '../utils/bilingualText';
 import {
   compressImageForSouq,
-  formatAedPriceDisplay,
   sanitizeBusinessProducts,
   type ProductRowDraft,
 } from '../utils/businessMedia';
@@ -73,7 +72,53 @@ import {
   normalizeCheckStatusBucket,
   normalizeSellerPasscode,
   normalizeSellerSubmissionId,
+  toWesternDigits,
 } from '../utils/businessStatus';
+
+/**
+ * Restricts price string to numeric digits and optional decimal point.
+ * Converts Arabic-Indic digits to ASCII and strips non-numeric characters.
+ */
+export function cleanNumericPriceInput(val: unknown): string {
+  if (typeof val !== 'string' && typeof val !== 'number') return '';
+  const western = toWesternDigits(String(val)).replace(/,/g, '.').replace(/٫/g, '.');
+  const cleaned = western.replace(/[^0-9.]/g, '');
+  const parts = cleaned.split('.');
+  if (parts.length > 2) {
+    return `${parts[0]}.${parts.slice(1).join('')}`;
+  }
+  return cleaned;
+}
+
+/**
+ * Formats price with automatic bilingual currency suffix (AED in English / درهم in Arabic).
+ * Automatically strips legacy or duplicate "AED", "درهم", "د.إ" to prevent "AED AED".
+ */
+export function formatBilingualAedPrice(rawPrice: unknown, isAr: boolean): string {
+  if (rawPrice === null || rawPrice === undefined) {
+    return isAr ? 'حسب الطلب' : 'On request';
+  }
+  const rawStr = String(rawPrice).trim();
+  if (!rawStr) {
+    return isAr ? 'حسب الطلب' : 'On request';
+  }
+  if (/^(?:on\s*request|حسب\s*الطلب|custom|free|مجاناً?)$/i.test(rawStr)) {
+    return isAr ? 'حسب الطلب' : 'On request';
+  }
+  const western = toWesternDigits(rawStr);
+  const cleaned = western
+    .replace(/(?:AED|د\.?\s*إ\.?|درهم|Dhs?\.?)/gi, ' ')
+    .trim()
+    .replace(/\s+/g, ' ');
+
+  if (!cleaned) {
+    return isAr ? 'حسب الطلب' : 'On request';
+  }
+
+  return isAr ? `${cleaned} درهم` : `${cleaned} AED`;
+}
+
+export const formatAedPriceDisplay = formatBilingualAedPrice;
 import {
   loginSellerInFirestore,
   lookupFullMakerRecordInFirestore,
@@ -547,8 +592,12 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
   };
 
   const handleUpdateProductRow = (idx: number, field: 'name' | 'price', value: string) => {
+    let sanitizedValue = value;
+    if (field === 'price') {
+      sanitizedValue = cleanNumericPriceInput(value);
+    }
     setProductRows((prev) =>
-      prev.map((row, rowIdx) => (rowIdx === idx ? { ...row, [field]: value } : row))
+      prev.map((row, rowIdx) => (rowIdx === idx ? { ...row, [field]: sanitizedValue } : row))
     );
   };
 
@@ -634,7 +683,7 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
           name: p.name,
           nameEn: p.nameEn,
           nameAr: p.nameAr,
-          price: p.price,
+          price: cleanNumericPriceInput(p.price).replace(/\.$/, ''),
           image: p.image,
         }))
       : [{ name: '', price: '' }];
@@ -1201,7 +1250,8 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
 
     const incompleteRow = productRows.some((row) => {
       const hasName = row.name.trim().length > 0;
-      const hasPrice = row.price.trim().length > 0;
+      const cleanPrice = cleanNumericPriceInput(row.price).replace(/\.$/, '');
+      const hasPrice = cleanPrice.length > 0;
       const hasPhoto = Boolean(row.pendingPhoto || row.image);
       return (hasName && !hasPrice) || (!hasName && (hasPrice || hasPhoto));
     });
@@ -1215,8 +1265,13 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
       return;
     }
 
+    const sanitizedProductRows = productRows.map((row) => ({
+      ...row,
+      price: cleanNumericPriceInput(row.price).replace(/\.$/, ''),
+    }));
+
     const cleanProducts = sanitizeBusinessProducts(
-      productRows.filter((row) => row.name.trim().length > 0 && row.price.trim().length > 0)
+      sanitizedProductRows.filter((row) => row.name.trim().length > 0 && row.price.length > 0)
     );
     if (cleanProducts.length === 0) {
       setErrorMsg(
@@ -1269,8 +1324,8 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
         category,
         offerings: offerings.trim(),
         products: cleanProducts,
-        productDrafts: productRows.filter(
-          (row) => row.name.trim().length > 0 && row.price.trim().length > 0
+        productDrafts: sanitizedProductRows.filter(
+          (row) => row.name.trim().length > 0 && row.price.length > 0
         ),
         editingSubmissionId: wasEditingId || undefined,
         ...(wasEditingId ? {} : { sellerPasscode: normalizedPasscode }),
@@ -2337,6 +2392,14 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
                     ? 'أضف منتجاً واحداً على الأقل مع الاسم والسعر بالدرهم، مع إمكانية إرفاق صورة لكل منتج مباشرة.'
                     : 'Add at least one product with both Name and Price in AED, plus an optional photo for each item.'}
                 </p>
+                <p className="text-[11px] font-medium text-[#1E4632] dark:text-[#7CD4A6] flex items-center gap-1.5 mt-0.5 select-none">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#1E4632] dark:bg-[#7CD4A6] shrink-0" />
+                  <span>
+                    {lang === 'ar'
+                      ? 'أرقام فقط — تُضاف عملة درهم تلقائياً'
+                      : 'Numbers only — AED / درهم is added automatically'}
+                  </span>
+                </p>
               </div>
               <button
                 type="button"
@@ -2362,7 +2425,7 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
                 return (
                   <div
                     key={`product-row-${idx}`}
-                    className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_150px_auto_auto] gap-2 items-center"
+                    className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_165px_auto_auto] gap-2 items-start"
                   >
                     <input
                       type="text"
@@ -2379,19 +2442,48 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
                       }
                       className="w-full min-h-[42px] px-3.5 py-2 rounded-xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] text-sm leading-relaxed text-[#1C1917] dark:text-[#EDEAE4] focus:outline-none focus:border-[#1E4632] dark:focus:border-[#266346]"
                     />
-                    <input
-                      type="text"
-                      required={rowRequired}
-                      value={row.price}
-                      onChange={(e) => handleUpdateProductRow(idx, 'price', e.target.value)}
-                      aria-label={
-                        lang === 'ar' ? `السعر بالدرهم ${idx + 1}` : `Price in AED ${idx + 1}`
-                      }
-                      placeholder={lang === 'ar' ? '45 درهم *' : '45 AED *'}
-                      className="w-full min-h-[42px] px-3.5 py-2 rounded-xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] text-sm tabular-nums text-[#1C1917] dark:text-[#EDEAE4] focus:outline-none focus:border-[#1E4632] dark:focus:border-[#266346]"
-                    />
 
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-col gap-1 w-full">
+                      <div className="relative w-full">
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          required={rowRequired}
+                          value={row.price}
+                          onChange={(e) => handleUpdateProductRow(idx, 'price', e.target.value)}
+                          onPaste={(e) => {
+                            e.preventDefault();
+                            const pasteData = e.clipboardData.getData('text');
+                            const sanitized = cleanNumericPriceInput(pasteData);
+                            const input = e.currentTarget;
+                            const start = input.selectionStart ?? 0;
+                            const end = input.selectionEnd ?? 0;
+                            const current = row.price;
+                            const combined =
+                              current.slice(0, start) + sanitized + current.slice(end);
+                            handleUpdateProductRow(idx, 'price', cleanNumericPriceInput(combined));
+                          }}
+                          aria-label={
+                            lang === 'ar' ? `السعر بالدرهم ${idx + 1}` : `Price in AED ${idx + 1}`
+                          }
+                          placeholder="45"
+                          className="w-full min-h-[42px] ps-3.5 pe-14 py-2 rounded-xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] text-sm tabular-nums text-[#1C1917] dark:text-[#EDEAE4] focus:outline-none focus:border-[#1E4632] dark:focus:border-[#266346]"
+                        />
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-y-1.5 end-1.5 px-2.5 flex items-center justify-center rounded-lg bg-[#F5F2EB] dark:bg-[#1C2632] text-xs font-bold text-[#1E4632] dark:text-[#7CD4A6] border border-[#E6E2DC] dark:border-[#2B3A4A] select-none"
+                        >
+                          {lang === 'ar' ? 'درهم' : 'AED'}
+                        </span>
+                      </div>
+                      <p className="text-[10px] text-[#57534E] dark:text-[#9BA8B5] leading-tight select-none">
+                        {lang === 'ar'
+                          ? 'أرقام فقط — تُضاف عملة درهم تلقائياً'
+                          : 'Numbers only — AED / درهم is added automatically'}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 min-h-[42px]">
                       <input
                         id={fileInputId}
                         type="file"
@@ -3007,7 +3099,7 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
                             </span>
                           </div>
                           <span className="shrink-0 font-semibold tabular-nums text-[#1E4632] dark:text-[#7CD4A6]">
-                            {formatAedPriceDisplay(prod.price, lang === 'ar')}
+                            {formatBilingualAedPrice(prod.price, lang === 'ar')}
                           </span>
                         </div>
                       );

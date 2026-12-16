@@ -58,7 +58,6 @@ import {
   translateOrTransliterateText,
 } from '../utils/bilingualText';
 import {
-  formatAedPriceDisplay,
   type ProductRowDraft,
 } from '../utils/businessMedia';
 import {
@@ -73,8 +72,38 @@ import type { CachedBusinessSubmission } from '../utils/localProgress';
 import { DatePalmAccent, SaduTrimDivider } from './SaduTrimDivider';
 import { ScrollReveal } from './ScrollReveal';
 import { FamilyBusinessesSection } from './FamilyBusinessesSection';
-import { isVerifiedFamilyBusiness } from '../utils/businessStatus';
+import { isVerifiedFamilyBusiness, toWesternDigits } from '../utils/businessStatus';
 import { isNetworkOffline, useOnlineStatus } from '../hooks/useOnlineStatus';
+
+/**
+ * Formats a product price with automatic bilingual currency suffix (AED in English / درهم in Arabic).
+ * Automatically strips legacy or duplicate "AED", "درهم", "د.إ" to prevent "AED AED" or mismatched currencies.
+ */
+export function formatBilingualAedPrice(rawPrice: unknown, isAr: boolean): string {
+  if (rawPrice === null || rawPrice === undefined) {
+    return isAr ? 'حسب الطلب' : 'On request';
+  }
+  const rawStr = String(rawPrice).trim();
+  if (!rawStr) {
+    return isAr ? 'حسب الطلب' : 'On request';
+  }
+  if (/^(?:on\s*request|حسب\s*الطلب|custom|free|مجاناً?)$/i.test(rawStr)) {
+    return isAr ? 'حسب الطلب' : 'On request';
+  }
+  const western = toWesternDigits(rawStr);
+  const cleaned = western
+    .replace(/(?:AED|د\.?\s*إ\.?|درهم|Dhs?\.?)/gi, ' ')
+    .trim()
+    .replace(/\s+/g, ' ');
+
+  if (!cleaned) {
+    return isAr ? 'حسب الطلب' : 'On request';
+  }
+
+  return isAr ? `${cleaned} درهم` : `${cleaned} AED`;
+}
+
+export const formatAedPriceDisplay = formatBilingualAedPrice;
 
 export type SouqFilterId = 'all' | 'dates' | 'textiles' | 'gear' | 'perfumery';
 
@@ -998,7 +1027,7 @@ export const AlDhafraSouqView: React.FC<AlDhafraSouqViewProps> = ({
                 }
                 const lines = selectedProducts.map(
                   (item, lineIdx) =>
-                    `${lineIdx + 1}. ${item.displayName} — ${formatAedPriceDisplay(item.prod.price, isAr)}`
+                    `${lineIdx + 1}. ${item.displayName} — ${formatBilingualAedPrice(item.prod.price, isAr)}`
                 );
                 const totalLine = hasNumericTotal
                   ? isAr
@@ -1358,7 +1387,7 @@ export const AlDhafraSouqView: React.FC<AlDhafraSouqViewProps> = ({
                                   </button>
 
                                   <span className="shrink-0 inline-flex items-center px-2.5 py-0.5 rounded-md bg-[#1E4632]/10 dark:bg-[#7CD4A6]/15 border border-[#1E4632]/25 dark:border-[#7CD4A6]/30 text-xs font-bold tabular-nums text-[#1E4632] dark:text-[#7CD4A6] whitespace-nowrap">
-                                    {formatAedPriceDisplay(prod.price, isAr)}
+                                    {formatBilingualAedPrice(prod.price, isAr)}
                                   </span>
                                 </div>
                               );
@@ -2099,7 +2128,7 @@ export const AlDhafraSouqView: React.FC<AlDhafraSouqViewProps> = ({
                       {lbProdName}
                     </h3>
                     <span className="shrink-0 inline-flex items-center px-3 py-1 rounded-lg bg-[#1E4632]/10 dark:bg-[#7CD4A6]/15 border border-[#1E4632]/25 dark:border-[#7CD4A6]/30 text-sm font-bold tabular-nums text-[#1E4632] dark:text-[#7CD4A6] whitespace-nowrap">
-                      {formatAedPriceDisplay(lbProd.price, isAr)}
+                      {formatBilingualAedPrice(lbProd.price, isAr)}
                     </span>
                   </div>
 
