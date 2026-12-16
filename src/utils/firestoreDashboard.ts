@@ -58,7 +58,10 @@ import { sanitizeContactChannels } from './bilingualText';
 import {
   doesBusinessMatchLookupQuery,
   generateBusinessSubmissionId,
+  isValidSellerPasscode,
   normalizeCheckStatusBucket,
+  normalizeSellerPasscode,
+  normalizeSellerSubmissionId,
   normalizeVerificationStatus,
 } from './businessStatus';
 
@@ -1050,6 +1053,7 @@ export async function recordVerifiedMakerInFirestore(payload: {
   privacyPolicyVersion?: string;
   consentTimestamp?: string;
   language?: 'en' | 'ar';
+  sellerPasscode?: string;
 }): Promise<{ docId: string; submissionId: string } | null> {
   const submissionId =
     typeof payload.submissionId === 'string' && payload.submissionId.trim()
@@ -1059,6 +1063,7 @@ export async function recordVerifiedMakerInFirestore(payload: {
   const cleanProducts = parseFirestoreProducts(payload.products) || [];
   const cleanPhotos = parseFirestorePhotos(payload.photos) || [];
   const cleanChannels = sanitizeContactChannels(payload.contactChannels);
+  const cleanSellerPasscode = normalizeSellerPasscode(payload.sellerPasscode);
 
   try {
     const db = await getFirestoreClient();
@@ -1075,6 +1080,7 @@ export async function recordVerifiedMakerInFirestore(payload: {
       photos: cleanPhotos,
       contact: payload.contact.trim(),
       ...(cleanChannels ? { contactChannels: cleanChannels } : {}),
+      ...(isValidSellerPasscode(cleanSellerPasscode) ? { sellerPasscode: cleanSellerPasscode } : {}),
       verificationStatus: 'pending',
       verified: false,
       declineNote: '',
@@ -3851,6 +3857,7 @@ export async function deleteMakerFromFirestore(
               familyOwner: '',
               contact: '',
               submissionId: '',
+              sellerPasscode: '',
               offerings: '',
               products: [],
               photos: [],
@@ -4021,6 +4028,7 @@ export async function deleteMakerBySubmissionIdFromFirestore(
                 familyOwner: '',
                 contact: '',
                 submissionId: '',
+                sellerPasscode: '',
                 offerings: '',
                 products: [],
                 photos: [],
@@ -4402,6 +4410,216 @@ export async function lookupMakerSubmissionStatusInFirestore(
   } catch (err) {
     console.warn('Unable to lookup business submission status in Firestore:', err);
     return null;
+  }
+}
+
+function toBusinessStatusLookupResult(
+  match: FamilyBusiness,
+  hasSellerPasscode?: boolean
+): BusinessStatusLookupResult {
+  const bucket = normalizeCheckStatusBucket(match.verificationStatus, match.verified);
+  return {
+    businessName: match.businessName,
+    arabicName: match.arabicName,
+    familyOwner: match.familyOwner,
+    town: match.town,
+    category: match.category,
+    offerings: match.offerings,
+    products: match.products,
+    contact: match.contact,
+    ...(match.contactChannels ? { contactChannels: match.contactChannels } : {}),
+    submissionId: match.submissionId,
+    verificationStatus: bucket,
+    verified: bucket === 'verified',
+    hasPendingUpdate: Boolean(match.hasPendingUpdate && match.pendingUpdate),
+    pendingUpdate: match.pendingUpdate,
+    declineNote: match.declineNote,
+    createdAt: match.createdAt,
+    moderatedAt: match.moderatedAt,
+    ...(typeof hasSellerPasscode === 'boolean' ? { hasSellerPasscode } : {}),
+  };
+}
+
+async function findMakerSnapshotBySubmissionId(
+  db: Firestore,
+  cleanSubId: string
+): Promise<DocumentSnapshot | null> {
+  try {
+    const exactQuery = query(
+      collection(db, MAKERS_COLLECTION),
+      where('submissionId', '==', cleanSubId),
+      limit(10)
+    );
+    const exactSnap = await getDocsFromServer(exactQuery).catch(() => getDocs(exactQuery));
+    const activeExact = exactSnap.docs.find((d) => {
+      const data = d.data() as Record<string, unknown>;
+      return (
+        data.deleted !== true &&
+        data.isDeleted !== true &&
+        data.verificationStatus !== 'deleted'
+      );
+    });
+    if (activeExact) return activeExact;
+  } catch {
+    // Fallback to scan
+  }
+
+  try {
+    const scanQuery = query(collection(db, MAKERS_COLLECTION), limit(200));
+    const scanSnap = await getDocsFromServer(scanQuery).catch(() => getDocs(scanQuery));
+    const activeScan = scanSnap.docs.find((d) => {
+      const data = d.data() as Record<string, unknown>;
+      if (
+        data.deleted === true ||
+        data.isDeleted === true ||
+        data.verificationStatus === 'deleted'
+      ) {
+        return false;
+      }
+      const docSubId =
+        typeof data.submissionId === 'string'
+          ? normalizeSellerSubmissionId(data.submissionId)
+          : '';
+      return docSubId === cleanSubId;
+    });
+    return activeScan || null;
+  } catch {
+    return null;
+  }
+}
+
+export type SellerLoginResult =
+  | {
+      ok: true;
+      business: FamilyBusiness;
+      statusResult: BusinessStatusLookupResult;
+    }
+  | {
+      ok: false;
+      reason: 'legacy-no-passcode';
+      business: FamilyBusiness;
+      statusResult: BusinessStatusLookupResult;
+    }
+  | {
+      ok: false;
+      reason: 'not-found' | 'passcode-required' | 'invalid-passcode' | 'unavailable';
+    };
+
+export async function loginSellerInFirestore(
+  rawSubmissionId: string,
+  rawPasscode?: string
+): Promise<SellerLoginResult> {
+  const cleanSubId = normalizeSellerSubmissionId(rawSubmissionId);
+  if (!cleanSubId || cleanSubId.length < 4) {
+    return { ok: false, reason: 'not-found' };
+  }
+
+  try {
+    const db = await getFirestoreClient();
+    if (!db) return { ok: false, reason: 'unavailable' };
+
+    const matchingDoc = await findMakerSnapshotBySubmissionId(db, cleanSubId);
+    if (!matchingDoc) {
+      return { ok: false, reason: 'not-found' };
+    }
+
+    const raw = (matchingDoc.data() || {}) as Record<string, unknown>;
+    const parsed = parseAnyMakerDocForModerator(matchingDoc.id, raw);
+    if (!parsed) {
+      return { ok: false, reason: 'not-found' };
+    }
+
+    const storedPasscode = normalizeSellerPasscode(raw.sellerPasscode);
+    if (!storedPasscode) {
+      return {
+        ok: false,
+        reason: 'legacy-no-passcode',
+        business: parsed,
+        statusResult: toBusinessStatusLookupResult(parsed, false),
+      };
+    }
+
+    const inputPasscode = normalizeSellerPasscode(rawPasscode);
+    if (!inputPasscode) {
+      return { ok: false, reason: 'passcode-required' };
+    }
+    if (storedPasscode !== inputPasscode) {
+      return { ok: false, reason: 'invalid-passcode' };
+    }
+
+    return {
+      ok: true,
+      business: parsed,
+      statusResult: toBusinessStatusLookupResult(parsed, true),
+    };
+  } catch (err) {
+    console.warn('Unable to authenticate seller in Firestore:', err);
+    return { ok: false, reason: 'unavailable' };
+  }
+}
+
+export type SetLegacySellerPasscodeResult =
+  | {
+      ok: true;
+      business: FamilyBusiness;
+      statusResult: BusinessStatusLookupResult;
+    }
+  | {
+      ok: false;
+      reason: 'not-found' | 'invalid-passcode' | 'already-has-passcode' | 'unavailable';
+    };
+
+export async function setLegacySellerPasscodeInFirestore(
+  rawSubmissionId: string,
+  rawNewPasscode: string
+): Promise<SetLegacySellerPasscodeResult> {
+  const cleanSubId = normalizeSellerSubmissionId(rawSubmissionId);
+  const cleanPasscode = normalizeSellerPasscode(rawNewPasscode);
+
+  if (!cleanSubId || cleanSubId.length < 4) {
+    return { ok: false, reason: 'not-found' };
+  }
+  if (!isValidSellerPasscode(cleanPasscode)) {
+    return { ok: false, reason: 'invalid-passcode' };
+  }
+
+  try {
+    const db = await getFirestoreClient();
+    if (!db) return { ok: false, reason: 'unavailable' };
+
+    const matchingDoc = await findMakerSnapshotBySubmissionId(db, cleanSubId);
+    if (!matchingDoc) {
+      return { ok: false, reason: 'not-found' };
+    }
+
+    const raw = (matchingDoc.data() || {}) as Record<string, unknown>;
+    const existingPasscode = normalizeSellerPasscode(raw.sellerPasscode);
+    if (existingPasscode) {
+      return { ok: false, reason: 'already-has-passcode' };
+    }
+
+    await setDoc(
+      matchingDoc.ref,
+      {
+        sellerPasscode: cleanPasscode,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+
+    const parsed = parseAnyMakerDocForModerator(matchingDoc.id, raw);
+    if (!parsed) {
+      return { ok: false, reason: 'not-found' };
+    }
+
+    return {
+      ok: true,
+      business: parsed,
+      statusResult: toBusinessStatusLookupResult(parsed, true),
+    };
+  } catch (err) {
+    console.warn('Unable to set legacy seller passcode in Firestore:', err);
+    return { ok: false, reason: 'unavailable' };
   }
 }
 

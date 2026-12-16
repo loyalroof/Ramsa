@@ -232,11 +232,11 @@ export const CraftDetailPage: React.FC<CraftDetailPageProps> = ({
           </button>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            <span className="text-xs font-semibold uppercase tracking-[0.14em] text-[#9C6631] dark:text-[#D4A36A]">
+            <span className="text-xs font-semibold uppercase tracking-[0.14em] leading-relaxed text-[#9C6631] dark:text-[#D4A36A]">
               {scanMethod === 'camera'
                 ? lang === 'ar'
-                  ? 'تعرّف ذكي بالكاميرا'
-                  : 'GEMINI VISION MATCH'
+                  ? 'جناح الحرف التقليدية'
+                  : 'TRADITIONAL CRAFTS PAVILION'
                 : zone}
             </span>
 

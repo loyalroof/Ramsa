@@ -1,21 +1,30 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
+  AlertTriangle,
   Check,
   Clock,
   Copy,
   ExternalLink,
   Eye,
+  EyeOff,
   Globe,
   ImagePlus,
+  KeyRound,
   Loader2,
+  LogIn,
+  LogOut,
   MapPin,
   MessageCircle,
+  Pencil,
   PhoneCall,
   Plus,
+  RefreshCw,
   ShieldCheck,
   Store,
   Trash2,
   X,
+  XCircle,
 } from 'lucide-react';
 import {
   AL_DHAFRA_TOWNS,
@@ -29,6 +38,7 @@ import {
   type BusinessCategory,
   type BusinessContactChannels,
   type BusinessProduct,
+  type BusinessStatusLookupResult,
   type FamilyBusiness,
   type MakerInteractionStats,
   type PrivacyConsentMetadata,
@@ -48,7 +58,7 @@ import {
   sanitizeBusinessProducts,
   type ProductRowDraft,
 } from '../utils/businessMedia';
-import { DatePalmAccent } from './SaduTrimDivider';
+import { DatePalmAccent, SaduTrimDivider } from './SaduTrimDivider';
 import { PrivacyConsentCheckbox } from './PrivacyConsentCheckbox';
 import { PrivacyPolicyModal } from './PrivacyPolicyModal';
 import { ScrollReveal } from './ScrollReveal';
@@ -57,9 +67,28 @@ import {
   type EditableSubmissionPayload,
 } from './CheckBusinessStatusCard';
 import { renderTextWithLtrPhones } from '../utils/formatPhoneBidi';
-import { isVerifiedFamilyBusiness } from '../utils/businessStatus';
-import { normalizeMakerStatKey } from '../utils/firestoreDashboard';
-import type { CachedBusinessSubmission } from '../utils/localProgress';
+import {
+  isValidSellerPasscode,
+  isVerifiedFamilyBusiness,
+  normalizeCheckStatusBucket,
+  normalizeSellerPasscode,
+  normalizeSellerSubmissionId,
+} from '../utils/businessStatus';
+import {
+  loginSellerInFirestore,
+  lookupFullMakerRecordInFirestore,
+  lookupMakerSubmissionStatusInFirestore,
+  normalizeMakerStatKey,
+  setLegacySellerPasscodeInFirestore,
+} from '../utils/firestoreDashboard';
+import {
+  SELLER_SESSION_KEY,
+  clearAllCachedBusinessSubmissions,
+  clearSellerSession,
+  loadSellerSession,
+  saveSellerSession,
+  type CachedBusinessSubmission,
+} from '../utils/localProgress';
 import { isNetworkOffline, useOnlineStatus } from '../hooks/useOnlineStatus';
 
 interface FamilyBusinessesSectionProps {
@@ -80,6 +109,7 @@ interface FamilyBusinessesSectionProps {
       products?: BusinessProduct[];
       productDrafts?: ProductRowDraft[];
       editingSubmissionId?: string;
+      sellerPasscode?: string;
       contact: string;
       contactChannels?: BusinessContactChannels;
     } & PrivacyConsentMetadata
@@ -95,6 +125,7 @@ interface FamilyBusinessesSectionProps {
     submissionId: string,
     businessInfo?: { businessName?: string; contact?: string }
   ) => Promise<void>;
+  onSellerSignOut?: () => void;
 }
 
 interface DynamicMakerTranslation {
@@ -128,6 +159,7 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
   makerStats,
   onMakerProfileView,
   onDeleteBusiness,
+  onSellerSignOut,
 }) => {
   const isOnline = useOnlineStatus();
   const [selectedCategory, setSelectedCategory] = useState<'All' | BusinessCategory>('All');
@@ -155,6 +187,7 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
   const [editingSubmissionId, setEditingSubmissionId] = useState<string | null>(null);
   const [editingIsApproved, setEditingIsApproved] = useState(false);
   const formRef = useRef<HTMLFormElement | null>(null);
+  const sellerPanelRef = useRef<HTMLDivElement | null>(null);
   const [selectedChannels, setSelectedChannels] = useState<{
     phone: boolean;
     whatsapp: boolean;
@@ -167,6 +200,8 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
   const [phoneInput, setPhoneInput] = useState('');
   const [whatsappInput, setWhatsappInput] = useState('');
   const [websiteInput, setWebsiteInput] = useState('');
+  const [sellerPasscode, setSellerPasscode] = useState('');
+  const [showCreatePasscode, setShowCreatePasscode] = useState(false);
   const [privacyAgreed, setPrivacyAgreed] = useState(false);
   const [privacyModalOpen, setPrivacyModalOpen] = useState(false);
 
@@ -177,11 +212,166 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
   const [submittedSubmissionId, setSubmittedSubmissionId] = useState<string | null>(null);
   const [copiedSubmissionId, setCopiedSubmissionId] = useState(false);
 
+  // Cross-device Seller Session & Sign-In State
+  const [activeSeller, setActiveSeller] = useState<{
+    submissionId: string;
+    business: FamilyBusiness;
+    statusResult: BusinessStatusLookupResult;
+  } | null>(null);
+  const [sessionRestoring, setSessionRestoring] = useState<boolean>(() =>
+    Boolean(loadSellerSession())
+  );
+  const [sellerPanelOpen, setSellerPanelOpen] = useState(false);
+  const [loginSubIdInput, setLoginSubIdInput] = useState('');
+  const [loginPasscodeInput, setLoginPasscodeInput] = useState('');
+  const [showLoginPasscode, setShowLoginPasscode] = useState(false);
+  const [sellerAuthLoading, setSellerAuthLoading] = useState(false);
+  const [sellerAuthError, setSellerAuthError] = useState<string | null>(null);
+  const [legacyClaimTarget, setLegacyClaimTarget] = useState<{
+    submissionId: string;
+    business: FamilyBusiness;
+    statusResult: BusinessStatusLookupResult;
+  } | null>(null);
+  const [legacyNewPasscode, setLegacyNewPasscode] = useState('');
+  const [showLegacyNewPasscode, setShowLegacyNewPasscode] = useState(false);
+  const [legacySavingPasscode, setLegacySavingPasscode] = useState(false);
+  const [copiedSellerId, setCopiedSellerId] = useState(false);
+  const [refreshingSellerStatus, setRefreshingSellerStatus] = useState(false);
+  const [loadingSellerEdit, setLoadingSellerEdit] = useState(false);
+  const [sellerDeleteConfirmOpen, setSellerDeleteConfirmOpen] = useState(false);
+  const [deletingSellerBusiness, setDeletingSellerBusiness] = useState(false);
+  const [sellerDeleteError, setSellerDeleteError] = useState<string | null>(null);
+  const [sellerNotice, setSellerNotice] = useState<string | null>(null);
+
   const [dynamicTranslations, setDynamicTranslations] = useState<
     Record<string, DynamicMakerTranslation>
   >({});
   const attemptedTranslationKeysRef = useRef<Set<string>>(new Set());
   const inFlightTranslationKeysRef = useRef<Set<string>>(new Set());
+
+  const authenticateSellerAgainstBackend = async (
+    rawSubmissionId: string,
+    rawPasscode?: string
+  ) => {
+    const cleanSubId = normalizeSellerSubmissionId(rawSubmissionId);
+    const cleanPasscode = normalizeSellerPasscode(rawPasscode);
+    const fsRes = await loginSellerInFirestore(cleanSubId, cleanPasscode);
+
+    if (fsRes.ok || fsRes.reason === 'legacy-no-passcode' || fsRes.reason === 'invalid-passcode' || fsRes.reason === 'passcode-required') {
+      return fsRes;
+    }
+
+    // Fallback to Express server store when Firestore doc isn't found or client is unavailable
+    try {
+      const resp = await fetch('/api/businesses/seller-login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          submissionId: cleanSubId,
+          passcode: cleanPasscode,
+        }),
+      });
+      if (resp.ok) {
+        const data = (await resp.json().catch(() => null)) as {
+          ok?: boolean;
+          reason?: 'legacy-no-passcode' | 'passcode-required' | 'invalid-passcode' | 'not-found';
+          business?: FamilyBusiness;
+          result?: BusinessStatusLookupResult;
+        } | null;
+        if (data?.ok && data.business && data.result) {
+          return {
+            ok: true as const,
+            business: data.business,
+            statusResult: data.result,
+          };
+        }
+        if (data?.reason === 'legacy-no-passcode' && data.business && data.result) {
+          return {
+            ok: false as const,
+            reason: 'legacy-no-passcode' as const,
+            business: data.business,
+            statusResult: data.result,
+          };
+        }
+        if (
+          data?.reason === 'invalid-passcode' ||
+          data?.reason === 'passcode-required' ||
+          data?.reason === 'not-found'
+        ) {
+          return { ok: false as const, reason: data.reason };
+        }
+      }
+    } catch {
+      // Ignore network fallback failure
+    }
+
+    return fsRes;
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    const saved = loadSellerSession();
+    if (!saved) {
+      setSessionRestoring(false);
+      return;
+    }
+
+    if (isNetworkOffline() || !isOnline) {
+      setSessionRestoring(false);
+      return;
+    }
+
+    const restoreSession = async () => {
+      try {
+        const res = await authenticateSellerAgainstBackend(saved.submissionId, saved.passcode);
+        if (cancelled) return;
+        if (res.ok) {
+          setActiveSeller({
+            submissionId: res.business.submissionId || saved.submissionId,
+            business: res.business,
+            statusResult: res.statusResult,
+          });
+        } else if (res.reason === 'not-found' || res.reason === 'invalid-passcode') {
+          clearSellerSession();
+          clearAllCachedBusinessSubmissions();
+          setActiveSeller(null);
+        }
+      } finally {
+        if (!cancelled) {
+          setSessionRestoring(false);
+        }
+      }
+    };
+
+    void restoreSession();
+    return () => {
+      cancelled = true;
+    };
+  }, [isOnline]);
+
+  useEffect(() => {
+    const handleStorageSync = (event: StorageEvent) => {
+      if (event.key !== SELLER_SESSION_KEY) return;
+      const synced = loadSellerSession();
+      if (!synced) {
+        setActiveSeller(null);
+      }
+    };
+    window.addEventListener('storage', handleStorageSync);
+    return () => window.removeEventListener('storage', handleStorageSync);
+  }, []);
+
+  useEffect(() => {
+    if (!sellerDeleteConfirmOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !deletingSellerBusiness) {
+        setSellerDeleteConfirmOpen(false);
+        setSellerDeleteError(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [sellerDeleteConfirmOpen, deletingSellerBusiness]);
 
   const verifiedBusinesses = businesses.filter((biz) =>
     isVerifiedFamilyBusiness(biz)
@@ -470,9 +660,426 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
     setPhoneInput('');
     setWhatsappInput('');
     setWebsiteInput('');
+    setSellerPasscode('');
+    setShowCreatePasscode(false);
     setPrivacyAgreed(false);
     setEditingSubmissionId(null);
     setEditingIsApproved(false);
+  };
+
+  const handleSellerSignOut = () => {
+    onPlayClick();
+    clearSellerSession();
+    clearAllCachedBusinessSubmissions();
+    setActiveSeller(null);
+    setLoginSubIdInput('');
+    setLoginPasscodeInput('');
+    setShowLoginPasscode(false);
+    setSellerAuthError(null);
+    setLegacyClaimTarget(null);
+    setLegacyNewPasscode('');
+    setShowLegacyNewPasscode(false);
+    setSubmittedSubmissionId(null);
+    setSuccessMsg(null);
+    setSellerDeleteConfirmOpen(false);
+    setSellerDeleteError(null);
+    setSellerPanelOpen(false);
+    if (editingSubmissionId) {
+      resetFormFields();
+      setFormOpen(false);
+    }
+    setSellerNotice(
+      lang === 'ar'
+        ? 'تم تسجيل الخروج ومسح بيانات البائع من هذا الجهاز بنجاح. يبقى مشروعك المنشور كما هو دون تغيير.'
+        : 'Signed out from this device cleanly. Your public business listing remains unaffected.'
+    );
+    onSellerSignOut?.();
+  };
+
+  const handleSellerLoginSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    onPlayClick();
+    setSellerAuthError(null);
+    setSellerNotice(null);
+    setLegacyClaimTarget(null);
+
+    const cleanSubId = normalizeSellerSubmissionId(loginSubIdInput);
+    const cleanPasscode = normalizeSellerPasscode(loginPasscodeInput);
+
+    if (!cleanSubId || cleanSubId.length < 4) {
+      setSellerAuthError(
+        lang === 'ar'
+          ? 'يرجى إدخال رمز التقديم المرجعي (مثل RAMSA-XXXX).'
+          : 'Please enter a valid Submission ID (e.g., RAMSA-XXXX).'
+      );
+      return;
+    }
+
+    if (cleanPasscode && !isValidSellerPasscode(cleanPasscode)) {
+      setSellerAuthError(
+        lang === 'ar'
+          ? 'يجب أن يتكون رمز مرور البائع من ٤ إلى ٦ أرقام أو أحرف بدون مسافات.'
+          : 'Seller Passcode must be 4–6 digits or characters with no spaces.'
+      );
+      return;
+    }
+
+    if (isNetworkOffline() || !isOnline) {
+      setSellerAuthError(
+        lang === 'ar'
+          ? 'أنت غير متصل بالإنترنت حاليًا. يرجى الاتصال لتسجيل الدخول كصاحب مشروع.'
+          : 'You are currently offline. Please reconnect to sign in to your business.'
+      );
+      return;
+    }
+
+    setSellerAuthLoading(true);
+    try {
+      const res = await authenticateSellerAgainstBackend(cleanSubId, cleanPasscode);
+      if (res.ok) {
+        const finalSubId = res.business.submissionId || cleanSubId;
+        saveSellerSession({ submissionId: finalSubId, passcode: cleanPasscode });
+        setActiveSeller({
+          submissionId: finalSubId,
+          business: res.business,
+          statusResult: res.statusResult,
+        });
+        setLoginSubIdInput('');
+        setLoginPasscodeInput('');
+        setSellerPanelOpen(false);
+        return;
+      }
+
+      if (res.reason === 'legacy-no-passcode') {
+        setLegacyClaimTarget({
+          submissionId: res.business.submissionId || cleanSubId,
+          business: res.business,
+          statusResult: res.statusResult,
+        });
+        setLegacyNewPasscode('');
+        return;
+      }
+
+      if (res.reason === 'passcode-required') {
+        setSellerAuthError(
+          lang === 'ar'
+            ? 'هذا المشروع محمي برمز مرور البائع. يرجى إدخال رمز المرور المكون من ٤ إلى ٦ أرقام أو أحرف.'
+            : 'This listing has a Seller Passcode. Please enter your 4–6 character passcode.'
+        );
+        return;
+      }
+
+      if (res.reason === 'invalid-passcode') {
+        setSellerAuthError(
+          lang === 'ar'
+            ? 'رمز مرور البائع غير صحيح. يرجى المحاولة مرة أخرى.'
+            : 'Incorrect Seller Passcode. Please check and try again.'
+        );
+        return;
+      }
+
+      if (res.reason === 'not-found') {
+        setSellerAuthError(
+          lang === 'ar'
+            ? `لم يتم العثور على مشروع بالرمز ${cleanSubId}. تأكد من كتابة الرمز الصحيح.`
+            : `No business listing found with Submission ID ${cleanSubId}.`
+        );
+        return;
+      }
+
+      setSellerAuthError(
+        lang === 'ar'
+          ? 'تعذر التحقق من البيانات حاليًا. يرجى المحاولة مرة أخرى.'
+          : 'Unable to verify seller credentials right now. Please try again.'
+      );
+    } finally {
+      setSellerAuthLoading(false);
+    }
+  };
+
+  const handleSetLegacyPasscodeSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!legacyClaimTarget || legacySavingPasscode) return;
+    onPlayClick();
+    setSellerAuthError(null);
+
+    const cleanPasscode = normalizeSellerPasscode(legacyNewPasscode);
+    if (!isValidSellerPasscode(cleanPasscode)) {
+      setSellerAuthError(
+        lang === 'ar'
+          ? 'يرجى اختيار رمز مرور من ٤ إلى ٦ أرقام أو أحرف (بدون مسافات).'
+          : 'Please choose a Seller Passcode of 4–6 digits or characters (no spaces).'
+      );
+      return;
+    }
+
+    if (isNetworkOffline() || !isOnline) {
+      setSellerAuthError(
+        lang === 'ar'
+          ? 'أنت غير متصل بالإنترنت حاليًا. يرجى الاتصال لحفظ رمز المرور.'
+          : 'You are currently offline. Please reconnect to save your Seller Passcode.'
+      );
+      return;
+    }
+
+    setLegacySavingPasscode(true);
+    try {
+      const targetId = legacyClaimTarget.submissionId;
+      const [fsRes, apiRes] = await Promise.all([
+        setLegacySellerPasscodeInFirestore(targetId, cleanPasscode),
+        fetch('/api/businesses/set-passcode', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ submissionId: targetId, passcode: cleanPasscode }),
+        })
+          .then(async (r) => {
+            if (!r.ok) return null;
+            return (await r.json().catch(() => null)) as {
+              ok?: boolean;
+              business?: FamilyBusiness;
+              result?: BusinessStatusLookupResult;
+            } | null;
+          })
+          .catch(() => null),
+      ]);
+
+      if (fsRes.ok) {
+        saveSellerSession({ submissionId: targetId, passcode: cleanPasscode });
+        setActiveSeller({
+          submissionId: targetId,
+          business: fsRes.business,
+          statusResult: fsRes.statusResult,
+        });
+        setLegacyClaimTarget(null);
+        setLegacyNewPasscode('');
+        setLoginSubIdInput('');
+        setLoginPasscodeInput('');
+        setSellerPanelOpen(false);
+        return;
+      }
+
+      if (apiRes?.ok && apiRes.business && apiRes.result) {
+        saveSellerSession({ submissionId: targetId, passcode: cleanPasscode });
+        setActiveSeller({
+          submissionId: targetId,
+          business: apiRes.business,
+          statusResult: apiRes.result,
+        });
+        setLegacyClaimTarget(null);
+        setLegacyNewPasscode('');
+        setLoginSubIdInput('');
+        setLoginPasscodeInput('');
+        setSellerPanelOpen(false);
+        return;
+      }
+
+      setSellerAuthError(
+        !fsRes.ok && fsRes.reason === 'already-has-passcode'
+          ? lang === 'ar'
+            ? 'تم تعيين رمز مرور لهذا المشروع مسبقًا. يرجى تسجيل الدخول به.'
+            : 'This listing already has a Seller Passcode set. Please sign in with it.'
+          : lang === 'ar'
+            ? 'تعذر حفظ رمز مرور البائع حاليًا. يرجى المحاولة مرة أخرى.'
+            : 'Unable to save your Seller Passcode right now. Please try again.'
+      );
+    } finally {
+      setLegacySavingPasscode(false);
+    }
+  };
+
+  const handleRefreshActiveSellerStatus = async () => {
+    if (!activeSeller || refreshingSellerStatus) return;
+    onPlayClick();
+    if (isNetworkOffline() || !isOnline) {
+      setSellerNotice(
+        lang === 'ar'
+          ? 'أنت غير متصل بالإنترنت حاليًا — يرجى الاتصال لتحديث حالة المشروع.'
+          : 'You are currently offline — please reconnect to refresh live verification status.'
+      );
+      return;
+    }
+
+    setRefreshingSellerStatus(true);
+    setSellerNotice(null);
+    try {
+      const cleanSubId = activeSeller.submissionId;
+      const [fsStatus, fsFull, apiRes] = await Promise.all([
+        lookupMakerSubmissionStatusInFirestore(cleanSubId).catch(() => null),
+        lookupFullMakerRecordInFirestore(cleanSubId).catch(() => null),
+        fetch(`/api/businesses/status?query=${encodeURIComponent(cleanSubId)}`)
+          .then(async (r) => {
+            if (!r.ok) return null;
+            const data = (await r.json().catch(() => null)) as {
+              found?: boolean;
+              result?: BusinessStatusLookupResult;
+            } | null;
+            return data?.found && data.result ? data.result : null;
+          })
+          .catch(() => null),
+      ]);
+
+      const nextStatus = fsStatus || apiRes;
+      if (nextStatus) {
+        setActiveSeller((prev) =>
+          prev
+            ? {
+                submissionId: prev.submissionId,
+                business: fsFull || prev.business,
+                statusResult: nextStatus,
+              }
+            : null
+        );
+      }
+    } finally {
+      setRefreshingSellerStatus(false);
+    }
+  };
+
+  const handleEditFromActiveSeller = async () => {
+    if (!activeSeller || loadingSellerEdit) return;
+    onPlayClick();
+    setLoadingSellerEdit(true);
+    try {
+      const cleanSubId = activeSeller.submissionId;
+      const offline = isNetworkOffline() || !isOnline;
+      const [fsRecord, apiRes] = offline
+        ? [null, null]
+        : await Promise.all([
+            lookupFullMakerRecordInFirestore(cleanSubId).catch(() => null),
+            fetch(`/api/businesses/status?query=${encodeURIComponent(cleanSubId)}`)
+              .then(async (r) => {
+                if (!r.ok) return null;
+                const data = (await r.json().catch(() => null)) as {
+                  found?: boolean;
+                  result?: BusinessStatusLookupResult;
+                } | null;
+                return data?.found && data.result ? data.result : null;
+              })
+              .catch(() => null),
+          ]);
+
+      if (fsRecord) {
+        handleStartEditSubmission({
+          submissionId: fsRecord.submissionId || cleanSubId,
+          businessName: fsRecord.businessName,
+          arabicName: fsRecord.arabicName,
+          familyOwner: fsRecord.familyOwner,
+          town: fsRecord.town,
+          category: fsRecord.category,
+          offerings: fsRecord.offerings,
+          products: fsRecord.products,
+          contact: fsRecord.contact,
+          contactChannels: fsRecord.contactChannels,
+          isCurrentlyApproved: isVerifiedFamilyBusiness(fsRecord),
+          hasPendingUpdate: Boolean(fsRecord.hasPendingUpdate && fsRecord.pendingUpdate),
+          pendingUpdate: fsRecord.pendingUpdate,
+        });
+        return;
+      }
+
+      if (apiRes) {
+        handleStartEditSubmission({
+          submissionId: apiRes.submissionId || cleanSubId,
+          businessName: apiRes.businessName,
+          arabicName: apiRes.arabicName,
+          familyOwner: apiRes.familyOwner,
+          town: apiRes.town,
+          category: apiRes.category,
+          offerings: apiRes.offerings,
+          products: apiRes.products,
+          contact: apiRes.contact,
+          contactChannels: apiRes.contactChannels,
+          isCurrentlyApproved: apiRes.verificationStatus === 'verified',
+          hasPendingUpdate: Boolean(apiRes.hasPendingUpdate && apiRes.pendingUpdate),
+          pendingUpdate: apiRes.pendingUpdate,
+        });
+        return;
+      }
+
+      const b = activeSeller.business;
+      const s = activeSeller.statusResult;
+      handleStartEditSubmission({
+        submissionId: cleanSubId,
+        businessName: b.businessName,
+        arabicName: b.arabicName,
+        familyOwner: b.familyOwner,
+        town: b.town,
+        category: b.category,
+        offerings: b.offerings,
+        products: b.products,
+        contact: b.contact,
+        contactChannels: b.contactChannels,
+        isCurrentlyApproved: s.verificationStatus === 'verified',
+        hasPendingUpdate: Boolean(s.hasPendingUpdate && s.pendingUpdate),
+        pendingUpdate: s.pendingUpdate,
+      });
+    } finally {
+      setLoadingSellerEdit(false);
+    }
+  };
+
+  const handleConfirmDeleteActiveSeller = async () => {
+    if (!activeSeller || !onDeleteBusiness || deletingSellerBusiness) return;
+    onPlayClick();
+    if (isNetworkOffline() || !isOnline) {
+      setSellerDeleteError(
+        lang === 'ar'
+          ? 'أنت غير متصل بالإنترنت حاليًا — يرجى الاتصال لحذف المشروع نهائيًا.'
+          : 'You are currently offline — please reconnect to permanently delete your business.'
+      );
+      return;
+    }
+
+    const cleanSubId = activeSeller.submissionId.trim().toUpperCase();
+    const deletedBizName = activeSeller.business.businessName;
+    setDeletingSellerBusiness(true);
+    setSellerDeleteError(null);
+    try {
+      await onDeleteBusiness(cleanSubId, {
+        businessName: activeSeller.business.businessName,
+        contact: activeSeller.business.contact,
+      });
+      clearSellerSession();
+      clearAllCachedBusinessSubmissions();
+      setActiveSeller(null);
+      setSellerDeleteConfirmOpen(false);
+      if (editingSubmissionId?.trim().toUpperCase() === cleanSubId) {
+        resetFormFields();
+        setFormOpen(false);
+      }
+      if (submittedSubmissionId?.trim().toUpperCase() === cleanSubId) {
+        setSubmittedSubmissionId(null);
+        setSuccessMsg(null);
+      }
+      setSellerNotice(
+        lang === 'ar'
+          ? `تم حذف «${deletedBizName}» نهائيًا وتسجيل الخروج من هذا الجهاز.`
+          : `Permanently deleted "${deletedBizName}" and signed out from this device.`
+      );
+    } catch (err) {
+      setSellerDeleteError(
+        err instanceof Error
+          ? err.message
+          : lang === 'ar'
+            ? 'تعذر حذف المشروع حاليًا. يرجى المحاولة مرة أخرى.'
+            : 'Unable to delete your business right now. Please try again.'
+      );
+    } finally {
+      setDeletingSellerBusiness(false);
+    }
+  };
+
+  const handleRequestSellerSignIn = (prefillSubId?: string) => {
+    setSellerNotice(null);
+    setSellerAuthError(null);
+    setLegacyClaimTarget(null);
+    if (prefillSubId) {
+      setLoginSubIdInput(normalizeSellerSubmissionId(prefillSubId));
+    }
+    setSellerPanelOpen(true);
+    window.setTimeout(() => {
+      sellerPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
   };
 
   const handleDeleteBusinessFromCard = onDeleteBusiness
@@ -481,16 +1088,25 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
         businessInfo?: { businessName?: string; contact?: string }
       ) => {
         await onDeleteBusiness(submissionId, businessInfo);
+        const upperSubId = submissionId.trim().toUpperCase();
+        if (
+          activeSeller &&
+          activeSeller.submissionId.trim().toUpperCase() === upperSubId
+        ) {
+          clearSellerSession();
+          clearAllCachedBusinessSubmissions();
+          setActiveSeller(null);
+        }
         if (
           editingSubmissionId &&
-          editingSubmissionId.trim().toUpperCase() === submissionId.trim().toUpperCase()
+          editingSubmissionId.trim().toUpperCase() === upperSubId
         ) {
           resetFormFields();
           setFormOpen(false);
         }
         if (
           submittedSubmissionId &&
-          submittedSubmissionId.trim().toUpperCase() === submissionId.trim().toUpperCase()
+          submittedSubmissionId.trim().toUpperCase() === upperSubId
         ) {
           setSubmittedSubmissionId(null);
           setSuccessMsg(null);
@@ -611,6 +1227,16 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
       return;
     }
 
+    const normalizedPasscode = normalizeSellerPasscode(sellerPasscode);
+    if (!editingSubmissionId && !isValidSellerPasscode(normalizedPasscode)) {
+      setErrorMsg(
+        lang === 'ar'
+          ? 'يرجى تعيين رمز مرور البائع (٤ إلى ٦ أرقام أو أحرف بدون مسافات) لإدارة مشروعك من أي جهاز.'
+          : 'Please set a Seller Passcode / PIN (4–6 digits or characters, no spaces) so you can manage your listing from any device.'
+      );
+      return;
+    }
+
     if (!privacyAgreed) {
       setErrorMsg(
         lang === 'ar'
@@ -632,11 +1258,13 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
     setSubmitting(true);
     try {
       const submittedName = businessName.trim();
+      const submittedArabicName = arabicName.trim() || undefined;
+      const submittedOwner = familyOwner.trim();
       const wasEditingId = editingSubmissionId;
       const created = await onCreateBusiness({
         businessName: submittedName,
-        arabicName: arabicName.trim() || undefined,
-        familyOwner: familyOwner.trim(),
+        arabicName: submittedArabicName,
+        familyOwner: submittedOwner,
         town,
         category,
         offerings: offerings.trim(),
@@ -645,6 +1273,7 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
           (row) => row.name.trim().length > 0 && row.price.trim().length > 0
         ),
         editingSubmissionId: wasEditingId || undefined,
+        ...(wasEditingId ? {} : { sellerPasscode: normalizedPasscode }),
         contact: combinedContact,
         contactChannels,
         privacyConsent: true,
@@ -659,6 +1288,66 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
       const isLiveUpdate = Boolean(
         created && typeof created === 'object' && created.hasPendingUpdate
       );
+
+      if (!wasEditingId && refId && isValidSellerPasscode(normalizedPasscode)) {
+        saveSellerSession({ submissionId: refId, passcode: normalizedPasscode });
+        const nowIso = new Date().toISOString();
+        const createdBiz: FamilyBusiness = {
+          id: `local-${refId}`,
+          submissionId: refId,
+          businessName: submittedName,
+          arabicName: submittedArabicName,
+          familyOwner: submittedOwner,
+          town,
+          category,
+          offerings: offerings.trim(),
+          products: cleanProducts,
+          contact: combinedContact,
+          contactChannels,
+          verificationStatus: 'pending',
+          verified: false,
+          createdAt: nowIso,
+          hasSellerPasscode: true,
+        };
+        setActiveSeller({
+          submissionId: refId,
+          business: createdBiz,
+          statusResult: {
+            businessName: submittedName,
+            arabicName: submittedArabicName,
+            familyOwner: submittedOwner,
+            town,
+            category,
+            offerings: offerings.trim(),
+            products: cleanProducts,
+            contact: combinedContact,
+            contactChannels,
+            submissionId: refId,
+            verificationStatus: 'pending',
+            verified: false,
+            hasPendingUpdate: false,
+            createdAt: nowIso,
+            hasSellerPasscode: true,
+          },
+        });
+        setSellerNotice(null);
+      } else if (wasEditingId && refId) {
+        const refreshedStatus = await lookupMakerSubmissionStatusInFirestore(refId).catch(() => null);
+        setActiveSeller((prev) =>
+          prev && prev.submissionId.trim().toUpperCase() === refId.trim().toUpperCase()
+            ? {
+                ...prev,
+                statusResult: refreshedStatus || {
+                  ...prev.statusResult,
+                  hasPendingUpdate: isLiveUpdate,
+                  verificationStatus: isLiveUpdate ? 'verified' : 'pending',
+                  verified: isLiveUpdate,
+                },
+              }
+            : prev
+        );
+      }
+
       setSubmittedSubmissionId(refId);
       setSuccessIsLivePendingUpdate(isLiveUpdate);
       setCopiedSubmissionId(false);
@@ -699,8 +1388,8 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
       <DatePalmAccent className="hidden sm:block absolute -top-2 -right-3 w-36 h-36 opacity-55" flip />
 
       <ScrollReveal>
-        <div className="relative flex flex-col md:flex-row md:items-end justify-between gap-4">
-          <div className="space-y-1.5 max-w-2xl">
+        <div className="relative flex flex-col gap-4">
+          <div className="space-y-1.5 w-full max-w-2xl">
             <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#9C6631] dark:text-[#D4A36A]">
               {lang === 'ar'
                 ? 'بصمة أهالي الظفرة · دليل المشاريع العائلية'
@@ -721,29 +1410,551 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              onPlayClick();
-              setFormOpen((prev) => !prev);
-              setSuccessMsg(null);
-            }}
-            className="ramsa-btn-tactile min-h-[46px] px-4 py-2.5 rounded-xl bg-[#1E4632] dark:bg-[#266346] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 hover:opacity-95 transition-opacity shrink-0"
-          >
-            {formOpen ? (
-              <>
-                <X className="w-4 h-4 shrink-0" />
-                <span>{lang === 'ar' ? 'إغلاق النموذج' : 'Close Form'}</span>
-              </>
-            ) : (
-              <>
-                <Plus className="w-4 h-4 shrink-0" />
-                <span>{lang === 'ar' ? 'أضف مشروع أسرتك' : 'Post Your Family Business'}</span>
-              </>
+          <div className="flex flex-wrap items-center gap-3">
+            {!activeSeller && (
+              <button
+                type="button"
+                onClick={() => {
+                  onPlayClick();
+                  setSellerAuthError(null);
+                  setSellerPanelOpen((prev) => !prev);
+                }}
+                className="ramsa-btn-tactile min-h-[46px] px-4 py-2.5 rounded-xl border border-[#7A1C24]/45 dark:border-[#E2858D]/45 bg-[#FAF9F6] dark:bg-[#0B1117] text-[#7A1C24] dark:text-[#E2858D] text-sm font-semibold inline-flex items-center justify-center gap-2 hover:bg-[#7A1C24]/6 dark:hover:bg-[#E2858D]/10 transition-colors shrink-0 cursor-pointer"
+              >
+                <KeyRound className="w-4 h-4 shrink-0" />
+                <span>
+                  {lang === 'ar'
+                    ? 'دخول البائع · إدارة مشروعك'
+                    : 'Seller Sign In · Manage Business'}
+                </span>
+              </button>
             )}
-          </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                onPlayClick();
+                setFormOpen((prev) => !prev);
+                setSuccessMsg(null);
+              }}
+              className="ramsa-btn-tactile min-h-[46px] px-4 py-2.5 rounded-xl bg-[#1E4632] dark:bg-[#266346] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 hover:opacity-95 transition-opacity shrink-0 cursor-pointer"
+            >
+              {formOpen ? (
+                <>
+                  <X className="w-4 h-4 shrink-0" />
+                  <span>{lang === 'ar' ? 'إغلاق النموذج' : 'Close Form'}</span>
+                </>
+              ) : (
+                <>
+                  <Plus className="w-4 h-4 shrink-0" />
+                  <span>{lang === 'ar' ? 'أضف مشروع أسرتك' : 'Post Your Family Business'}</span>
+                </>
+              )}
+            </button>
+          </div>
         </div>
       </ScrollReveal>
+
+      {sellerNotice && !activeSeller && (
+        <div
+          role="status"
+          className="rounded-xl bg-[#FAF9F6] dark:bg-[#0B1117] border border-[#9C6631]/40 px-4 py-3 text-xs font-semibold text-[#1C1917] dark:text-[#EDEAE4] flex items-center justify-between gap-3"
+        >
+          <span className="flex items-center gap-2">
+            <Check className="w-4 h-4 text-[#1E4632] dark:text-[#7CD4A6] shrink-0" />
+            <span>{sellerNotice}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setSellerNotice(null)}
+            aria-label={lang === 'ar' ? 'إغلاق الإشعار' : 'Dismiss notice'}
+            className="p-1 text-[#57534E] hover:text-[#1C1917] dark:text-[#9BA8B5] dark:hover:text-white cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Active Seller Banner / Card OR Cross-Device Seller Sign-In Panel */}
+      <div ref={sellerPanelRef} className="scroll-mt-24">
+        {sessionRestoring ? (
+          <div className="rounded-2xl bg-[#FAF9F6] dark:bg-[#0B1117] border border-[#E6E2DC] dark:border-[#24313F] p-5 flex items-center justify-center gap-3 text-xs sm:text-sm text-[#57534E] dark:text-[#9BA8B5]">
+            <Loader2 className="w-4 h-4 animate-spin text-[#7A1C24] dark:text-[#E2858D]" />
+            <span>
+              {lang === 'ar'
+                ? 'جارٍ استعادة جلسة صاحب المشروع...'
+                : 'Restoring your Seller session...'}
+            </span>
+          </div>
+        ) : activeSeller ? (
+          (() => {
+            const sRes = activeSeller.statusResult;
+            const b = activeSeller.business;
+            const bucket = normalizeCheckStatusBucket(sRes.verificationStatus, sRes.verified);
+            const hasPendingEdit = Boolean(bucket === 'verified' && sRes.hasPendingUpdate);
+            const displaySellerBizName =
+              lang === 'ar'
+                ? b.arabicName ||
+                  (hasArabicScript(b.businessName)
+                    ? b.businessName
+                    : translateOrTransliterateText(b.businessName, 'ar'))
+                : hasArabicScript(b.businessName)
+                  ? translateOrTransliterateText(b.businessName, 'en')
+                  : b.businessName;
+
+            const statusBadge =
+              bucket === 'verified'
+                ? hasPendingEdit
+                  ? {
+                      label:
+                        lang === 'ar'
+                          ? 'منشور · التعديل قيد المراجعة'
+                          : 'Live · Update Under Review',
+                      cls: 'bg-[#D97706]/14 dark:bg-[#F59E0B]/18 border-[#D97706]/40 dark:border-[#F59E0B]/45 text-[#B45309] dark:text-[#FBBF24]',
+                      icon: <Clock className="w-3.5 h-3.5 shrink-0" />,
+                    }
+                  : {
+                      label: lang === 'ar' ? 'موثق ومنشور' : 'Verified & Live',
+                      cls: 'bg-[#1E4632]/12 dark:bg-[#7CD4A6]/15 border-[#1E4632]/35 dark:border-[#7CD4A6]/40 text-[#1E4632] dark:text-[#7CD4A6]',
+                      icon: <ShieldCheck className="w-3.5 h-3.5 shrink-0" />,
+                    }
+                : bucket === 'declined'
+                  ? {
+                      label: lang === 'ar' ? 'مرفوض' : 'Declined',
+                      cls: 'bg-[#7A1C24]/10 dark:bg-[#E2858D]/15 border-[#7A1C24]/35 dark:border-[#E2858D]/40 text-[#7A1C24] dark:text-[#FCA5A5]',
+                      icon: <XCircle className="w-3.5 h-3.5 shrink-0" />,
+                    }
+                  : {
+                      label: lang === 'ar' ? 'قيد المراجعة والتحقق' : 'Pending Verification',
+                      cls: 'bg-[#D97706]/12 dark:bg-[#F59E0B]/15 border-[#D97706]/35 dark:border-[#F59E0B]/40 text-[#B45309] dark:text-[#FBBF24]',
+                      icon: <Clock className="w-3.5 h-3.5 shrink-0" />,
+                    };
+
+            return (
+              <div className="rounded-2xl bg-[#FAF9F6] dark:bg-[#0B1117] border border-[#9C6631]/45 dark:border-[#D4A36A]/45 shadow-sm overflow-hidden">
+                <div className="p-5 sm:p-6 space-y-4">
+                  <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+                    <div className="space-y-1.5 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-[11px] font-bold uppercase tracking-[0.16em] text-[#9C6631] dark:text-[#D4A36A] inline-flex items-center gap-1.5">
+                          <Store className="w-3.5 h-3.5 shrink-0" />
+                          <span>
+                            {lang === 'ar' ? 'حساب البائع النشط' : 'ACTIVE SELLER SESSION'}
+                          </span>
+                        </span>
+                        <span
+                          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[11px] font-bold ${statusBadge.cls}`}
+                        >
+                          {statusBadge.icon}
+                          <span>{statusBadge.label}</span>
+                        </span>
+                      </div>
+
+                      <h3 className="font-editorial text-xl sm:text-2xl font-bold text-[#7A1C24] dark:text-[#E2858D] break-words">
+                        {displaySellerBizName}
+                      </h3>
+
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-[#57534E] dark:text-[#9BA8B5]">
+                        <span>
+                          {lang === 'ar'
+                            ? BUSINESS_CATEGORY_AR[b.category] || b.category
+                            : b.category}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span className="inline-flex items-center gap-1">
+                          <MapPin className="w-3 h-3 text-[#9C6631] dark:text-[#D4A36A] shrink-0" />
+                          <span>{lang === 'ar' ? AL_DHAFRA_TOWN_AR[b.town] || b.town : b.town}</span>
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onPlayClick();
+                            navigator.clipboard?.writeText(activeSeller.submissionId).catch(() => {});
+                            setCopiedSellerId(true);
+                            window.setTimeout(() => setCopiedSellerId(false), 2000);
+                          }}
+                          dir="ltr"
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] hover:border-[#9C6631] font-mono text-xs font-bold text-[#7A1C24] dark:text-[#E2858D] transition-colors cursor-pointer"
+                          title={
+                            lang === 'ar'
+                              ? 'انسخ رمز التقديم للدخول من جهاز آخر'
+                              : 'Copy Submission ID'
+                          }
+                        >
+                          <span>{activeSeller.submissionId}</span>
+                          {copiedSellerId ? (
+                            <Check className="w-3.5 h-3.5 text-[#1E4632] dark:text-[#7CD4A6]" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5 opacity-75" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={refreshingSellerStatus}
+                        onClick={() => void handleRefreshActiveSellerStatus()}
+                        className="ramsa-btn-tactile min-h-[40px] px-3.5 py-2 rounded-xl bg-[#1E4632] dark:bg-[#266346] text-white text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-95 disabled:opacity-60 cursor-pointer"
+                      >
+                        {refreshingSellerStatus ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                        ) : (
+                          <RefreshCw className="w-3.5 h-3.5 shrink-0" />
+                        )}
+                        <span>{lang === 'ar' ? 'تحديث وفحص الحالة' : 'Check Status'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={loadingSellerEdit}
+                        onClick={() => void handleEditFromActiveSeller()}
+                        className="ramsa-btn-tactile min-h-[40px] px-3.5 py-2 rounded-xl border border-[#7A1C24]/45 dark:border-[#E2858D]/45 bg-[#FFFFFF] dark:bg-[#131B24] hover:bg-[#7A1C24]/6 dark:hover:bg-[#E2858D]/10 text-xs font-semibold text-[#7A1C24] dark:text-[#E2858D] inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
+                      >
+                        {loadingSellerEdit ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                        ) : (
+                          <Pencil className="w-3.5 h-3.5 shrink-0" />
+                        )}
+                        <span>
+                          {lang === 'ar'
+                            ? 'تعديل المشروع / إضافة منتجات'
+                            : 'Edit Listing / Add Products'}
+                        </span>
+                      </button>
+
+                      {onDeleteBusiness && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onPlayClick();
+                            setSellerDeleteError(null);
+                            setSellerDeleteConfirmOpen(true);
+                          }}
+                          className="ramsa-btn-tactile min-h-[40px] px-3.5 py-2 rounded-xl border border-[#FECACA] dark:border-[#7F1D1D] bg-[#FEF2F2]/80 dark:bg-[#450A0A]/35 hover:bg-[#FEF2F2] dark:hover:bg-[#450A0A]/55 text-xs font-semibold text-[#B91C1C] dark:text-[#FCA5A5] inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                          <span>{lang === 'ar' ? 'حذف المشروع' : 'Delete Business'}</span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={handleSellerSignOut}
+                        className="ramsa-btn-tactile min-h-[40px] px-3.5 py-2 rounded-xl border border-[#E6E2DC] dark:border-[#24313F] bg-[#FFFFFF] dark:bg-[#131B24] hover:border-[#7A1C24]/45 text-xs font-semibold text-[#57534E] dark:text-[#CBD5E1] inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <LogOut className="w-3.5 h-3.5 shrink-0" />
+                        <span>{lang === 'ar' ? 'تسجيل الخروج' : 'Sign Out'}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {bucket === 'declined' && sRes.declineNote && (
+                    <div className="rounded-xl bg-[#7A1C24]/6 dark:bg-[#450A0A]/35 border border-[#7A1C24]/25 dark:border-[#7F1D1D] px-3.5 py-2.5 text-xs text-[#1C1917] dark:text-[#EDEAE4] space-y-0.5">
+                      <p className="font-bold uppercase tracking-wider text-[10px] text-[#7A1C24] dark:text-[#FCA5A5]">
+                        {lang === 'ar' ? 'ملاحظة المراجع' : 'MODERATOR NOTE'}
+                      </p>
+                      <p className="leading-relaxed">{sRes.declineNote}</p>
+                    </div>
+                  )}
+                </div>
+                <SaduTrimDivider compact animate={false} />
+              </div>
+            );
+          })()
+        ) : (
+          <div className="rounded-2xl bg-[#FAF9F6] dark:bg-[#0B1117] border border-[#E6E2DC] dark:border-[#24313F] overflow-hidden">
+            <div className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-0.5 min-w-0">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#9C6631] dark:text-[#D4A36A] inline-flex items-center gap-1.5">
+                  <KeyRound className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {lang === 'ar'
+                      ? 'دخول أصحاب المشاريع من أي جهاز'
+                      : 'CROSS-DEVICE SELLER ACCESS'}
+                  </span>
+                </p>
+                <h3 className="font-editorial text-lg sm:text-xl font-bold text-[#7A1C24] dark:text-[#E2858D]">
+                  {lang === 'ar'
+                    ? 'إدارة مشروعك برمز التقديم ورمز المرور'
+                    : 'Seller Sign In / Manage Your Business'}
+                </h3>
+                <p className="text-xs text-[#57534E] dark:text-[#9BA8B5]">
+                  {lang === 'ar'
+                    ? 'سجّل الدخول من أي هاتف أو جهاز لتعديل المنتجات أو متابعة حالة الطلب أو حذف مشروعك.'
+                    : 'Sign in from any device with your Submission ID & Seller Passcode to check status, add products, edit, or delete your listing.'}
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  onPlayClick();
+                  setSellerAuthError(null);
+                  setSellerPanelOpen((prev) => !prev);
+                }}
+                aria-expanded={sellerPanelOpen}
+                className="ramsa-btn-tactile shrink-0 min-h-[40px] px-4 py-2 rounded-xl border border-[#7A1C24]/45 dark:border-[#E2858D]/45 bg-[#FFFFFF] dark:bg-[#131B24] text-xs font-semibold text-[#7A1C24] dark:text-[#E2858D] inline-flex items-center justify-center gap-1.5 hover:bg-[#7A1C24]/5 dark:hover:bg-[#E2858D]/10 cursor-pointer"
+              >
+                {sellerPanelOpen ? (
+                  <>
+                    <X className="w-3.5 h-3.5 shrink-0" />
+                    <span>{lang === 'ar' ? 'إخفاء نموذج الدخول' : 'Hide Sign In'}</span>
+                  </>
+                ) : (
+                  <>
+                    <LogIn className="w-3.5 h-3.5 shrink-0" />
+                    <span>{lang === 'ar' ? 'فتح دخول البائع' : 'Open Seller Sign In'}</span>
+                  </>
+                )}
+              </button>
+            </div>
+
+            {sellerPanelOpen && (
+              <div className="px-4 pb-5 sm:px-5 sm:pb-6 pt-1 border-t border-[#E6E2DC] dark:border-[#24313F]">
+                {legacyClaimTarget ? (
+                  <form onSubmit={handleSetLegacyPasscodeSubmit} className="pt-4 space-y-4">
+                    <div className="rounded-xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#9C6631]/40 dark:border-[#D4A36A]/45 p-3.5 space-y-1">
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-[#9C6631] dark:text-[#D4A36A]">
+                        {lang === 'ar'
+                          ? 'تم العثور على مشروع سابق بدون رمز مرور'
+                          : 'LEGACY LISTING FOUND · SET SELLER PASSCODE'}
+                      </p>
+                      <p className="text-sm font-bold text-[#1C1917] dark:text-[#EDEAE4]">
+                        {lang === 'ar'
+                          ? legacyClaimTarget.business.arabicName ||
+                            legacyClaimTarget.business.businessName
+                          : legacyClaimTarget.business.businessName}{' '}
+                        <span
+                          dir="ltr"
+                          className="font-mono text-xs text-[#7A1C24] dark:text-[#E2858D]"
+                        >
+                          ({legacyClaimTarget.submissionId})
+                        </span>
+                      </p>
+                      <p className="text-xs text-[#57534E] dark:text-[#9BA8B5]">
+                        {lang === 'ar'
+                          ? 'تم إنشاء هذا المشروع قبل إضافة رموز المرور. يرجى تعيين رمز مرور من ٤ إلى ٦ أرقام أو أحرف لحمايته وإدارته من أي جهاز.'
+                          : 'This listing was created before Seller Passcodes were added. Choose a 4–6 character passcode now to protect it and manage it from any device.'}
+                      </p>
+                    </div>
+
+                    <div className="max-w-sm">
+                      <label
+                        htmlFor="seller-legacy-passcode"
+                        className="block text-xs font-semibold text-[#1C1917] dark:text-[#EDEAE4] mb-1.5"
+                      >
+                        {lang === 'ar'
+                          ? 'رمز مرور البائع الجديد (٤–٦ أرقام أو أحرف) *'
+                          : 'New Seller Passcode / PIN (4–6 digits or characters) *'}
+                      </label>
+                      <div className="relative">
+                        <input
+                          id="seller-legacy-passcode"
+                          type={showLegacyNewPasscode ? 'text' : 'password'}
+                          dir="ltr"
+                          maxLength={6}
+                          required
+                          autoComplete="new-password"
+                          value={legacyNewPasscode}
+                          onChange={(e) =>
+                            setLegacyNewPasscode(
+                              e.target.value.replace(/\s+/g, '').slice(0, 6)
+                            )
+                          }
+                          placeholder="••••"
+                          className="w-full min-h-[42px] ps-3.5 pe-10 py-2 rounded-xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] text-sm font-mono text-[#1C1917] dark:text-[#EDEAE4] focus:outline-none focus:border-[#1E4632] dark:focus:border-[#7CD4A6]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowLegacyNewPasscode((prev) => !prev)}
+                          aria-label={
+                            showLegacyNewPasscode
+                              ? lang === 'ar'
+                                ? 'إخفاء رمز المرور'
+                                : 'Hide passcode'
+                              : lang === 'ar'
+                                ? 'إظهار رمز المرور'
+                                : 'Show passcode'
+                          }
+                          className="absolute inset-y-0 end-2.5 flex items-center text-[#57534E] dark:text-[#9BA8B5] hover:text-[#1C1917] dark:hover:text-white cursor-pointer"
+                        >
+                          {showLegacyNewPasscode ? (
+                            <EyeOff className="w-4 h-4" />
+                          ) : (
+                            <Eye className="w-4 h-4" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+
+                    {sellerAuthError && (
+                      <p
+                        role="alert"
+                        className="text-xs font-medium text-[#7A1C24] dark:text-[#FCA5A5] bg-[#7A1C24]/8 dark:bg-[#450A0A]/40 border border-[#7A1C24]/25 dark:border-[#7F1D1D] rounded-xl px-3.5 py-2.5"
+                      >
+                        {sellerAuthError}
+                      </p>
+                    )}
+
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <button
+                        type="submit"
+                        disabled={legacySavingPasscode}
+                        className="ramsa-btn-tactile min-h-[42px] px-5 py-2 rounded-xl bg-[#1E4632] dark:bg-[#266346] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 hover:opacity-95 disabled:opacity-60 cursor-pointer"
+                      >
+                        {legacySavingPasscode ? (
+                          <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                        ) : (
+                          <KeyRound className="w-4 h-4 shrink-0" />
+                        )}
+                        <span>
+                          {legacySavingPasscode
+                            ? lang === 'ar'
+                              ? 'جارٍ الحفظ...'
+                              : 'Saving Passcode...'
+                            : lang === 'ar'
+                              ? 'حفظ رمز المرور والدخول'
+                              : 'Save Passcode & Sign In'}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onPlayClick();
+                          setLegacyClaimTarget(null);
+                          setLegacyNewPasscode('');
+                          setSellerAuthError(null);
+                        }}
+                        className="min-h-[42px] px-4 py-2 rounded-xl border border-[#E6E2DC] dark:border-[#24313F] bg-[#FFFFFF] dark:bg-[#131B24] text-xs font-semibold text-[#57534E] dark:text-[#9BA8B5] cursor-pointer"
+                      >
+                        {lang === 'ar' ? 'رجوع' : 'Back'}
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  <form onSubmit={handleSellerLoginSubmit} className="pt-4 space-y-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div className="min-w-0">
+                        <label
+                          htmlFor="seller-login-id"
+                          className="block text-xs font-semibold text-[#1C1917] dark:text-[#EDEAE4] mb-1.5"
+                        >
+                          {lang === 'ar'
+                            ? 'رمز التقديم المرجعي (مثال: RAMSA-XXXX) *'
+                            : 'Submission ID (e.g., RAMSA-XXXX) *'}
+                        </label>
+                        <input
+                          id="seller-login-id"
+                          type="text"
+                          dir="ltr"
+                          required
+                          value={loginSubIdInput}
+                          onChange={(e) => {
+                            setLoginSubIdInput(e.target.value.toUpperCase());
+                            if (sellerAuthError) setSellerAuthError(null);
+                          }}
+                          placeholder="RAMSA-XXXX"
+                          className="w-full min-h-[42px] px-3.5 py-2 rounded-xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] text-sm font-mono uppercase text-[#1C1917] dark:text-[#EDEAE4] focus:outline-none focus:border-[#7A1C24] dark:focus:border-[#E2858D]"
+                        />
+                      </div>
+
+                      <div className="min-w-0">
+                        <label
+                          htmlFor="seller-login-passcode"
+                          className="block text-xs font-semibold text-[#1C1917] dark:text-[#EDEAE4] mb-1.5"
+                        >
+                          {lang === 'ar'
+                            ? 'رمز مرور البائع (٤–٦ أرقام أو أحرف)'
+                            : 'Seller Passcode / PIN (4–6 digits or characters)'}
+                        </label>
+                        <div className="relative">
+                          <input
+                            id="seller-login-passcode"
+                            type={showLoginPasscode ? 'text' : 'password'}
+                            dir="ltr"
+                            maxLength={6}
+                            autoComplete="current-password"
+                            value={loginPasscodeInput}
+                            onChange={(e) => {
+                              setLoginPasscodeInput(
+                                e.target.value.replace(/\s+/g, '').slice(0, 6)
+                              );
+                              if (sellerAuthError) setSellerAuthError(null);
+                            }}
+                            placeholder="••••"
+                            className="w-full min-h-[42px] ps-3.5 pe-10 py-2 rounded-xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] text-sm font-mono text-[#1C1917] dark:text-[#EDEAE4] focus:outline-none focus:border-[#7A1C24] dark:focus:border-[#E2858D]"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowLoginPasscode((prev) => !prev)}
+                            aria-label={
+                              showLoginPasscode
+                                ? lang === 'ar'
+                                  ? 'إخفاء رمز المرور'
+                                  : 'Hide passcode'
+                                : lang === 'ar'
+                                  ? 'إظهار رمز المرور'
+                                  : 'Show passcode'
+                            }
+                            className="absolute inset-y-0 end-2.5 flex items-center text-[#57534E] dark:text-[#9BA8B5] hover:text-[#1C1917] dark:hover:text-white cursor-pointer"
+                          >
+                            {showLoginPasscode ? (
+                              <EyeOff className="w-4 h-4" />
+                            ) : (
+                              <Eye className="w-4 h-4" />
+                            )}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    {sellerAuthError && (
+                      <p
+                        role="alert"
+                        className="text-xs font-medium text-[#7A1C24] dark:text-[#FCA5A5] bg-[#7A1C24]/8 dark:bg-[#450A0A]/40 border border-[#7A1C24]/25 dark:border-[#7F1D1D] rounded-xl px-3.5 py-2.5"
+                      >
+                        {sellerAuthError}
+                      </p>
+                    )}
+
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <p className="text-[11px] text-[#57534E] dark:text-[#9BA8B5] leading-relaxed">
+                        {lang === 'ar'
+                          ? 'لمشروع مسجل قديمًا بدون رمز مرور: أدخل رمز التقديم فقط واترك رمز المرور فارغًا لتعيين رمز جديد.'
+                          : 'Legacy listing created before passcodes? Enter your Submission ID and leave Passcode blank to set one.'}
+                      </p>
+                      <button
+                        type="submit"
+                        disabled={sellerAuthLoading}
+                        className="ramsa-btn-tactile shrink-0 min-h-[42px] px-5 py-2 rounded-xl bg-[#7A1C24] dark:bg-[#9C323D] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 hover:opacity-95 disabled:opacity-60 cursor-pointer"
+                      >
+                        {sellerAuthLoading ? (
+                          <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                        ) : (
+                          <LogIn className="w-4 h-4 shrink-0" />
+                        )}
+                        <span>
+                          {sellerAuthLoading
+                            ? lang === 'ar'
+                              ? 'جارٍ التحقق...'
+                              : 'Signing In...'
+                            : lang === 'ar'
+                              ? 'تسجيل الدخول وإدارة المشروع'
+                              : 'Sign In to Manage Business'}
+                        </span>
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
 
       {successMsg && (
         <div
@@ -768,41 +1979,54 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
           <p className="font-medium leading-relaxed">{successMsg}</p>
 
           {submittedSubmissionId && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] px-3.5 py-2.5">
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                <span className="font-semibold uppercase tracking-wider text-[#57534E] dark:text-[#9BA8B5]">
-                  {lang === 'ar' ? 'رمز التقديم المرجعي:' : 'Submission ID:'}
-                </span>
-                <code
-                  dir="ltr"
-                  className="font-mono text-sm font-bold text-[#7A1C24] dark:text-[#E2858D] tracking-wide"
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] px-3.5 py-2.5">
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="font-semibold uppercase tracking-wider text-[#57534E] dark:text-[#9BA8B5]">
+                    {lang === 'ar' ? 'رمز التقديم المرجعي:' : 'Submission ID:'}
+                  </span>
+                  <code
+                    dir="ltr"
+                    className="font-mono text-sm font-bold text-[#7A1C24] dark:text-[#E2858D] tracking-wide"
+                  >
+                    {submittedSubmissionId}
+                  </code>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    onPlayClick();
+                    navigator.clipboard?.writeText(submittedSubmissionId).catch(() => {});
+                    setCopiedSubmissionId(true);
+                    window.setTimeout(() => setCopiedSubmissionId(false), 2200);
+                  }}
+                  className="ramsa-btn-tactile min-h-[36px] px-3 py-1 rounded-lg border border-[#1E4632]/35 dark:border-[#7CD4A6]/40 bg-[#1E4632]/8 dark:bg-[#7CD4A6]/12 text-xs font-semibold text-[#1E4632] dark:text-[#7CD4A6] inline-flex items-center gap-1.5 cursor-pointer"
                 >
-                  {submittedSubmissionId}
-                </code>
+                  {copiedSubmissionId ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 shrink-0" />
+                      <span>{lang === 'ar' ? 'تم النسخ!' : 'Copied!'}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5 shrink-0" />
+                      <span>{lang === 'ar' ? 'نسخ الرمز' : 'Copy ID'}</span>
+                    </>
+                  )}
+                </button>
               </div>
 
-              <button
-                type="button"
-                onClick={() => {
-                  onPlayClick();
-                  navigator.clipboard?.writeText(submittedSubmissionId).catch(() => {});
-                  setCopiedSubmissionId(true);
-                  window.setTimeout(() => setCopiedSubmissionId(false), 2200);
-                }}
-                className="ramsa-btn-tactile min-h-[36px] px-3 py-1 rounded-lg border border-[#1E4632]/35 dark:border-[#7CD4A6]/40 bg-[#1E4632]/8 dark:bg-[#7CD4A6]/12 text-xs font-semibold text-[#1E4632] dark:text-[#7CD4A6] inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                {copiedSubmissionId ? (
-                  <>
-                    <Check className="w-3.5 h-3.5 shrink-0" />
-                    <span>{lang === 'ar' ? 'تم النسخ!' : 'Copied!'}</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="w-3.5 h-3.5 shrink-0" />
-                    <span>{lang === 'ar' ? 'نسخ الرمز' : 'Copy ID'}</span>
-                  </>
-                )}
-              </button>
+              {!successIsLivePendingUpdate && (
+                <div className="rounded-xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#9C6631]/35 dark:border-[#D4A36A]/40 px-3.5 py-2.5 flex items-start gap-2.5 text-xs text-[#1C1917] dark:text-[#EDEAE4]">
+                  <KeyRound className="w-4 h-4 text-[#9C6631] dark:text-[#D4A36A] shrink-0 mt-0.5" />
+                  <p className="leading-relaxed">
+                    {lang === 'ar'
+                      ? `احفظ رمز التقديم (${submittedSubmissionId}) ورمز مرور البائع الذي أنشأته لتتمكن من تسجيل الدخول وتعديل مشروعك أو إضافة منتجات من أي جهاز.`
+                      : `Reminder: Please save both your Submission ID (${submittedSubmissionId}) and your Seller Passcode to sign in, edit products, or manage your listing from any device.`}
+                  </p>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -1264,6 +2488,63 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
             />
           </div>
 
+          {!editingSubmissionId && (
+            <div className="rounded-xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] p-4 space-y-2">
+              <label
+                htmlFor="biz-seller-passcode"
+                className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[#57534E] dark:text-[#9BA8B5]"
+              >
+                <KeyRound className="w-3.5 h-3.5 text-[#9C6631] dark:text-[#D4A36A] shrink-0" />
+                <span>
+                  {lang === 'ar'
+                    ? 'رمز مرور البائع (٤–٦ أرقام أو أحرف) *'
+                    : 'Seller Passcode / PIN (4–6 digits or characters) *'}
+                </span>
+              </label>
+              <div className="relative max-w-sm">
+                <input
+                  id="biz-seller-passcode"
+                  type={showCreatePasscode ? 'text' : 'password'}
+                  required
+                  dir="ltr"
+                  maxLength={6}
+                  autoComplete="new-password"
+                  value={sellerPasscode}
+                  onChange={(e) =>
+                    setSellerPasscode(e.target.value.replace(/\s+/g, '').slice(0, 6))
+                  }
+                  placeholder={lang === 'ar' ? 'مثال: 4829 أو LIWA24' : 'e.g. 4829 or LIWA24'}
+                  className="w-full min-h-[42px] ps-3.5 pe-10 py-2 rounded-xl bg-[#FAF9F6] dark:bg-[#0B1117] border border-[#E6E2DC] dark:border-[#24313F] text-sm font-mono text-[#1C1917] dark:text-[#EDEAE4] focus:outline-none focus:border-[#1E4632] dark:focus:border-[#7CD4A6]"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowCreatePasscode((prev) => !prev)}
+                  aria-label={
+                    showCreatePasscode
+                      ? lang === 'ar'
+                        ? 'إخفاء رمز المرور'
+                        : 'Hide passcode'
+                      : lang === 'ar'
+                        ? 'إظهار رمز المرور'
+                        : 'Show passcode'
+                  }
+                  className="absolute inset-y-0 end-2.5 flex items-center text-[#57534E] dark:text-[#9BA8B5] hover:text-[#1C1917] dark:hover:text-white cursor-pointer"
+                >
+                  {showCreatePasscode ? (
+                    <EyeOff className="w-4 h-4" />
+                  ) : (
+                    <Eye className="w-4 h-4" />
+                  )}
+                </button>
+              </div>
+              <p className="text-[11px] text-[#57534E] dark:text-[#9BA8B5] leading-relaxed">
+                {lang === 'ar'
+                  ? 'ستستخدم رمز المرور هذا مع رمز التقديم لتسجيل الدخول وتعديل منتجاتك أو إدارة مشروعك من أي جهاز.'
+                  : 'Use this key with your Submission ID to sign in, edit products, or manage your listing from any device.'}
+              </p>
+            </div>
+          )}
+
           <PrivacyConsentCheckbox
             id="post-business-privacy-consent"
             lang={lang}
@@ -1335,9 +2616,116 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
         onRemoveCachedSubmission={onRemoveCachedSubmission}
         onEditSubmission={handleStartEditSubmission}
         onDeleteBusiness={handleDeleteBusinessFromCard}
+        activeSellerSubmissionId={activeSeller?.submissionId ?? null}
+        onRequestSellerSignIn={handleRequestSellerSignIn}
         prefillQuery={submittedSubmissionId ?? lastSubmittedBusinessId ?? undefined}
         onPlayClick={onPlayClick}
       />
+
+      {sellerDeleteConfirmOpen &&
+        activeSeller &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            dir={lang === 'ar' ? 'rtl' : 'ltr'}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="seller-delete-own-business-title"
+            className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-[#1C1917]/65 backdrop-blur-xs"
+            onClick={() => {
+              if (!deletingSellerBusiness) {
+                setSellerDeleteConfirmOpen(false);
+                setSellerDeleteError(null);
+              }
+            }}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md rounded-2xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#7A1C24]/35 dark:border-[#E2858D]/40 shadow-2xl overflow-hidden"
+            >
+              <div className="p-5 sm:p-6 space-y-4">
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-[#7A1C24]/10 dark:bg-[#E2858D]/15 border border-[#7A1C24]/25 dark:border-[#E2858D]/30 flex items-center justify-center shrink-0 text-[#7A1C24] dark:text-[#E2858D]">
+                    <AlertTriangle className="w-5 h-5" />
+                  </div>
+                  <div className="space-y-1 min-w-0">
+                    <h4
+                      id="seller-delete-own-business-title"
+                      className="font-editorial text-lg font-bold text-[#7A1C24] dark:text-[#E2858D]"
+                    >
+                      {lang === 'ar'
+                        ? 'تأكيد حذف المشروع نهائيًا'
+                        : 'Delete Business Permanently'}
+                    </h4>
+                    <p className="text-xs font-semibold text-[#1C1917] dark:text-[#EDEAE4] truncate">
+                      {lang === 'ar'
+                        ? activeSeller.business.arabicName ||
+                          activeSeller.business.businessName
+                        : activeSeller.business.businessName}{' '}
+                      ·{' '}
+                      <span dir="ltr" className="font-mono text-[#9C6631] dark:text-[#D4A36A]">
+                        {activeSeller.submissionId}
+                      </span>
+                    </p>
+                  </div>
+                </div>
+
+                <p className="text-sm text-[#1C1917] dark:text-[#EDEAE4] leading-relaxed">
+                  {lang === 'ar'
+                    ? 'هل أنت متأكد أنك تريد حذف مشروعك؟ سيؤدي هذا إلى إزالة جميع السجلات المرتبطة به.'
+                    : 'Are you sure you want to delete your business? This will remove all records of it.'}
+                </p>
+
+                {sellerDeleteError && (
+                  <p
+                    role="alert"
+                    className="text-xs font-medium text-[#7A1C24] dark:text-[#FCA5A5] bg-[#7A1C24]/8 dark:bg-[#450A0A]/40 border border-[#7A1C24]/25 dark:border-[#7F1D1D] rounded-xl px-3 py-2"
+                  >
+                    {sellerDeleteError}
+                  </p>
+                )}
+
+                <div className="flex flex-wrap items-center justify-end gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    disabled={deletingSellerBusiness}
+                    onClick={() => {
+                      onPlayClick();
+                      setSellerDeleteConfirmOpen(false);
+                      setSellerDeleteError(null);
+                    }}
+                    className="ramsa-btn-tactile min-h-[40px] px-4 py-2 rounded-xl border border-[#E6E2DC] dark:border-[#24313F] bg-[#FAF9F6] dark:bg-[#0B1117] text-xs font-semibold text-[#57534E] dark:text-[#9BA8B5] hover:text-[#1C1917] dark:hover:text-[#EDEAE4] disabled:opacity-50 cursor-pointer"
+                  >
+                    {lang === 'ar' ? 'إلغاء' : 'Cancel'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={deletingSellerBusiness}
+                    onClick={() => void handleConfirmDeleteActiveSeller()}
+                    className="ramsa-btn-tactile min-h-[40px] px-4 py-2 rounded-xl bg-[#7A1C24] dark:bg-[#A33640] text-white text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-95 disabled:opacity-60 cursor-pointer"
+                  >
+                    {deletingSellerBusiness ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    ) : (
+                      <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    <span>
+                      {deletingSellerBusiness
+                        ? lang === 'ar'
+                          ? 'جارٍ الحذف...'
+                          : 'Deleting...'
+                        : lang === 'ar'
+                          ? 'نعم، احذف المشروع'
+                          : 'Delete Business'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+              <SaduTrimDivider compact animate={false} />
+            </div>
+          </div>,
+          document.body
+        )}
 
       {!hideDirectory && (
         <>

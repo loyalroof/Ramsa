@@ -54,10 +54,13 @@ import {
 import {
   LOCAL_PROGRESS_STORAGE_KEY,
   MY_BUSINESS_SUBMISSIONS_KEY,
+  SELLER_SESSION_KEY,
+  clearSellerSession,
   getOrCreateCertificateRecordId,
   loadCachedBusinessSubmissions,
   loadCachedYouthStats,
   loadLocalUserProgress,
+  loadSellerSession,
   removeCachedBusinessSubmission,
   saveCachedBusinessSubmission,
   saveCachedYouthStats,
@@ -274,6 +277,7 @@ export default function App() {
   const [isMuted, setIsMuted] = useState(false);
   const [scannerOpen, setScannerOpen] = useState(false);
   const [familyFormOpenSignal, setFamilyFormOpenSignal] = useState(0);
+  const [sellerPanelOpenSignal, setSellerPanelOpenSignal] = useState(0);
   const [highlightFamilySection, setHighlightFamilySection] = useState(false);
 
   // Daytime interactive oasis breeze & palm lore state
@@ -662,6 +666,10 @@ export default function App() {
     const handleStorageSync = (event: StorageEvent) => {
       if (event.key === MY_BUSINESS_SUBMISSIONS_KEY) {
         setCachedBusinessSubmissions(loadCachedBusinessSubmissions());
+        return;
+      }
+      if (event.key === SELLER_SESSION_KEY && !event.newValue) {
+        setLastSubmittedBusinessId(undefined);
         return;
       }
       if (event.key !== LOCAL_PROGRESS_STORAGE_KEY) return;
@@ -1244,6 +1252,7 @@ export default function App() {
       editingSubmissionId?: string;
       contact: string;
       contactChannels?: BusinessContactChannels;
+      sellerPasscode?: string;
     } & PrivacyConsentMetadata
   ): Promise<{ submissionId: string; businessName: string; hasPendingUpdate?: boolean }> => {
     if (isNetworkOffline()) {
@@ -1392,6 +1401,7 @@ export default function App() {
       contact: payload.contact,
       contactChannels: cleanChannels,
       submissionId,
+      sellerPasscode: payload.sellerPasscode,
       privacyConsent: payload.privacyConsent,
       privacyPolicyVersion: payload.privacyPolicyVersion,
       consentTimestamp: payload.consentTimestamp,
@@ -1412,6 +1422,7 @@ export default function App() {
           products: resolvedProducts,
           contact: payload.contact,
           contactChannels: cleanChannels,
+          sellerPasscode: payload.sellerPasscode,
           privacyConsent: payload.privacyConsent,
           privacyPolicyVersion: payload.privacyPolicyVersion,
           consentTimestamp: payload.consentTimestamp,
@@ -1605,6 +1616,9 @@ export default function App() {
 
     const nextCached = removeCachedBusinessSubmission(cleanSubId);
     setCachedBusinessSubmissions(nextCached);
+    if (loadSellerSession()?.submissionId.trim().toUpperCase() === cleanSubId) {
+      clearSellerSession();
+    }
     setLastSubmittedBusinessId((prev) =>
       prev && prev.trim().toUpperCase() === cleanSubId ? undefined : prev
     );
@@ -1711,6 +1725,30 @@ export default function App() {
       el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       const bizInput = document.getElementById('biz-name') as HTMLInputElement | null;
       bizInput?.focus({ preventScroll: true });
+    }, 90);
+  };
+
+  const navigateToSellerSignIn = () => {
+    clearKeepRamsaTimer();
+    if (familyHighlightTimerRef.current !== null) {
+      window.clearTimeout(familyHighlightTimerRef.current);
+    }
+    handleClickSound();
+    setScannerOpen(false);
+    setActiveTab('souq');
+    setActiveCraftId(null);
+    setSellerPanelOpenSignal((prev) => prev + 1);
+    setHighlightFamilySection(true);
+    familyHighlightTimerRef.current = window.setTimeout(() => {
+      familyHighlightTimerRef.current = null;
+      setHighlightFamilySection(false);
+    }, 2000);
+    keepRamsaTimerRef.current = window.setTimeout(() => {
+      keepRamsaTimerRef.current = null;
+      const el = document.getElementById('family-footprint-section');
+      el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      const subIdInput = document.getElementById('seller-login-id') as HTMLInputElement | null;
+      subIdInput?.focus({ preventScroll: true });
     }, 90);
   };
 
@@ -2549,6 +2587,10 @@ export default function App() {
             cachedBusinessSubmissions={cachedBusinessSubmissions}
             onRemoveCachedBusinessSubmission={handleRemoveCachedBusinessSubmission}
             onDeleteBusiness={handleDeleteOwnBusiness}
+            onSellerSignOut={() => {
+              setCachedBusinessSubmissions([]);
+              setLastSubmittedBusinessId(undefined);
+            }}
             openFamilyFormSignal={familyFormOpenSignal}
             highlightFamilySection={highlightFamilySection}
             onCreateBusiness={handleCreateBusiness}

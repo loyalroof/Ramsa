@@ -196,6 +196,8 @@ export interface FamilyBusiness {
   privacyPolicyVersion?: string;
   consentTimestamp?: string;
   language?: 'en' | 'ar';
+  sellerPasscode?: string;
+  hasSellerPasscode?: boolean;
 }
 
 export interface BusinessStatusLookupResult {
@@ -216,6 +218,7 @@ export interface BusinessStatusLookupResult {
   declineNote?: string;
   createdAt: string;
   moderatedAt?: string;
+  hasSellerPasscode?: boolean;
 }
 
 export interface VisitorSignup {

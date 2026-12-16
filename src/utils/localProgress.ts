@@ -308,6 +308,72 @@ export function removeCachedBusinessSubmission(
   return next;
 }
 
+export function clearAllCachedBusinessSubmissions(): CachedBusinessSubmission[] {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.removeItem(MY_BUSINESS_SUBMISSIONS_KEY);
+    }
+  } catch {
+    // Gracefully ignore blocked storage
+  }
+  return [];
+}
+
+export const SELLER_SESSION_KEY = 'ramsa_seller_session_v1';
+
+export interface SellerSession {
+  submissionId: string;
+  passcode: string;
+}
+
+export function loadSellerSession(): SellerSession | null {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    const raw = window.localStorage.getItem(SELLER_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SellerSession> | null;
+    if (!parsed || typeof parsed !== 'object') return null;
+    const submissionId =
+      typeof parsed.submissionId === 'string'
+        ? parsed.submissionId.trim().toUpperCase()
+        : '';
+    const passcode =
+      typeof parsed.passcode === 'string' ? parsed.passcode.trim() : '';
+    if (!submissionId || passcode.length < 4 || passcode.length > 6 || /\s/.test(passcode)) {
+      return null;
+    }
+    return { submissionId, passcode };
+  } catch {
+    return null;
+  }
+}
+
+export function saveSellerSession(session: SellerSession): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    const submissionId = session.submissionId.trim().toUpperCase();
+    const passcode = session.passcode.trim();
+    if (!submissionId || passcode.length < 4 || passcode.length > 6 || /\s/.test(passcode)) {
+      return;
+    }
+    window.localStorage.setItem(
+      SELLER_SESSION_KEY,
+      JSON.stringify({ submissionId, passcode })
+    );
+  } catch {
+    // Gracefully ignore blocked storage
+  }
+}
+
+export function clearSellerSession(): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.removeItem(SELLER_SESSION_KEY);
+  } catch {
+    // Gracefully ignore blocked storage
+  }
+}
+
 const MEMORY_HEARTS_KEY = 'ramsa_memory_hearts_v1';
 const MEMORY_REPORTS_KEY = 'ramsa_memory_reports_v1';
 

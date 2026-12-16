@@ -18,7 +18,10 @@ import type {
 import {
   doesBusinessMatchLookupQuery,
   generateBusinessSubmissionId,
+  isValidSellerPasscode,
   normalizeCheckStatusBucket,
+  normalizeSellerPasscode,
+  normalizeSellerSubmissionId,
   normalizeVerificationStatus,
 } from './src/utils/businessStatus';
 import {
@@ -258,13 +261,29 @@ function getGeminiClient(): GoogleGenAI | null {
   return cachedGeminiClient;
 }
 
+function sanitizeBusinessForClient(biz: FamilyBusiness): FamilyBusiness {
+  if (!('sellerPasscode' in biz)) return biz;
+  const { sellerPasscode: _omit, ...safe } = biz;
+  return {
+    ...safe,
+    hasSellerPasscode: Boolean(normalizeSellerPasscode(biz.sellerPasscode)),
+  };
+}
+
+function sanitizeDashboardForClient(state: DashboardState): DashboardState {
+  return {
+    ...state,
+    familyBusinesses: state.familyBusinesses.map(sanitizeBusinessForClient),
+  };
+}
+
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '25mb' }));
 
   app.get('/api/state', (_req, res) => {
     const state = readStore();
-    res.json(state);
+    res.json(sanitizeDashboardForClient(state));
   });
 
   app.get('/api/firebase-config', (_req, res) => {
@@ -291,7 +310,7 @@ async function startServer() {
         error:
           lang === 'ar'
             ? 'يتطلب المسح الذكي إعداد GEMINI_API_KEY في Settings > Secrets. يمكنك أيضًا اختيار أي حرفة من الصفحة الرئيسية.'
-            : 'Gemini Vision requires GEMINI_API_KEY in Settings > Secrets. You can also explore any of the twelve crafts below right away.',
+            : 'Craft photo recognition requires GEMINI_API_KEY in Settings > Secrets. You can also explore any of the twelve crafts below right away.',
       });
       return;
     }
@@ -513,7 +532,7 @@ async function startServer() {
           craftId: matchedCraft,
           craftTitle: CRAFT_TITLES[matchedCraft],
           method: 'camera',
-          observedDetails: parsed.observedDetails || 'Identified via Gemini Vision scanner',
+          observedDetails: parsed.observedDetails || 'Identified via heritage craft scanner',
           createdAt: new Date().toISOString(),
         };
         state.recentScans = [logEntry, ...state.recentScans].slice(0, 15);
@@ -1250,6 +1269,160 @@ async function startServer() {
         declineNote: match.declineNote,
         createdAt: match.createdAt,
         moderatedAt: match.moderatedAt,
+        hasSellerPasscode: Boolean(normalizeSellerPasscode(match.sellerPasscode)),
+      },
+    });
+  });
+
+  app.post('/api/businesses/seller-login', (req, res) => {
+    const { submissionId, passcode } = (req.body || {}) as {
+      submissionId?: string;
+      passcode?: string;
+    };
+    const cleanSubId = normalizeSellerSubmissionId(submissionId);
+    if (!cleanSubId || cleanSubId.length < 4) {
+      res.json({ ok: false, reason: 'not-found' });
+      return;
+    }
+
+    const state = readStore();
+    const dismissedSet = new Set(
+      Array.isArray(state.dismissedBusinessKeys) ? state.dismissedBusinessKeys : []
+    );
+    const match = state.familyBusinesses.find((biz) => {
+      const key = `${biz.businessName.trim().toLowerCase()}|${biz.contact.trim().toLowerCase()}`;
+      if (dismissedSet.has(key)) return false;
+      return normalizeSellerSubmissionId(biz.submissionId) === cleanSubId;
+    });
+
+    if (!match) {
+      res.json({ ok: false, reason: 'not-found' });
+      return;
+    }
+
+    const bucket = normalizeCheckStatusBucket(match.verificationStatus, match.verified);
+    const storedPasscode = normalizeSellerPasscode(match.sellerPasscode);
+    const statusResult = {
+      businessName: match.businessName,
+      arabicName: match.arabicName,
+      familyOwner: match.familyOwner,
+      town: match.town,
+      category: match.category,
+      offerings: match.offerings,
+      products: match.products,
+      contact: match.contact,
+      contactChannels: match.contactChannels,
+      submissionId: match.submissionId,
+      verificationStatus: bucket,
+      verified: bucket === 'verified',
+      hasPendingUpdate: Boolean(match.hasPendingUpdate && match.pendingUpdate),
+      pendingUpdate: match.pendingUpdate,
+      declineNote: match.declineNote,
+      createdAt: match.createdAt,
+      moderatedAt: match.moderatedAt,
+      hasSellerPasscode: Boolean(storedPasscode),
+    };
+
+    if (!storedPasscode) {
+      res.json({
+        ok: false,
+        reason: 'legacy-no-passcode',
+        result: statusResult,
+        business: sanitizeBusinessForClient(match),
+      });
+      return;
+    }
+
+    const inputPasscode = normalizeSellerPasscode(passcode);
+    if (!inputPasscode) {
+      res.json({ ok: false, reason: 'passcode-required' });
+      return;
+    }
+    if (storedPasscode !== inputPasscode) {
+      res.json({ ok: false, reason: 'invalid-passcode' });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      result: statusResult,
+      business: sanitizeBusinessForClient(match),
+    });
+  });
+
+  app.post('/api/businesses/set-passcode', (req, res) => {
+    const { submissionId, passcode } = (req.body || {}) as {
+      submissionId?: string;
+      passcode?: string;
+    };
+    const cleanSubId = normalizeSellerSubmissionId(submissionId);
+    const cleanPasscode = normalizeSellerPasscode(passcode);
+    if (!cleanSubId || cleanSubId.length < 4) {
+      res.status(404).json({ ok: false, reason: 'not-found' });
+      return;
+    }
+    if (!isValidSellerPasscode(cleanPasscode)) {
+      res.status(400).json({ ok: false, reason: 'invalid-passcode' });
+      return;
+    }
+
+    const state = readStore();
+    const dismissedSet = new Set(
+      Array.isArray(state.dismissedBusinessKeys) ? state.dismissedBusinessKeys : []
+    );
+
+    let targetIdx = -1;
+    for (let i = 0; i < state.familyBusinesses.length; i += 1) {
+      const biz = state.familyBusinesses[i];
+      const key = `${biz.businessName.trim().toLowerCase()}|${biz.contact.trim().toLowerCase()}`;
+      if (dismissedSet.has(key)) continue;
+      if (normalizeSellerSubmissionId(biz.submissionId) === cleanSubId) {
+        targetIdx = i;
+        break;
+      }
+    }
+
+    if (targetIdx === -1) {
+      res.status(404).json({ ok: false, reason: 'not-found' });
+      return;
+    }
+
+    const existing = state.familyBusinesses[targetIdx];
+    if (normalizeSellerPasscode(existing.sellerPasscode)) {
+      res.status(409).json({ ok: false, reason: 'already-has-passcode' });
+      return;
+    }
+
+    const updated: FamilyBusiness = {
+      ...existing,
+      sellerPasscode: cleanPasscode,
+    };
+    state.familyBusinesses[targetIdx] = updated;
+    writeStore(state);
+
+    const bucket = normalizeCheckStatusBucket(updated.verificationStatus, updated.verified);
+    res.json({
+      ok: true,
+      business: sanitizeBusinessForClient(updated),
+      result: {
+        businessName: updated.businessName,
+        arabicName: updated.arabicName,
+        familyOwner: updated.familyOwner,
+        town: updated.town,
+        category: updated.category,
+        offerings: updated.offerings,
+        products: updated.products,
+        contact: updated.contact,
+        contactChannels: updated.contactChannels,
+        submissionId: updated.submissionId,
+        verificationStatus: bucket,
+        verified: bucket === 'verified',
+        hasPendingUpdate: Boolean(updated.hasPendingUpdate && updated.pendingUpdate),
+        pendingUpdate: updated.pendingUpdate,
+        declineNote: updated.declineNote,
+        createdAt: updated.createdAt,
+        moderatedAt: updated.moderatedAt,
+        hasSellerPasscode: true,
       },
     });
   });
@@ -1267,6 +1440,7 @@ async function startServer() {
       contact,
       contactChannels: incomingContactChannels,
       submissionId: incomingSubmissionId,
+      sellerPasscode: incomingSellerPasscode,
       privacyConsent,
       privacyPolicyVersion,
       consentTimestamp,
@@ -1283,6 +1457,7 @@ async function startServer() {
       contact?: string;
       contactChannels?: BusinessContactChannels;
       submissionId?: string;
+      sellerPasscode?: string;
       privacyConsent?: boolean;
       privacyPolicyVersion?: string;
       consentTimestamp?: string;
@@ -1367,6 +1542,8 @@ async function startServer() {
         ? incomingSubmissionId.trim().toUpperCase()
         : generateBusinessSubmissionId();
 
+    const cleanSellerPasscode = normalizeSellerPasscode(incomingSellerPasscode);
+
     const nowIso = new Date().toISOString();
     const state = readStore();
     const newBusiness: FamilyBusiness = {
@@ -1382,6 +1559,7 @@ async function startServer() {
       photos: cleanPhotos.length > 0 ? cleanPhotos : undefined,
       contact: cleanContact,
       ...(cleanChannels ? { contactChannels: cleanChannels } : {}),
+      ...(isValidSellerPasscode(cleanSellerPasscode) ? { sellerPasscode: cleanSellerPasscode } : {}),
       verificationStatus: 'pending',
       verified: false,
       createdAt: nowIso,
@@ -1405,9 +1583,9 @@ async function startServer() {
     writeStore(state);
 
     res.status(201).json({
-      business: newBusiness,
+      business: sanitizeBusinessForClient(newBusiness),
       submissionId: newBusiness.submissionId,
-      dashboard: state,
+      dashboard: sanitizeDashboardForClient(state),
     });
   });
 
@@ -1437,7 +1615,7 @@ async function startServer() {
     }
 
     writeStore(state);
-    res.json({ dashboard: state });
+    res.json({ dashboard: sanitizeDashboardForClient(state) });
   });
 
   app.post('/api/businesses/:id/verification', (req, res) => {
@@ -1475,7 +1653,7 @@ async function startServer() {
     }
 
     writeStore(state);
-    res.json({ dashboard: state });
+    res.json({ dashboard: sanitizeDashboardForClient(state) });
   });
 
   app.post('/api/businesses/update', (req, res) => {
@@ -1631,7 +1809,7 @@ async function startServer() {
       hasPendingUpdate: isPendingUpdateMode,
       submissionId: cleanSubId,
       businessName: cleanBiz,
-      dashboard: state,
+      dashboard: sanitizeDashboardForClient(state),
     });
   });
 
@@ -1692,7 +1870,7 @@ async function startServer() {
     }
 
     writeStore(state);
-    res.json({ dashboard: state });
+    res.json({ dashboard: sanitizeDashboardForClient(state) });
   });
 
   app.post('/api/businesses/remove', (req, res) => {
@@ -1722,7 +1900,7 @@ async function startServer() {
     }
 
     writeStore(state);
-    res.json({ ok: true, dashboard: state });
+    res.json({ ok: true, dashboard: sanitizeDashboardForClient(state) });
   });
 
   app.delete('/api/businesses/:id', (req, res) => {
@@ -1730,7 +1908,7 @@ async function startServer() {
     const state = readStore();
     state.familyBusinesses = state.familyBusinesses.filter((biz) => biz.id !== id);
     writeStore(state);
-    res.json({ ok: true, dashboard: state });
+    res.json({ ok: true, dashboard: sanitizeDashboardForClient(state) });
   });
 
   app.post('/api/signups/:id/moderate', (req, res) => {

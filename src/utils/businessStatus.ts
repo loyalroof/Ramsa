@@ -121,3 +121,25 @@ export function doesBusinessMatchLookupQuery(
 
   return false;
 }
+
+export function normalizeSellerSubmissionId(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const cleaned = toWesternDigits(raw).trim().toUpperCase().replace(/\s+/g, '');
+  if (!cleaned) return '';
+  if (cleaned.startsWith('RAMSA-')) return cleaned;
+  if (!cleaned.includes('-') && /^[A-Z0-9]{4,8}$/.test(cleaned)) {
+    return `RAMSA-${cleaned}`;
+  }
+  return cleaned;
+}
+
+export function normalizeSellerPasscode(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return toWesternDigits(raw).trim().replace(/\s+/g, '').slice(0, 6);
+}
+
+export function isValidSellerPasscode(raw: unknown): boolean {
+  const cleaned = normalizeSellerPasscode(raw);
+  return cleaned.length >= 4 && cleaned.length <= 6 && !/\s/.test(cleaned);
+}
+

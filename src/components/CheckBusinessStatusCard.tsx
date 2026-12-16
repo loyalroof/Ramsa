@@ -7,7 +7,9 @@ import {
   Clock,
   Copy,
   FileSearch,
+  KeyRound,
   Loader2,
+  LogIn,
   MapPin,
   Pencil,
   Search,
@@ -73,6 +75,8 @@ interface CheckBusinessStatusCardProps {
     submissionId: string,
     businessInfo?: { businessName?: string; contact?: string }
   ) => Promise<void>;
+  activeSellerSubmissionId?: string | null;
+  onRequestSellerSignIn?: (submissionId?: string) => void;
 }
 
 function formatSubmissionTimestamp(iso: string, isAr: boolean): string {
@@ -112,6 +116,8 @@ export const CheckBusinessStatusCard: React.FC<CheckBusinessStatusCardProps> = (
   onRemoveCachedSubmission,
   onEditSubmission,
   onDeleteBusiness,
+  activeSellerSubmissionId,
+  onRequestSellerSignIn,
 }) => {
   const isAr = lang === 'ar';
   const isOnline = useOnlineStatus();
@@ -628,47 +634,68 @@ export const CheckBusinessStatusCard: React.FC<CheckBusinessStatusCardProps> = (
                         <span>{isAr ? 'فحص الحالة' : 'Check Status'}</span>
                       </button>
 
-                      {onEditSubmission && (
-                        <button
-                          type="button"
-                          disabled={loadingEditId === item.submissionId}
-                          onClick={() =>
-                            void handleLoadAndEdit(item.submissionId, {
-                              businessName: item.businessName,
-                              arabicName: item.arabicName,
-                            })
-                          }
-                          className="ramsa-btn-tactile min-h-[36px] px-3 py-1.5 rounded-lg border border-[#7A1C24]/40 dark:border-[#E2858D]/45 bg-[#FFFFFF] dark:bg-[#131B24] hover:bg-[#7A1C24]/5 dark:hover:bg-[#E2858D]/10 text-xs font-semibold text-[#7A1C24] dark:text-[#E2858D] inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
-                        >
-                          {loadingEditId === item.submissionId ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                          ) : (
-                            <Pencil className="w-3.5 h-3.5 shrink-0" />
+                      {(!onRequestSellerSignIn ||
+                        (activeSellerSubmissionId &&
+                          activeSellerSubmissionId.trim().toUpperCase() ===
+                            item.submissionId.trim().toUpperCase())) ? (
+                        <>
+                          {onEditSubmission && (
+                            <button
+                              type="button"
+                              disabled={loadingEditId === item.submissionId}
+                              onClick={() =>
+                                void handleLoadAndEdit(item.submissionId, {
+                                  businessName: item.businessName,
+                                  arabicName: item.arabicName,
+                                })
+                              }
+                              className="ramsa-btn-tactile min-h-[36px] px-3 py-1.5 rounded-lg border border-[#7A1C24]/40 dark:border-[#E2858D]/45 bg-[#FFFFFF] dark:bg-[#131B24] hover:bg-[#7A1C24]/5 dark:hover:bg-[#E2858D]/10 text-xs font-semibold text-[#7A1C24] dark:text-[#E2858D] inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
+                            >
+                              {loadingEditId === item.submissionId ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                              ) : (
+                                <Pencil className="w-3.5 h-3.5 shrink-0" />
+                              )}
+                              <span>{isAr ? 'تعديل المشروع' : 'Edit Listing'}</span>
+                            </button>
                           )}
-                          <span>{isAr ? 'تعديل المشروع' : 'Edit Listing'}</span>
-                        </button>
-                      )}
 
-                      {onDeleteBusiness && (
-                        <button
-                          type="button"
-                          disabled={deletingBusinessId === item.submissionId}
-                          onClick={() =>
-                            handleOpenDeleteModal({
-                              submissionId: item.submissionId,
-                              businessName: displayBizName,
-                            })
-                          }
-                          aria-label={
-                            isAr
-                              ? `حذف مشروع ${item.submissionId} نهائيًا`
-                              : `Delete business ${item.submissionId}`
-                          }
-                          className="ramsa-btn-tactile min-h-[36px] px-3 py-1.5 rounded-lg border border-[#7A1C24]/45 dark:border-[#FCA5A5]/45 bg-[#7A1C24]/6 dark:bg-[#450A0A]/35 hover:bg-[#7A1C24]/14 dark:hover:bg-[#7A1C24]/30 text-xs font-semibold text-[#7A1C24] dark:text-[#FCA5A5] inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5 shrink-0" />
-                          <span>{isAr ? 'حذف المشروع' : 'Delete Business'}</span>
-                        </button>
+                          {onDeleteBusiness && (
+                            <button
+                              type="button"
+                              disabled={deletingBusinessId === item.submissionId}
+                              onClick={() =>
+                                handleOpenDeleteModal({
+                                  submissionId: item.submissionId,
+                                  businessName: displayBizName,
+                                })
+                              }
+                              aria-label={
+                                isAr
+                                  ? `حذف مشروع ${item.submissionId} نهائيًا`
+                                  : `Delete business ${item.submissionId}`
+                              }
+                              className="ramsa-btn-tactile min-h-[36px] px-3 py-1.5 rounded-lg border border-[#7A1C24]/45 dark:border-[#FCA5A5]/45 bg-[#7A1C24]/6 dark:bg-[#450A0A]/35 hover:bg-[#7A1C24]/14 dark:hover:bg-[#7A1C24]/30 text-xs font-semibold text-[#7A1C24] dark:text-[#FCA5A5] inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                              <span>{isAr ? 'حذف المشروع' : 'Delete Business'}</span>
+                            </button>
+                          )}
+                        </>
+                      ) : (
+                        onRequestSellerSignIn && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onPlayClick();
+                              onRequestSellerSignIn(item.submissionId);
+                            }}
+                            className="ramsa-btn-tactile min-h-[36px] px-3 py-1.5 rounded-lg border border-[#9C6631]/45 dark:border-[#D4A36A]/45 bg-[#FFFFFF] dark:bg-[#131B24] hover:border-[#7A1C24] text-xs font-semibold text-[#9C6631] dark:text-[#D4A36A] inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <KeyRound className="w-3.5 h-3.5 shrink-0" />
+                            <span>{isAr ? 'دخول لإدارة المشروع' : 'Sign In to Manage'}</span>
+                          </button>
+                        )
                       )}
 
                       <button
@@ -858,54 +885,79 @@ export const CheckBusinessStatusCard: React.FC<CheckBusinessStatusCardProps> = (
               </div>
             )}
 
-            {result.submissionId && (onEditSubmission || onDeleteBusiness) && (
+            {result.submissionId && (onEditSubmission || onDeleteBusiness || onRequestSellerSignIn) && (
               <div className="pt-1 flex flex-wrap items-center justify-end gap-2">
-                {onEditSubmission && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onPlayClick();
-                      onEditSubmission({
-                        submissionId: result.submissionId!,
-                        businessName: result.businessName,
-                        arabicName: result.arabicName,
-                        familyOwner: result.familyOwner,
-                        town: result.town,
-                        category: result.category,
-                        offerings: result.offerings,
-                        products: result.products,
-                        contact: result.contact,
-                        contactChannels: result.contactChannels,
-                        isCurrentlyApproved: result.verificationStatus === 'verified',
-                        hasPendingUpdate: result.hasPendingUpdate,
-                        pendingUpdate: result.pendingUpdate,
-                      });
-                    }}
-                    className="ramsa-btn-tactile min-h-[38px] px-3.5 py-1.5 rounded-xl border border-[#7A1C24] dark:border-[#E2858D] text-[#7A1C24] dark:text-[#E2858D] text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-[#7A1C24]/5 dark:hover:bg-[#E2858D]/10 cursor-pointer"
-                  >
-                    <Pencil className="w-3.5 h-3.5 shrink-0" />
-                    <span>{isAr ? 'تعديل بيانات المشروع' : 'Edit Listing'}</span>
-                  </button>
-                )}
+                {!onRequestSellerSignIn ||
+                (activeSellerSubmissionId &&
+                  activeSellerSubmissionId.trim().toUpperCase() ===
+                    result.submissionId.trim().toUpperCase()) ? (
+                  <>
+                    {onEditSubmission && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onPlayClick();
+                          onEditSubmission({
+                            submissionId: result.submissionId!,
+                            businessName: result.businessName,
+                            arabicName: result.arabicName,
+                            familyOwner: result.familyOwner,
+                            town: result.town,
+                            category: result.category,
+                            offerings: result.offerings,
+                            products: result.products,
+                            contact: result.contact,
+                            contactChannels: result.contactChannels,
+                            isCurrentlyApproved: result.verificationStatus === 'verified',
+                            hasPendingUpdate: result.hasPendingUpdate,
+                            pendingUpdate: result.pendingUpdate,
+                          });
+                        }}
+                        className="ramsa-btn-tactile min-h-[38px] px-3.5 py-1.5 rounded-xl border border-[#7A1C24] dark:border-[#E2858D] text-[#7A1C24] dark:text-[#E2858D] text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-[#7A1C24]/5 dark:hover:bg-[#E2858D]/10 cursor-pointer"
+                      >
+                        <Pencil className="w-3.5 h-3.5 shrink-0" />
+                        <span>{isAr ? 'تعديل بيانات المشروع' : 'Edit Listing'}</span>
+                      </button>
+                    )}
 
-                {onDeleteBusiness && (
-                  <button
-                    type="button"
-                    disabled={deletingBusinessId === result.submissionId}
-                    onClick={() =>
-                      handleOpenDeleteModal({
-                        submissionId: result.submissionId!,
-                        businessName: isAr
-                          ? result.arabicName || result.businessName
-                          : result.businessName,
-                        contact: result.contact,
-                      })
-                    }
-                    className="ramsa-btn-tactile min-h-[38px] px-3.5 py-1.5 rounded-xl border border-[#7A1C24]/50 dark:border-[#FCA5A5]/45 bg-[#7A1C24]/8 dark:bg-[#450A0A]/40 text-[#7A1C24] dark:text-[#FCA5A5] text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-[#7A1C24]/15 dark:hover:bg-[#7A1C24]/30 disabled:opacity-60 cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5 shrink-0" />
-                    <span>{isAr ? 'حذف المشروع' : 'Delete Business'}</span>
-                  </button>
+                    {onDeleteBusiness && (
+                      <button
+                        type="button"
+                        disabled={deletingBusinessId === result.submissionId}
+                        onClick={() =>
+                          handleOpenDeleteModal({
+                            submissionId: result.submissionId!,
+                            businessName: isAr
+                              ? result.arabicName || result.businessName
+                              : result.businessName,
+                            contact: result.contact,
+                          })
+                        }
+                        className="ramsa-btn-tactile min-h-[38px] px-3.5 py-1.5 rounded-xl border border-[#7A1C24]/50 dark:border-[#FCA5A5]/45 bg-[#7A1C24]/8 dark:bg-[#450A0A]/40 text-[#7A1C24] dark:text-[#FCA5A5] text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-[#7A1C24]/15 dark:hover:bg-[#7A1C24]/30 disabled:opacity-60 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                        <span>{isAr ? 'حذف المشروع' : 'Delete Business'}</span>
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  onRequestSellerSignIn && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onPlayClick();
+                        onRequestSellerSignIn(result.submissionId);
+                      }}
+                      className="ramsa-btn-tactile min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#7A1C24] dark:bg-[#9C323D] text-white text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-95 cursor-pointer"
+                    >
+                      <LogIn className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        {isAr
+                          ? 'دخول البائع لتعديل أو حذف المشروع'
+                          : 'Seller Sign In to Edit or Delete'}
+                      </span>
+                    </button>
+                  )
                 )}
               </div>
             )}

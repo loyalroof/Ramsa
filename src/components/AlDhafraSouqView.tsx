@@ -14,6 +14,7 @@ import {
   Flag,
   Globe,
   Handshake,
+  KeyRound,
   Loader2,
   MapPin,
   MessageCircle,
@@ -198,18 +199,21 @@ interface AlDhafraSouqViewProps {
       editingSubmissionId?: string;
       contact: string;
       contactChannels?: BusinessContactChannels;
+      sellerPasscode?: string;
     } & PrivacyConsentMetadata
   ) => Promise<{ submissionId?: string; businessName?: string; hasPendingUpdate?: boolean } | void>;
   onExploreCraft?: (craftId: CraftId) => void;
   onClearFocusedCraft?: () => void;
   onToggleSaveBusiness: (businessId: string, nextSaved: boolean) => void;
   onNavigatePostBusiness: () => void;
+  onNavigateSellerSignIn?: () => void;
   onNavigateKeepRamsa: () => void;
   onMakerProfileView?: (business: FamilyBusiness) => void;
   onDeleteBusiness?: (
     submissionId: string,
     businessInfo?: { businessName?: string; contact?: string }
   ) => Promise<void>;
+  onSellerSignOut?: () => void;
   onPlayClick: () => void;
 }
 
@@ -229,9 +233,11 @@ export const AlDhafraSouqView: React.FC<AlDhafraSouqViewProps> = ({
   onClearFocusedCraft,
   onToggleSaveBusiness,
   onNavigatePostBusiness,
+  onNavigateSellerSignIn,
   onNavigateKeepRamsa,
   onMakerProfileView,
   onDeleteBusiness,
+  onSellerSignOut,
   onPlayClick,
 }) => {
   const isAr = lang === 'ar';
@@ -662,8 +668,8 @@ export const AlDhafraSouqView: React.FC<AlDhafraSouqViewProps> = ({
       >
         <DatePalmAccent className="hidden sm:block absolute top-1 right-2 w-32 h-32 opacity-40" flip />
 
-        <div className="relative p-5 sm:p-8 flex flex-col md:flex-row md:items-end justify-between gap-5">
-          <div className="space-y-2 max-w-2xl">
+        <div className="relative p-5 sm:p-8 space-y-5">
+          <div className="w-full space-y-2">
             <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#9C6631] dark:text-[#D4A36A]">
               {isAr
                 ? 'سوق الظفرة · دليل الحرفيين والمزارع المعتمدة'
@@ -687,17 +693,33 @@ export const AlDhafraSouqView: React.FC<AlDhafraSouqViewProps> = ({
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              onPlayClick();
-              onNavigatePostBusiness();
-            }}
-            className="ramsa-btn-tactile min-h-[46px] px-5 py-2.5 rounded-xl bg-[#1E4632] dark:bg-[#266346] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 hover:opacity-95 whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Plus className="w-4 h-4 shrink-0" />
-            <span>{isAr ? 'أضف مشروعك' : 'List Your Business'}</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-3 pt-2">
+            <button
+              type="button"
+              onClick={() => {
+                onPlayClick();
+                onNavigateSellerSignIn?.();
+              }}
+              className="ramsa-btn-tactile min-h-[44px] px-4 py-2.5 rounded-xl border border-[#7A1C24]/45 dark:border-[#E2858D]/45 bg-[#FAF9F6] dark:bg-[#0B1117] text-[#7A1C24] dark:text-[#E2858D] text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 hover:bg-[#7A1C24]/6 dark:hover:bg-[#E2858D]/10 transition-colors cursor-pointer"
+            >
+              <KeyRound className="w-4 h-4 shrink-0" />
+              <span>
+                {isAr ? 'دخول البائع · إدارة مشروعك' : 'Seller Sign In · Manage Business'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                onPlayClick();
+                onNavigatePostBusiness();
+              }}
+              className="ramsa-btn-tactile min-h-[44px] px-4 py-2.5 rounded-xl bg-[#1E4632] dark:bg-[#266346] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 hover:opacity-95 cursor-pointer"
+            >
+              <Plus className="w-4 h-4 shrink-0" />
+              <span>{isAr ? 'أضف مشروعك' : 'Post Your Family Business'}</span>
+            </button>
+          </div>
         </div>
 
         <SaduTrimDivider compact />
@@ -1923,6 +1945,7 @@ export const AlDhafraSouqView: React.FC<AlDhafraSouqViewProps> = ({
         cachedSubmissions={cachedBusinessSubmissions}
         onRemoveCachedSubmission={onRemoveCachedBusinessSubmission}
         onDeleteBusiness={onDeleteBusiness}
+        onSellerSignOut={onSellerSignOut}
         lastSubmittedBusinessId={lastSubmittedBusinessId}
         openFormSignal={openFamilyFormSignal}
         highlighted={highlightFamilySection}
