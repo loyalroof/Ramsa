@@ -138,6 +138,35 @@ export interface PrivacyConsentMetadata {
 
 export type BusinessVerificationStatus = 'verified' | 'pending' | 'declined' | 'unverified';
 
+export interface BusinessProduct {
+  name: string;
+  nameEn?: string;
+  nameAr?: string;
+  price: string;
+  image?: string;
+}
+
+export interface BusinessContactChannels {
+  phone?: string;
+  whatsapp?: string;
+  website?: string;
+}
+
+export interface PendingBusinessUpdate {
+  businessName: string;
+  arabicName?: string;
+  familyOwner: string;
+  town: string;
+  category: BusinessCategory;
+  offerings: string;
+  products?: BusinessProduct[];
+  photos?: string[];
+  contact: string;
+  contactChannels?: BusinessContactChannels;
+  submittedAt: string;
+  language?: 'en' | 'ar';
+}
+
 export interface FamilyBusiness {
   id: string;
   submissionId?: string;
@@ -152,9 +181,14 @@ export interface FamilyBusiness {
   offerings: string;
   offeringsAr?: string;
   offeringsEn?: string;
+  products?: BusinessProduct[];
+  photos?: string[];
   contact: string;
+  contactChannels?: BusinessContactChannels;
   verificationStatus?: BusinessVerificationStatus;
   verified?: boolean;
+  hasPendingUpdate?: boolean;
+  pendingUpdate?: PendingBusinessUpdate;
   declineNote?: string;
   moderatedAt?: string;
   createdAt: string;
@@ -170,9 +204,15 @@ export interface BusinessStatusLookupResult {
   familyOwner: string;
   town: string;
   category: BusinessCategory;
+  offerings?: string;
+  products?: BusinessProduct[];
+  contact?: string;
+  contactChannels?: BusinessContactChannels;
   submissionId?: string;
   verificationStatus: 'verified' | 'pending' | 'declined';
   verified: boolean;
+  hasPendingUpdate?: boolean;
+  pendingUpdate?: PendingBusinessUpdate;
   declineNote?: string;
   createdAt: string;
   moderatedAt?: string;

@@ -572,12 +572,12 @@ export const HeroAtmosphere: React.FC<{ isNightMode?: boolean }> = ({ isNightMod
       {/* ===================== DAY MODE HERO ATMOSPHERE ===================== */}
       {showDay && (
         <div className={dayWrapperClass}>
-          {/* Soft sunlit morning sky wash inside the hero card */}
+          {/* Airy soft warm-cream sky wash inside the hero card */}
           <div
             className="absolute inset-0"
             style={{
               background:
-                'linear-gradient(180deg, rgba(251,246,238,0.88) 0%, rgba(255,255,255,0.46) 52%, rgba(246,233,214,0.36) 100%)',
+                'linear-gradient(180deg, rgba(253,251,247,0.98) 0%, rgba(253,251,247,0.82) 55%, rgba(250,244,234,0.52) 100%)',
             }}
           />
 
@@ -593,7 +593,7 @@ export const HeroAtmosphere: React.FC<{ isNightMode?: boolean }> = ({ isNightMod
                 className="w-full h-full animate-sun-breathe"
                 style={{
                   background:
-                    'radial-gradient(ellipse 68% 58% at 50% 64%, rgba(224,164,96,0.28) 0%, rgba(212,150,82,0.16) 30%, rgba(190,118,58,0.07) 54%, rgba(255,255,255,0) 76%)',
+                    'radial-gradient(ellipse 68% 58% at 50% 64%, rgba(232,184,124,0.18) 0%, rgba(224,170,108,0.10) 32%, rgba(208,146,84,0.04) 56%, rgba(253,251,247,0) 78%)',
                 }}
               />
             </div>
@@ -611,8 +611,8 @@ export const HeroAtmosphere: React.FC<{ isNightMode?: boolean }> = ({ isNightMod
           >
             <defs>
               <linearGradient id={`${uid}-day-dune-1`} x1="0%" y1="0%" x2="0%" y2="100%">
-                <stop offset="0%" stopColor="#F1DEC4" stopOpacity="0.92" />
-                <stop offset="100%" stopColor="#E4C8A4" stopOpacity="0.95" />
+                <stop offset="0%" stopColor="#F8F0E4" stopOpacity="0.86" />
+                <stop offset="100%" stopColor="#F0E2CE" stopOpacity="0.90" />
               </linearGradient>
             </defs>
             <path
@@ -621,8 +621,8 @@ export const HeroAtmosphere: React.FC<{ isNightMode?: boolean }> = ({ isNightMod
             />
             <path
               d="M-40 132 C 180 58, 410 146, 680 84 C 940 26, 1190 122, 1480 64"
-              stroke="#FFF7EA"
-              strokeOpacity="0.88"
+              stroke="#FFFDF9"
+              strokeOpacity="0.92"
               strokeWidth="2"
             />
           </svg>
@@ -638,8 +638,8 @@ export const HeroAtmosphere: React.FC<{ isNightMode?: boolean }> = ({ isNightMod
           >
             <defs>
               <linearGradient id={`${uid}-day-dune-2`} x1="0%" y1="0%" x2="0%" y2="100%">
-                <stop offset="0%" stopColor="#E6C9A2" stopOpacity="0.95" />
-                <stop offset="100%" stopColor="#D7B182" stopOpacity="0.98" />
+                <stop offset="0%" stopColor="#F3E5D1" stopOpacity="0.90" />
+                <stop offset="100%" stopColor="#E9D3B5" stopOpacity="0.92" />
               </linearGradient>
             </defs>
             <path
@@ -648,13 +648,13 @@ export const HeroAtmosphere: React.FC<{ isNightMode?: boolean }> = ({ isNightMod
             />
             <path
               d="M 810 122 C 858 156, 922 204, 986 240 H 1480 V 112 C 1260 156, 1060 72, 810 122 Z"
-              fill="#C79964"
-              fillOpacity="0.16"
+              fill="#D4AF80"
+              fillOpacity="0.10"
             />
             <path
               d="M-40 162 C 230 98, 510 184, 810 122 C 1060 72, 1260 156, 1480 112"
-              stroke="#FAF0E0"
-              strokeOpacity="0.82"
+              stroke="#FDF9F2"
+              strokeOpacity="0.88"
               strokeWidth="1.8"
             />
           </svg>
@@ -846,8 +846,8 @@ export const HeroAtmosphere: React.FC<{ isNightMode?: boolean }> = ({ isNightMod
           >
             <defs>
               <linearGradient id={`${uid}-day-dune-3`} x1="0%" y1="0%" x2="0%" y2="100%">
-                <stop offset="0%" stopColor="#DBB78B" stopOpacity="0.96" />
-                <stop offset="100%" stopColor="#CCA06D" stopOpacity="0.98" />
+                <stop offset="0%" stopColor="#ECD9BE" stopOpacity="0.92" />
+                <stop offset="100%" stopColor="#E1C6A1" stopOpacity="0.94" />
               </linearGradient>
             </defs>
             <path
@@ -856,8 +856,8 @@ export const HeroAtmosphere: React.FC<{ isNightMode?: boolean }> = ({ isNightMod
             />
             <path
               d="M-40 198 C 210 162, 470 218, 760 182 C 1020 148, 1250 202, 1480 166"
-              stroke="#F6E8D5"
-              strokeOpacity="0.72"
+              stroke="#FAF3E8"
+              strokeOpacity="0.80"
               strokeWidth="1.5"
             />
           </svg>

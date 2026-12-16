@@ -72,7 +72,7 @@ export function normalizePhoneDigits(raw: string): string {
 }
 
 export function doesBusinessMatchLookupQuery(
-  biz: Pick<FamilyBusiness, 'submissionId' | 'contact' | 'id'>,
+  biz: Pick<FamilyBusiness, 'submissionId' | 'contact' | 'contactChannels' | 'id'>,
   rawQuery: string
 ): boolean {
   const trimmed = rawQuery.trim();
@@ -90,18 +90,26 @@ export function doesBusinessMatchLookupQuery(
   }
 
   const queryDigits = normalizePhoneDigits(trimmed);
-  const contactDigits = normalizePhoneDigits(biz.contact || '');
-  if (queryDigits.length >= 7 && contactDigits.length >= 7) {
-    if (contactDigits === queryDigits) return true;
-    if (
-      queryDigits.length >= 9 &&
-      contactDigits.length >= 9 &&
-      contactDigits.slice(-9) === queryDigits.slice(-9)
-    ) {
-      return true;
-    }
-    if (contactDigits.includes(queryDigits) || queryDigits.includes(contactDigits)) {
-      return true;
+  const candidatePhoneStrings = [
+    biz.contact || '',
+    biz.contactChannels?.phone || '',
+    biz.contactChannels?.whatsapp || '',
+  ].filter(Boolean);
+
+  for (const phoneStr of candidatePhoneStrings) {
+    const contactDigits = normalizePhoneDigits(phoneStr);
+    if (queryDigits.length >= 7 && contactDigits.length >= 7) {
+      if (contactDigits === queryDigits) return true;
+      if (
+        queryDigits.length >= 9 &&
+        contactDigits.length >= 9 &&
+        contactDigits.slice(-9) === queryDigits.slice(-9)
+      ) {
+        return true;
+      }
+      if (contactDigits.includes(queryDigits) || queryDigits.includes(contactDigits)) {
+        return true;
+      }
     }
   }
 

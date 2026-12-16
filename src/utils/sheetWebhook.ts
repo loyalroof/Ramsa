@@ -3,7 +3,7 @@ import {
   BUSINESS_CATEGORIES,
   BUSINESS_CATEGORY_AR,
 } from '../data/heritageData';
-import type { BusinessCategory, FamilyBusiness } from '../types';
+import type { BusinessCategory, BusinessProduct, FamilyBusiness } from '../types';
 
 export const GOOGLE_SHEET_WEBHOOK_URL =
   'https://script.google.com/macros/s/AKfycbyRN3ccp8u80oub5mmoKWJbEIGoOgECnoldoZCbAAEpvQv27LKSpg9iE6kuhlAq4XH2OA/exec';
@@ -21,6 +21,9 @@ export interface VisitorWebhookPayload {
 
 export interface MakerWebhookPayload {
   type: 'maker';
+  submissionId?: string;
+  isUpdate?: boolean;
+  updateStatus?: string;
   businessName: string;
   arabicName: string;
   makerName: string;
@@ -28,6 +31,10 @@ export interface MakerWebhookPayload {
   location: string;
   craft: string;
   offerings: string;
+  productsSummary?: string;
+  products?: BusinessProduct[];
+  photoUrls?: string;
+  photoCount?: number;
   privacyConsent?: boolean;
   privacyPolicyVersion?: string;
   consentTimestamp?: string;
@@ -242,6 +249,72 @@ export async function fetchVerifiedMakersFromSheet(): Promise<FamilyBusiness[]> 
         readStringField(row, ['createdAt', 'timestamp', 'Timestamp']) ||
         new Date().toISOString();
 
+      let parsedProducts: BusinessProduct[] | undefined;
+      const rawProductsField = row.products ?? row.Products;
+      if (Array.isArray(rawProductsField)) {
+        const cleaned = rawProductsField
+          .filter(
+            (item): item is { name?: unknown; price?: unknown; image?: unknown } =>
+              Boolean(item && typeof item === 'object')
+          )
+          .map((item) => {
+            const rawImg = typeof item.image === 'string' ? item.image.trim() : '';
+            const safeImg =
+              rawImg.startsWith('https://') ||
+              rawImg.startsWith('http://') ||
+              rawImg.startsWith('data:image/')
+                ? rawImg
+                : undefined;
+            return {
+              name: typeof item.name === 'string' ? item.name.trim() : '',
+              price: typeof item.price === 'string' ? item.price.trim() : '',
+              ...(safeImg ? { image: safeImg } : {}),
+            };
+          })
+          .filter((item) => item.name.length > 0);
+        if (cleaned.length > 0) parsedProducts = cleaned;
+      } else {
+        const summaryStr = readStringField(row, ['productsSummary', 'Products Summary', 'products_summary']);
+        if (summaryStr) {
+          const splitItems = summaryStr
+            .split(/\s*\|\s*|\n+/)
+            .map((part) => part.trim())
+            .filter(Boolean)
+            .map((part) => {
+              const sepIdx = part.lastIndexOf('—');
+              const altIdx = sepIdx >= 0 ? sepIdx : part.lastIndexOf(':');
+              if (altIdx > 0) {
+                return {
+                  name: part.slice(0, altIdx).trim(),
+                  price: part.slice(altIdx + 1).trim(),
+                };
+              }
+              return { name: part, price: '' };
+            })
+            .filter((item) => item.name.length > 0);
+          if (splitItems.length > 0) parsedProducts = splitItems;
+        }
+      }
+
+      let parsedPhotos: string[] | undefined;
+      const rawPhotosField = row.photos ?? row.Photos ?? row.images ?? row.Images;
+      if (Array.isArray(rawPhotosField)) {
+        const cleaned = rawPhotosField
+          .filter((u): u is string => typeof u === 'string')
+          .map((u) => u.trim())
+          .filter((u) => u.startsWith('http') || u.startsWith('data:image/'));
+        if (cleaned.length > 0) parsedPhotos = cleaned;
+      } else {
+        const photoUrlsStr = readStringField(row, ['photoUrls', 'Photo URLs', 'photos', 'Photos']);
+        if (photoUrlsStr) {
+          const cleaned = photoUrlsStr
+            .split(/\s*,\s*|\n+/)
+            .map((u) => u.trim())
+            .filter((u) => u.startsWith('http'));
+          if (cleaned.length > 0) parsedPhotos = cleaned;
+        }
+      }
+
       parsed.push({
         id: `sheet-maker-${idx}-${businessName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
         businessName,
@@ -255,6 +328,8 @@ export async function fetchVerifiedMakersFromSheet(): Promise<FamilyBusiness[]> 
         offerings,
         offeringsAr: offeringsAr || undefined,
         offeringsEn: offeringsEn || undefined,
+        products: parsedProducts,
+        photos: parsedPhotos,
         contact: contact || 'Al Dhafra Heritage Collective',
         verificationStatus: 'verified',
         verified: true,

@@ -38,6 +38,7 @@ import {
   moderateCommunitySignupInFirestore,
   moderateYouthRequestInFirestore,
   moderateYouthSubmissionInFirestore,
+  resolveMakerPendingUpdateInFirestore,
   setMakerVerificationStatusInFirestore,
   subscribeToAllMakersForModerator,
   subscribeToAllYouthAmbassadorsForModerator,
@@ -49,6 +50,8 @@ import {
 } from '../utils/firestoreDashboard';
 import { renderTextWithLtrPhones } from '../utils/formatPhoneBidi';
 import { normalizeCheckStatusBucket } from '../utils/businessStatus';
+import { formatAedPriceDisplay } from '../utils/businessMedia';
+import { translateOrTransliterateText } from '../utils/bilingualText';
 import { isNetworkOffline, useOnlineStatus } from '../hooks/useOnlineStatus';
 import { SaduTrimDivider } from './SaduTrimDivider';
 
@@ -665,51 +668,69 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
   // Merge businesses across Firestore (all statuses), Server store, and Sheet
   const mergedBusinesses = useMemo<MergedModeratorBusiness[]>(() => {
     const byKey = new Map<string, MergedModeratorBusiness>();
+    const bySubId = new Map<string, MergedModeratorBusiness>();
     const deletedSet = new Set([...dismissedBusinessKeys, ...localDeletedKeys]);
 
     for (const biz of firestoreMakers) {
       const key = `${biz.businessName.trim().toLowerCase()}|${biz.contact.trim().toLowerCase()}`;
       if (deletedSet.has(key)) continue;
-      byKey.set(key, {
+      const entry: MergedModeratorBusiness = {
         key,
         business: biz,
         firestoreDocId: biz.id,
         sheetOnly: false,
         effectiveStatus: normalizeCheckStatusBucket(biz.verificationStatus, biz.verified),
-      });
+      };
+      byKey.set(key, entry);
+      const subId = biz.submissionId?.trim().toUpperCase();
+      if (subId) bySubId.set(subId, entry);
     }
 
     for (const biz of serverBusinesses) {
       if (biz.id.startsWith('biz-') === false && biz.id.startsWith('fs-maker-')) continue;
       const key = `${biz.businessName.trim().toLowerCase()}|${biz.contact.trim().toLowerCase()}`;
       if (deletedSet.has(key)) continue;
-      const existing = byKey.get(key);
+      const subId = biz.submissionId?.trim().toUpperCase();
+      const existing = (subId ? bySubId.get(subId) : undefined) || byKey.get(key);
       if (existing) {
         existing.serverBizId = biz.id;
         if (!existing.business.submissionId && biz.submissionId) {
           existing.business = { ...existing.business, submissionId: biz.submissionId };
+          if (subId) bySubId.set(subId, existing);
+        }
+        if (!existing.business.hasPendingUpdate && biz.hasPendingUpdate && biz.pendingUpdate) {
+          existing.business = {
+            ...existing.business,
+            hasPendingUpdate: biz.hasPendingUpdate,
+            pendingUpdate: biz.pendingUpdate,
+          };
         }
       } else {
-        byKey.set(key, {
+        const entry: MergedModeratorBusiness = {
           key,
           business: biz,
           serverBizId: biz.id,
           sheetOnly: false,
           effectiveStatus: normalizeCheckStatusBucket(biz.verificationStatus, biz.verified),
-        });
+        };
+        byKey.set(key, entry);
+        if (subId) bySubId.set(subId, entry);
       }
     }
 
     for (const biz of sheetBusinesses) {
       const key = `${biz.businessName.trim().toLowerCase()}|${biz.contact.trim().toLowerCase()}`;
       if (deletedSet.has(key)) continue;
-      if (!byKey.has(key)) {
-        byKey.set(key, {
+      const subId = biz.submissionId?.trim().toUpperCase();
+      if (!(subId && bySubId.has(subId)) && !byKey.has(key)) {
+        const entry: MergedModeratorBusiness = {
           key,
           business: biz,
           sheetOnly: true,
           effectiveStatus: normalizeCheckStatusBucket(biz.verificationStatus, biz.verified),
-        });
+        };
+        byKey.set(key, entry);
+        if (subId) bySubId.set(subId, entry);
       }
     }
 
@@ -725,9 +746,17 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
     let verified = 0;
     let declined = 0;
     for (const entry of mergedBusinesses) {
-      if (entry.effectiveStatus === 'verified') verified += 1;
-      else if (entry.effectiveStatus === 'declined') declined += 1;
-      else pending += 1;
+      const hasLivePendingUpdate =
+        entry.effectiveStatus === 'verified' &&
+        Boolean(entry.business.hasPendingUpdate && entry.business.pendingUpdate);
+      if (entry.effectiveStatus === 'verified') {
+        verified += 1;
+        if (hasLivePendingUpdate) pending += 1;
+      } else if (entry.effectiveStatus === 'declined') {
+        declined += 1;
+      } else {
+        pending += 1;
+      }
     }
     return {
       all: mergedBusinesses.length,
@@ -742,7 +771,15 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
   const filteredBusinesses = useMemo(() => {
     const q = businessSearch.trim().toLowerCase();
     return mergedBusinesses.filter((entry) => {
-      if (businessFilter !== 'all' && entry.effectiveStatus !== businessFilter) return false;
+      const hasLivePendingUpdate =
+        entry.effectiveStatus === 'verified' &&
+        Boolean(entry.business.hasPendingUpdate && entry.business.pendingUpdate);
+
+      if (businessFilter === 'pending') {
+        if (entry.effectiveStatus !== 'pending' && !hasLivePendingUpdate) return false;
+      } else if (businessFilter !== 'all' && entry.effectiveStatus !== businessFilter) {
+        return false;
+      }
       if (!q) return true;
       const b = entry.business;
       return (
@@ -752,7 +789,8 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
         b.familyOwner.toLowerCase().includes(q) ||
         b.town.toLowerCase().includes(q) ||
         b.category.toLowerCase().includes(q) ||
-        b.contact.toLowerCase().includes(q)
+        b.contact.toLowerCase().includes(q) ||
+        (b.pendingUpdate?.businessName || '').toLowerCase().includes(q)
       );
     });
   }, [mergedBusinesses, businessFilter, businessSearch]);
@@ -1029,6 +1067,81 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
           text: isAr
             ? 'تعذر تحديث حالة توثيق المشروع.'
             : 'Unable to update business verification status.',
+        });
+      }
+    } finally {
+      setBusyItemId(null);
+    }
+  };
+
+  const handleResolvePendingUpdate = async (
+    entry: MergedModeratorBusiness,
+    decision: 'approve' | 'decline'
+  ) => {
+    if (entry.sheetOnly || busyItemId || !entry.business.pendingUpdate) return;
+    onPlayClick();
+    if (isNetworkOffline() || !isOnline) {
+      setActionBanner({
+        tone: 'error',
+        text: isAr
+          ? 'أنت غير متصل بالإنترنت حاليًا — يرجى الاتصال لمراجعة تعديلات المشروع.'
+          : 'You are currently offline — please reconnect to review pending listing updates.',
+      });
+      return;
+    }
+    setBusyItemId(entry.key);
+    setActionBanner(null);
+
+    try {
+      let anySuccess = false;
+      if (entry.firestoreDocId || entry.business.submissionId) {
+        const ok = await resolveMakerPendingUpdateInFirestore(
+          entry.firestoreDocId || '',
+          decision,
+          undefined,
+          entry.business.submissionId
+        );
+        if (ok) anySuccess = true;
+      }
+      if (entry.serverBizId) {
+        const resp = await fetch(
+          `/api/businesses/${encodeURIComponent(entry.serverBizId)}/resolve-update`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: decision, decision }),
+          }
+        );
+        if (resp.ok) {
+          const data = (await resp.json().catch(() => null)) as {
+            dashboard?: DashboardState;
+          } | null;
+          if (data?.dashboard) {
+            onServerDashboardUpdated(data.dashboard);
+          }
+          anySuccess = true;
+        }
+      }
+
+      if (anySuccess) {
+        onPlayConfirm();
+        setActionBanner({
+          tone: 'success',
+          text:
+            decision === 'approve'
+              ? isAr
+                ? `تم اعتماد ونشر التعديلات الجديدة لمشروع «${entry.business.pendingUpdate.businessName}» في سوق الظفرة.`
+                : `Approved and published updates for "${entry.business.pendingUpdate.businessName}" in Al Dhafra Souq.`
+              : isAr
+                ? `تم رفض التعديل المقترح مع الإبقاء على بيانات «${entry.business.businessName}» منشورة كما هي.`
+                : `Declined proposed update; existing live listing for "${entry.business.businessName}" remains intact.`,
+        });
+      } else {
+        setActionBanner({
+          tone: 'error',
+          text: isAr
+            ? 'تعذر تنفيذ إجراء مراجعة التعديل.'
+            : 'Unable to resolve pending update.',
         });
       }
     } finally {
@@ -1893,18 +2006,27 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
                   const isPending = status === 'pending';
                   const isDeclined = status === 'declined';
                   const displayName = isAr
-                    ? biz.arabicName || biz.businessName
-                    : biz.businessNameEn || biz.businessName;
-                  const displayOwner = isAr
+                    ? biz.arabicName?.trim() ||
+                      translateOrTransliterateText(biz.businessNameEn || biz.businessName, 'ar')
+                    : biz.businessNameEn?.trim() ||
+                      translateOrTransliterateText(biz.businessName || biz.arabicName || '', 'en');
+                  const rawOwner = isAr
                     ? biz.familyOwnerAr || biz.familyOwner
                     : biz.familyOwnerEn || biz.familyOwner;
+                  const displayOwner = rawOwner.trim()
+                    ? isAr
+                      ? biz.familyOwnerAr?.trim() || translateOrTransliterateText(rawOwner, 'ar')
+                      : biz.familyOwnerEn?.trim() || translateOrTransliterateText(rawOwner, 'en')
+                    : '';
                   const displayTown = isAr ? AL_DHAFRA_TOWN_AR[biz.town] || biz.town : biz.town;
                   const displayCategory = isAr
                     ? BUSINESS_CATEGORY_AR[biz.category] || biz.category
                     : biz.category;
                   const displayOfferings = isAr
-                    ? biz.offeringsAr || biz.offerings
-                    : biz.offeringsEn || biz.offerings;
+                    ? biz.offeringsAr?.trim() ||
+                      translateOrTransliterateText(biz.offeringsEn || biz.offerings, 'ar')
+                    : biz.offeringsEn?.trim() ||
+                      translateOrTransliterateText(biz.offerings || biz.offeringsAr || '', 'en');
                   const declineNoteVal = declineNotesByKey[entry.key] ?? '';
 
                   return (
@@ -1916,7 +2038,10 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
                         <div className="flex items-start justify-between gap-3">
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-2">
-                              <h3 className="font-editorial text-lg font-bold text-[#1C1917] dark:text-[#f5efe6] leading-snug">
+                              <h3
+                                dir="auto"
+                                className="font-editorial text-lg font-bold text-[#1C1917] dark:text-[#f5efe6] leading-relaxed"
+                              >
                                 {displayName}
                               </h3>
                               {biz.submissionId && (
@@ -1928,41 +2053,57 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
                                 </span>
                               )}
                             </div>
-                            <p className="text-xs text-[#57534E] dark:text-[#b8aea4] mt-0.5">
-                              {displayOwner} · {displayCategory}
+                            <p
+                              dir="auto"
+                              className="text-xs text-[#57534E] dark:text-[#b8aea4] mt-0.5 leading-relaxed"
+                            >
+                              {displayOwner ? `${displayOwner} · ${displayCategory}` : displayCategory}
                             </p>
                           </div>
 
-                          <span
-                            className={`text-xs font-bold shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full border ${
-                              isVerified
-                                ? 'bg-[#1E4632]/12 dark:bg-[#7CD4A6]/15 border-[#1E4632]/30 dark:border-[#7CD4A6]/35 text-[#1E4632] dark:text-[#7CD4A6]'
-                                : isDeclined
-                                  ? 'bg-[#7A1C24]/10 dark:bg-[#E2858D]/15 border-[#7A1C24]/30 dark:border-[#E2858D]/35 text-[#7A1C24] dark:text-[#FCA5A5]'
-                                  : 'bg-[#D97706]/12 dark:bg-[#F59E0B]/15 border-[#D97706]/30 dark:border-[#F59E0B]/35 text-[#B45309] dark:text-[#FBBF24]'
-                            }`}
-                          >
-                            {isVerified ? (
-                              <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                            ) : isDeclined ? (
-                              <XCircle className="w-3.5 h-3.5 shrink-0" />
-                            ) : (
-                              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                            )}
-                            <span>
-                              {isVerified
-                                ? isAr
-                                  ? 'موثق'
-                                  : 'Verified'
-                                : isDeclined
+                          <div className="flex flex-col items-end gap-1.5 shrink-0">
+                            <span
+                              className={`text-xs font-bold inline-flex items-center gap-1 px-2.5 py-1 rounded-full border ${
+                                isVerified
+                                  ? 'bg-[#1E4632]/12 dark:bg-[#7CD4A6]/15 border-[#1E4632]/30 dark:border-[#7CD4A6]/35 text-[#1E4632] dark:text-[#7CD4A6]'
+                                  : isDeclined
+                                    ? 'bg-[#7A1C24]/10 dark:bg-[#E2858D]/15 border-[#7A1C24]/30 dark:border-[#E2858D]/35 text-[#7A1C24] dark:text-[#FCA5A5]'
+                                    : 'bg-[#D97706]/12 dark:bg-[#F59E0B]/15 border-[#D97706]/30 dark:border-[#F59E0B]/35 text-[#B45309] dark:text-[#FBBF24]'
+                              }`}
+                            >
+                              {isVerified ? (
+                                <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                              ) : isDeclined ? (
+                                <XCircle className="w-3.5 h-3.5 shrink-0" />
+                              ) : (
+                                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                              )}
+                              <span>
+                                {isVerified
                                   ? isAr
-                                    ? 'مرفوض'
-                                    : 'Declined'
-                                  : isAr
-                                    ? 'قيد المراجعة'
-                                    : 'Pending'}
+                                    ? 'موثق'
+                                    : 'Verified'
+                                  : isDeclined
+                                    ? isAr
+                                      ? 'مرفوض'
+                                      : 'Declined'
+                                    : isAr
+                                      ? 'قيد المراجعة'
+                                      : 'Pending'}
+                              </span>
                             </span>
-                          </span>
+
+                            {isVerified && biz.hasPendingUpdate && biz.pendingUpdate && (
+                              <span className="text-[11px] font-bold inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border border-[#D97706]/40 dark:border-[#F59E0B]/40 bg-[#D97706]/12 dark:bg-[#F59E0B]/15 text-[#B45309] dark:text-[#FBBF24]">
+                                <AlertTriangle className="w-3 h-3 shrink-0" />
+                                <span>
+                                  {isAr
+                                    ? 'منشور · تعديل قيد المراجعة'
+                                    : 'Live · Update Under Review'}
+                                </span>
+                              </span>
+                            )}
+                          </div>
                         </div>
 
                         <p
@@ -1972,6 +2113,63 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
                           {displayOfferings}
                         </p>
 
+                        {Array.isArray(biz.photos) && biz.photos.length > 0 && (
+                          <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                            {biz.photos.slice(0, 6).map((photoSrc, pIdx) => (
+                              <img
+                                key={`${entry.key}-photo-${pIdx}`}
+                                src={photoSrc}
+                                alt={`${displayName} ${pIdx + 1}`}
+                                referrerPolicy="no-referrer"
+                                className="w-16 h-12 rounded-lg object-cover border border-[#E6E2DC] dark:border-[#26211c] shrink-0"
+                              />
+                            ))}
+                            {biz.photos.length > 6 && (
+                              <span className="text-[11px] font-semibold text-[#57534E] dark:text-[#b8aea4] shrink-0">
+                                +{biz.photos.length - 6}
+                              </span>
+                            )}
+                          </div>
+                        )}
+
+                        {Array.isArray(biz.products) && biz.products.length > 0 && (
+                          <div className="rounded-lg border border-[#E6E2DC] dark:border-[#26211c] bg-[#FFFFFF] dark:bg-[#15120f] divide-y divide-[#E6E2DC]/70 dark:divide-[#26211c]/70 max-h-40 overflow-y-auto">
+                            {biz.products.map((prod, prodIdx) => {
+                              const prodDisplayName = isAr
+                                ? prod.nameAr?.trim() ||
+                                  translateOrTransliterateText(prod.nameEn || prod.name, 'ar')
+                                : prod.nameEn?.trim() ||
+                                  translateOrTransliterateText(prod.name, 'en');
+                              return (
+                                <div
+                                  key={`${entry.key}-prod-${prodIdx}`}
+                                  className="flex items-center justify-between gap-2.5 px-2.5 py-2 text-xs"
+                                >
+                                  <div className="flex items-center gap-2 min-w-0 flex-1">
+                                    {prod.image && (
+                                      <img
+                                        src={prod.image}
+                                        alt={prodDisplayName}
+                                        referrerPolicy="no-referrer"
+                                        className="w-9 h-9 rounded-md object-cover border border-[#E6E2DC] dark:border-[#26211c] shrink-0"
+                                      />
+                                    )}
+                                    <span
+                                      dir="auto"
+                                      className="text-[#1C1917] dark:text-[#f5efe6] leading-relaxed break-words"
+                                    >
+                                      {prodDisplayName}
+                                    </span>
+                                  </div>
+                                  <span className="shrink-0 font-bold tabular-nums text-[#1E4632] dark:text-[#7CD4A6]">
+                                    {formatAedPriceDisplay(prod.price, isAr)}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+
                         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#57534E] dark:text-[#b8aea4]">
                           <span className="inline-flex items-center gap-1">
                             <MapPin className="w-3.5 h-3.5 text-[#9C6631] dark:text-[#D4A36A] shrink-0" />
@@ -1980,6 +2178,124 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
                           <span aria-hidden="true">·</span>
                           <span>{renderTextWithLtrPhones(biz.contact)}</span>
                         </div>
+
+                        {isVerified && biz.hasPendingUpdate && biz.pendingUpdate && (
+                          <div className="rounded-xl border border-[#D97706]/40 dark:border-[#F59E0B]/40 bg-[#D97706]/8 dark:bg-[#F59E0B]/10 p-3.5 space-y-2.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="text-[11px] font-bold uppercase tracking-wider text-[#B45309] dark:text-[#FBBF24]">
+                                {isAr
+                                  ? 'التعديلات المقترحة (القائمة المنشورة تبقى ظاهرة حتى الاعتماد)'
+                                  : 'Proposed Update (Live Listing Remains Intact Until Approved)'}
+                              </span>
+                              <span className="text-[11px] text-[#57534E] dark:text-[#b8aea4] tabular-nums">
+                                {formatShortDate(biz.pendingUpdate.submittedAt, isAr)}
+                              </span>
+                            </div>
+
+                            <div className="text-xs text-[#1C1917] dark:text-[#f5efe6] space-y-1">
+                              <p dir="auto" className="font-semibold leading-relaxed">
+                                {biz.pendingUpdate.businessName}
+                                {biz.pendingUpdate.arabicName ? ` · ${biz.pendingUpdate.arabicName}` : ''}
+                              </p>
+                              <p dir="auto" className="text-[#57534E] dark:text-[#b8aea4] leading-relaxed">
+                                {biz.pendingUpdate.familyOwner.trim()
+                                  ? `${biz.pendingUpdate.familyOwner.trim()} · ${biz.pendingUpdate.category} · ${biz.pendingUpdate.town}`
+                                  : `${biz.pendingUpdate.category} · ${biz.pendingUpdate.town}`}
+                              </p>
+                              <p dir="auto" className="leading-relaxed">
+                                {biz.pendingUpdate.offerings}
+                              </p>
+                              <p className="text-[11px] text-[#57534E] dark:text-[#b8aea4]">
+                                {renderTextWithLtrPhones(biz.pendingUpdate.contact)}
+                              </p>
+                            </div>
+
+                            {Array.isArray(biz.pendingUpdate.photos) &&
+                              biz.pendingUpdate.photos.length > 0 && (
+                                <div className="flex flex-wrap gap-2">
+                                  {biz.pendingUpdate.photos.map((photoUrl, pIdx) => (
+                                    <img
+                                      key={`${entry.key}-upd-photo-${pIdx}`}
+                                      src={photoUrl}
+                                      alt={`${biz.pendingUpdate?.businessName || biz.businessName} ${pIdx + 1}`}
+                                      referrerPolicy="no-referrer"
+                                      className="w-12 h-12 rounded-lg object-cover border border-[#E6E2DC] dark:border-[#26211c]"
+                                    />
+                                  ))}
+                                </div>
+                              )}
+
+                            {Array.isArray(biz.pendingUpdate.products) &&
+                              biz.pendingUpdate.products.length > 0 && (
+                                <div className="rounded-lg border border-[#E6E2DC] dark:border-[#26211c] bg-[#FFFFFF] dark:bg-[#15120f] divide-y divide-[#E6E2DC]/70 dark:divide-[#26211c]/70 max-h-40 overflow-y-auto">
+                                  {biz.pendingUpdate.products.map((prod, uIdx) => {
+                                    const updProdName = isAr
+                                      ? prod.nameAr?.trim() ||
+                                        translateOrTransliterateText(prod.nameEn || prod.name, 'ar')
+                                      : prod.nameEn?.trim() ||
+                                        translateOrTransliterateText(prod.name, 'en');
+                                    return (
+                                      <div
+                                        key={`${entry.key}-upd-prod-${uIdx}`}
+                                        className="flex items-center justify-between gap-2.5 px-2.5 py-1.5 text-xs"
+                                      >
+                                        <div className="flex items-center gap-2 min-w-0 flex-1">
+                                          {prod.image && (
+                                            <img
+                                              src={prod.image}
+                                              alt={updProdName}
+                                              referrerPolicy="no-referrer"
+                                              className="w-8 h-8 rounded-md object-cover border border-[#E6E2DC] dark:border-[#26211c] shrink-0"
+                                            />
+                                          )}
+                                          <span
+                                            dir="auto"
+                                            className="text-[#1C1917] dark:text-[#f5efe6] leading-relaxed break-words"
+                                          >
+                                            {updProdName}
+                                          </span>
+                                        </div>
+                                        <span className="shrink-0 font-bold tabular-nums text-[#1E4632] dark:text-[#7CD4A6]">
+                                          {formatAedPriceDisplay(prod.price, isAr)}
+                                        </span>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              )}
+
+                            {!entry.sheetOnly && (
+                              <div className="flex flex-wrap items-center gap-2 pt-1">
+                                <button
+                                  type="button"
+                                  disabled={busy || Boolean(deletingBusinessKey)}
+                                  onClick={() => handleResolvePendingUpdate(entry, 'approve')}
+                                  className="ramsa-btn-tactile min-h-[36px] px-3.5 py-1.5 rounded-lg bg-[#1E4632] dark:bg-[#266346] text-white text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-95 disabled:opacity-50 cursor-pointer"
+                                >
+                                  {busy ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                                  ) : (
+                                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                                  )}
+                                  <span>
+                                    {isAr ? 'اعتماد ونشر التعديل' : 'Approve Update'}
+                                  </span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busy || Boolean(deletingBusinessKey)}
+                                  onClick={() => handleResolvePendingUpdate(entry, 'decline')}
+                                  className="ramsa-btn-tactile min-h-[36px] px-3.5 py-1.5 rounded-lg border border-[#7A1C24]/40 dark:border-[#FCA5A5]/40 bg-[#FFFFFF] dark:bg-[#15120f] text-[#7A1C24] dark:text-[#FCA5A5] text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-[#7A1C24]/10 disabled:opacity-50 cursor-pointer"
+                                >
+                                  <XCircle className="w-3.5 h-3.5 shrink-0" />
+                                  <span>
+                                    {isAr ? 'رفض التعديل وإبقاء القديم' : 'Decline Update'}
+                                  </span>
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        )}
 
                         {isDeclined && biz.declineNote && (
                           <div className="rounded-lg bg-[#7A1C24]/6 dark:bg-[#450A0A]/35 border border-[#7A1C24]/25 dark:border-[#7F1D1D] px-3 py-2 text-xs text-[#1C1917] dark:text-[#f5efe6]">

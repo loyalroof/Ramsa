@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
+  AlertTriangle,
   Bookmark,
   Check,
   Clock,
@@ -7,19 +9,33 @@ import {
   FileSearch,
   Loader2,
   MapPin,
+  Pencil,
   Search,
   ShieldCheck,
   Trash2,
+  X,
   XCircle,
 } from 'lucide-react';
 import { AL_DHAFRA_TOWN_AR, BUSINESS_CATEGORY_AR } from '../data/heritageData';
 import type { Lang } from '../i18n/translations';
-import type { BusinessStatusLookupResult, FamilyBusiness } from '../types';
+import type {
+  BusinessCategory,
+  BusinessContactChannels,
+  BusinessProduct,
+  BusinessStatusLookupResult,
+  FamilyBusiness,
+  PendingBusinessUpdate,
+} from '../types';
+import { hasArabicScript, translateOrTransliterateText } from '../utils/bilingualText';
 import {
   doesBusinessMatchLookupQuery,
+  isVerifiedFamilyBusiness,
   normalizeCheckStatusBucket,
 } from '../utils/businessStatus';
-import { lookupMakerSubmissionStatusInFirestore } from '../utils/firestoreDashboard';
+import {
+  lookupFullMakerRecordInFirestore,
+  lookupMakerSubmissionStatusInFirestore,
+} from '../utils/firestoreDashboard';
 import {
   MY_BUSINESS_SUBMISSIONS_KEY,
   loadCachedBusinessSubmissions,
@@ -29,6 +45,22 @@ import {
 import { isNetworkOffline, useOnlineStatus } from '../hooks/useOnlineStatus';
 import { SaduTrimDivider } from './SaduTrimDivider';
 
+export interface EditableSubmissionPayload {
+  submissionId: string;
+  businessName: string;
+  arabicName?: string;
+  familyOwner?: string;
+  town?: string;
+  category?: BusinessCategory;
+  offerings?: string;
+  products?: BusinessProduct[];
+  contact?: string;
+  contactChannels?: BusinessContactChannels;
+  isCurrentlyApproved?: boolean;
+  hasPendingUpdate?: boolean;
+  pendingUpdate?: PendingBusinessUpdate;
+}
+
 interface CheckBusinessStatusCardProps {
   lang: Lang;
   businesses: FamilyBusiness[];
@@ -36,6 +68,11 @@ interface CheckBusinessStatusCardProps {
   prefillQuery?: string;
   cachedSubmissions?: CachedBusinessSubmission[];
   onRemoveCachedSubmission?: (submissionId: string) => void;
+  onEditSubmission?: (payload: EditableSubmissionPayload) => void;
+  onDeleteBusiness?: (
+    submissionId: string,
+    businessInfo?: { businessName?: string; contact?: string }
+  ) => Promise<void>;
 }
 
 function formatSubmissionTimestamp(iso: string, isAr: boolean): string {
@@ -73,12 +110,15 @@ export const CheckBusinessStatusCard: React.FC<CheckBusinessStatusCardProps> = (
   prefillQuery,
   cachedSubmissions,
   onRemoveCachedSubmission,
+  onEditSubmission,
+  onDeleteBusiness,
 }) => {
   const isAr = lang === 'ar';
   const isOnline = useOnlineStatus();
   const [queryInput, setQueryInput] = useState('');
   const [checking, setChecking] = useState(false);
   const [activeCheckingId, setActiveCheckingId] = useState<string | null>(null);
+  const [loadingEditId, setLoadingEditId] = useState<string | null>(null);
   const [copiedCachedId, setCopiedCachedId] = useState<string | null>(null);
   const [localCachedSubmissions, setLocalCachedSubmissions] = useState<
     CachedBusinessSubmission[]
@@ -86,6 +126,26 @@ export const CheckBusinessStatusCard: React.FC<CheckBusinessStatusCardProps> = (
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [notFound, setNotFound] = useState(false);
   const [result, setResult] = useState<BusinessStatusLookupResult | null>(null);
+  const [confirmDeleteTarget, setConfirmDeleteTarget] = useState<{
+    submissionId: string;
+    businessName: string;
+    contact?: string;
+  } | null>(null);
+  const [deletingBusinessId, setDeletingBusinessId] = useState<string | null>(null);
+  const [deleteModalError, setDeleteModalError] = useState<string | null>(null);
+  const [deleteSuccessMessage, setDeleteSuccessMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!confirmDeleteTarget) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !deletingBusinessId) {
+        setConfirmDeleteTarget(null);
+        setDeleteModalError(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [confirmDeleteTarget, deletingBusinessId]);
 
   useEffect(() => {
     if (cachedSubmissions) return;
@@ -159,9 +219,15 @@ export const CheckBusinessStatusCard: React.FC<CheckBusinessStatusCardProps> = (
             familyOwner: localMatch.familyOwner,
             town: localMatch.town,
             category: localMatch.category,
+            offerings: localMatch.offerings,
+            products: localMatch.products,
+            contact: localMatch.contact,
+            contactChannels: localMatch.contactChannels,
             submissionId: localMatch.submissionId,
             verificationStatus: bucket,
             verified: bucket === 'verified',
+            hasPendingUpdate: Boolean(localMatch.hasPendingUpdate && localMatch.pendingUpdate),
+            pendingUpdate: localMatch.pendingUpdate,
             declineNote: localMatch.declineNote,
             createdAt: localMatch.createdAt,
             moderatedAt: localMatch.moderatedAt,
@@ -192,24 +258,202 @@ export const CheckBusinessStatusCard: React.FC<CheckBusinessStatusCardProps> = (
     }
   };
 
+  const handleLoadAndEdit = async (
+    submissionId: string,
+    fallbackInfo?: { businessName: string; arabicName?: string }
+  ) => {
+    if (!onEditSubmission) return;
+    onPlayClick();
+    const cleanedId = submissionId.trim().toUpperCase();
+    setLoadingEditId(cleanedId);
+    setErrorMsg(null);
+    try {
+      const offline = isNetworkOffline() || !isOnline;
+      const [fsRecord, apiRes] = offline
+        ? [null, null]
+        : await Promise.all([
+            lookupFullMakerRecordInFirestore(cleanedId).catch(() => null),
+            fetch(`/api/businesses/status?query=${encodeURIComponent(cleanedId)}`)
+              .then(async (r) => {
+                if (!r.ok) return null;
+                const data = (await r.json().catch(() => null)) as {
+                  found?: boolean;
+                  result?: BusinessStatusLookupResult;
+                } | null;
+                return data?.found && data.result ? data.result : null;
+              })
+              .catch(() => null),
+          ]);
+
+      const localMatch = businesses.find((b) => doesBusinessMatchLookupQuery(b, cleanedId));
+
+      if (fsRecord) {
+        onEditSubmission({
+          submissionId: fsRecord.submissionId || cleanedId,
+          businessName: fsRecord.businessName,
+          arabicName: fsRecord.arabicName,
+          familyOwner: fsRecord.familyOwner,
+          town: fsRecord.town,
+          category: fsRecord.category,
+          offerings: fsRecord.offerings,
+          products: fsRecord.products,
+          contact: fsRecord.contact,
+          contactChannels: fsRecord.contactChannels,
+          isCurrentlyApproved: isVerifiedFamilyBusiness(fsRecord),
+          hasPendingUpdate: Boolean(fsRecord.hasPendingUpdate && fsRecord.pendingUpdate),
+          pendingUpdate: fsRecord.pendingUpdate,
+        });
+        return;
+      }
+
+      if (apiRes) {
+        onEditSubmission({
+          submissionId: apiRes.submissionId || cleanedId,
+          businessName: apiRes.businessName,
+          arabicName: apiRes.arabicName,
+          familyOwner: apiRes.familyOwner,
+          town: apiRes.town,
+          category: apiRes.category,
+          offerings: apiRes.offerings,
+          products: apiRes.products,
+          contact: apiRes.contact,
+          contactChannels: apiRes.contactChannels,
+          isCurrentlyApproved: apiRes.verificationStatus === 'verified',
+          hasPendingUpdate: Boolean(apiRes.hasPendingUpdate && apiRes.pendingUpdate),
+          pendingUpdate: apiRes.pendingUpdate,
+        });
+        return;
+      }
+
+      if (localMatch) {
+        onEditSubmission({
+          submissionId: localMatch.submissionId || cleanedId,
+          businessName: localMatch.businessName,
+          arabicName: localMatch.arabicName,
+          familyOwner: localMatch.familyOwner,
+          town: localMatch.town,
+          category: localMatch.category,
+          offerings: localMatch.offerings,
+          products: localMatch.products,
+          contact: localMatch.contact,
+          contactChannels: localMatch.contactChannels,
+          isCurrentlyApproved: isVerifiedFamilyBusiness(localMatch),
+          hasPendingUpdate: Boolean(localMatch.hasPendingUpdate && localMatch.pendingUpdate),
+          pendingUpdate: localMatch.pendingUpdate,
+        });
+        return;
+      }
+
+      if (fallbackInfo) {
+        onEditSubmission({
+          submissionId: cleanedId,
+          businessName: fallbackInfo.businessName,
+          arabicName: fallbackInfo.arabicName,
+          isCurrentlyApproved: false,
+        });
+      }
+    } finally {
+      setLoadingEditId(null);
+    }
+  };
+
+  const handleOpenDeleteModal = (target: {
+    submissionId: string;
+    businessName: string;
+    contact?: string;
+  }) => {
+    onPlayClick();
+    setDeleteModalError(null);
+    setDeleteSuccessMessage(null);
+    setConfirmDeleteTarget({
+      submissionId: target.submissionId.trim().toUpperCase(),
+      businessName: target.businessName,
+      contact: target.contact,
+    });
+  };
+
+  const handleConfirmDeleteBusiness = async () => {
+    if (!confirmDeleteTarget || deletingBusinessId) return;
+    onPlayClick();
+    if (isNetworkOffline() || !isOnline) {
+      setDeleteModalError(
+        isAr
+          ? 'أنت غير متصل بالإنترنت حاليًا — يرجى إعادة الاتصال لحذف المشروع نهائيًا.'
+          : 'You are currently offline — please reconnect to permanently delete your business.'
+      );
+      return;
+    }
+
+    const cleanSubId = confirmDeleteTarget.submissionId.trim().toUpperCase();
+    setDeletingBusinessId(cleanSubId);
+    setDeleteModalError(null);
+
+    try {
+      if (onDeleteBusiness) {
+        await onDeleteBusiness(cleanSubId, {
+          businessName: confirmDeleteTarget.businessName,
+          contact: confirmDeleteTarget.contact,
+        });
+      } else if (onRemoveCachedSubmission) {
+        onRemoveCachedSubmission(cleanSubId);
+      }
+
+      setLocalCachedSubmissions(removeCachedBusinessSubmission(cleanSubId));
+      if (result?.submissionId?.trim().toUpperCase() === cleanSubId) {
+        setResult(null);
+      }
+      if (queryInput.trim().toUpperCase() === cleanSubId) {
+        setQueryInput('');
+      }
+      setConfirmDeleteTarget(null);
+      setDeleteSuccessMessage(
+        isAr
+          ? `تم حذف «${confirmDeleteTarget.businessName}» وجميع سجلاته نهائيًا.`
+          : `Permanently deleted "${confirmDeleteTarget.businessName}" and removed all records of it.`
+      );
+    } catch (err) {
+      setDeleteModalError(
+        err instanceof Error
+          ? err.message
+          : isAr
+            ? 'تعذر حذف المشروع حاليًا. يرجى المحاولة مجددًا.'
+            : 'Unable to delete your business right now. Please try again.'
+      );
+    } finally {
+      setDeletingBusinessId(null);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     onPlayClick();
+    setDeleteSuccessMessage(null);
     await runLookup(queryInput);
   };
 
   const statusMeta = result
     ? result.verificationStatus === 'verified'
-      ? {
-          badgeLabel: isAr ? 'موثق ومعتمد' : 'Verified',
-          badgeClass:
-            'bg-[#1E4632]/12 dark:bg-[#7CD4A6]/15 border-[#1E4632]/35 dark:border-[#7CD4A6]/40 text-[#1E4632] dark:text-[#7CD4A6]',
-          cardBorder: 'border-[#1E4632]/35 dark:border-[#7CD4A6]/35',
-          icon: <ShieldCheck className="w-4 h-4 shrink-0" />,
-          message: isAr
-            ? 'مشروعكم موثق ومعتمد، وهو متاح الآن للزوار في سوق الظفرة.'
-            : 'Your business is verified and live in Al Dhafra Souq.',
-        }
+      ? result.hasPendingUpdate
+        ? {
+            badgeLabel: isAr ? 'منشور · التعديل قيد المراجعة' : 'Live · Update Under Review',
+            badgeClass:
+              'bg-[#D97706]/14 dark:bg-[#F59E0B]/18 border-[#D97706]/40 dark:border-[#F59E0B]/45 text-[#B45309] dark:text-[#FBBF24]',
+            cardBorder: 'border-[#1E4632]/40 dark:border-[#7CD4A6]/40',
+            icon: <Clock className="w-4 h-4 shrink-0" />,
+            message: isAr
+              ? 'يبقى مشروعكم المعتمد منشوراً ومتاحاً للزوار في سوق الظفرة بينما يراجع فريقنا التعديلات والمنتجات الجديدة.'
+              : 'Your approved listing remains live in Al Dhafra Souq while your proposed edits and new items are reviewed by our team.',
+          }
+        : {
+            badgeLabel: isAr ? 'موثق ومعتمد' : 'Verified',
+            badgeClass:
+              'bg-[#1E4632]/12 dark:bg-[#7CD4A6]/15 border-[#1E4632]/35 dark:border-[#7CD4A6]/40 text-[#1E4632] dark:text-[#7CD4A6]',
+            cardBorder: 'border-[#1E4632]/35 dark:border-[#7CD4A6]/35',
+            icon: <ShieldCheck className="w-4 h-4 shrink-0" />,
+            message: isAr
+              ? 'مشروعكم موثق ومعتمد، وهو متاح الآن للزوار في سوق الظفرة.'
+              : 'Your business is verified and live in Al Dhafra Souq.',
+          }
       : result.verificationStatus === 'declined'
         ? {
             badgeLabel: isAr ? 'مرفوض' : 'Declined',
@@ -304,8 +548,13 @@ export const CheckBusinessStatusCard: React.FC<CheckBusinessStatusCardProps> = (
                 const isCheckingThis =
                   checking && activeCheckingId === item.submissionId;
                 const displayBizName = isAr
-                  ? item.arabicName || item.businessName
-                  : item.businessName;
+                  ? item.arabicName ||
+                    (hasArabicScript(item.businessName)
+                      ? item.businessName
+                      : translateOrTransliterateText(item.businessName, 'ar'))
+                  : hasArabicScript(item.businessName)
+                    ? translateOrTransliterateText(item.businessName, 'en')
+                    : item.businessName;
 
                 return (
                   <div
@@ -314,7 +563,7 @@ export const CheckBusinessStatusCard: React.FC<CheckBusinessStatusCardProps> = (
                   >
                     <div className="min-w-0 space-y-0.5">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-semibold text-[#1C1917] dark:text-[#EDEAE4] truncate">
+                        <span className="text-sm font-semibold leading-relaxed text-[#1C1917] dark:text-[#EDEAE4] break-words">
                           {displayBizName}
                         </span>
                         <code
@@ -379,6 +628,49 @@ export const CheckBusinessStatusCard: React.FC<CheckBusinessStatusCardProps> = (
                         <span>{isAr ? 'فحص الحالة' : 'Check Status'}</span>
                       </button>
 
+                      {onEditSubmission && (
+                        <button
+                          type="button"
+                          disabled={loadingEditId === item.submissionId}
+                          onClick={() =>
+                            void handleLoadAndEdit(item.submissionId, {
+                              businessName: item.businessName,
+                              arabicName: item.arabicName,
+                            })
+                          }
+                          className="ramsa-btn-tactile min-h-[36px] px-3 py-1.5 rounded-lg border border-[#7A1C24]/40 dark:border-[#E2858D]/45 bg-[#FFFFFF] dark:bg-[#131B24] hover:bg-[#7A1C24]/5 dark:hover:bg-[#E2858D]/10 text-xs font-semibold text-[#7A1C24] dark:text-[#E2858D] inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
+                        >
+                          {loadingEditId === item.submissionId ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                          ) : (
+                            <Pencil className="w-3.5 h-3.5 shrink-0" />
+                          )}
+                          <span>{isAr ? 'تعديل المشروع' : 'Edit Listing'}</span>
+                        </button>
+                      )}
+
+                      {onDeleteBusiness && (
+                        <button
+                          type="button"
+                          disabled={deletingBusinessId === item.submissionId}
+                          onClick={() =>
+                            handleOpenDeleteModal({
+                              submissionId: item.submissionId,
+                              businessName: displayBizName,
+                            })
+                          }
+                          aria-label={
+                            isAr
+                              ? `حذف مشروع ${item.submissionId} نهائيًا`
+                              : `Delete business ${item.submissionId}`
+                          }
+                          className="ramsa-btn-tactile min-h-[36px] px-3 py-1.5 rounded-lg border border-[#7A1C24]/45 dark:border-[#FCA5A5]/45 bg-[#7A1C24]/6 dark:bg-[#450A0A]/35 hover:bg-[#7A1C24]/14 dark:hover:bg-[#7A1C24]/30 text-xs font-semibold text-[#7A1C24] dark:text-[#FCA5A5] inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                          <span>{isAr ? 'حذف المشروع' : 'Delete Business'}</span>
+                        </button>
+                      )}
+
                       <button
                         type="button"
                         onClick={() => {
@@ -404,8 +696,8 @@ export const CheckBusinessStatusCard: React.FC<CheckBusinessStatusCardProps> = (
                         }
                         className="ramsa-btn-tactile min-h-[36px] px-2.5 py-1.5 rounded-lg border border-[#E6E2DC] dark:border-[#24313F] bg-[#FFFFFF] dark:bg-[#131B24] hover:border-[#7A1C24]/45 dark:hover:border-[#E2858D]/50 hover:bg-[#7A1C24]/5 dark:hover:bg-[#E2858D]/10 text-xs font-semibold text-[#57534E] dark:text-[#9BA8B5] hover:text-[#7A1C24] dark:hover:text-[#E2858D] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                       >
-                        <Trash2 className="w-3.5 h-3.5 shrink-0" />
-                        <span>{isAr ? 'إزالة' : 'Remove'}</span>
+                        <X className="w-3.5 h-3.5 shrink-0" />
+                        <span>{isAr ? 'إخفاء' : 'Remove'}</span>
                       </button>
                     </div>
                   </div>
@@ -453,6 +745,23 @@ export const CheckBusinessStatusCard: React.FC<CheckBusinessStatusCardProps> = (
           </button>
         </form>
 
+        {deleteSuccessMessage && (
+          <p
+            role="status"
+            className="text-xs font-semibold text-[#1E4632] dark:text-[#7CD4A6] bg-[#1E4632]/10 dark:bg-[#7CD4A6]/12 border border-[#1E4632]/30 dark:border-[#7CD4A6]/35 rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2"
+          >
+            <span>{deleteSuccessMessage}</span>
+            <button
+              type="button"
+              onClick={() => setDeleteSuccessMessage(null)}
+              aria-label={isAr ? 'إغلاق التنبيه' : 'Dismiss notice'}
+              className="text-[#1E4632] dark:text-[#7CD4A6] hover:opacity-75 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </p>
+        )}
+
         {errorMsg && (
           <p
             role="alert"
@@ -481,8 +790,15 @@ export const CheckBusinessStatusCard: React.FC<CheckBusinessStatusCardProps> = (
             <div className="flex flex-wrap items-start justify-between gap-2.5">
               <div className="space-y-0.5 min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h4 className="font-editorial text-lg font-bold text-[#1C1917] dark:text-[#EDEAE4]">
-                    {isAr ? result.arabicName || result.businessName : result.businessName}
+                  <h4 className="font-editorial text-lg font-bold leading-relaxed text-[#1C1917] dark:text-[#EDEAE4]">
+                    {isAr
+                      ? result.arabicName ||
+                        (hasArabicScript(result.businessName)
+                          ? result.businessName
+                          : translateOrTransliterateText(result.businessName, 'ar'))
+                      : hasArabicScript(result.businessName)
+                        ? translateOrTransliterateText(result.businessName, 'en')
+                        : result.businessName}
                   </h4>
                   {result.submissionId && (
                     <span
@@ -493,9 +809,21 @@ export const CheckBusinessStatusCard: React.FC<CheckBusinessStatusCardProps> = (
                     </span>
                   )}
                 </div>
-                <p className="text-xs text-[#57534E] dark:text-[#9BA8B5] flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                  <span>{result.familyOwner}</span>
-                  <span aria-hidden="true">·</span>
+                <p className="text-xs leading-relaxed text-[#57534E] dark:text-[#9BA8B5] flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  {result.familyOwner.trim().length > 0 && (
+                    <>
+                      <span>
+                        {isAr
+                          ? hasArabicScript(result.familyOwner)
+                            ? result.familyOwner
+                            : translateOrTransliterateText(result.familyOwner, 'ar')
+                          : hasArabicScript(result.familyOwner)
+                            ? translateOrTransliterateText(result.familyOwner, 'en')
+                            : result.familyOwner}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                    </>
+                  )}
                   <span>
                     {isAr
                       ? BUSINESS_CATEGORY_AR[result.category] || result.category
@@ -529,11 +857,161 @@ export const CheckBusinessStatusCard: React.FC<CheckBusinessStatusCardProps> = (
                 <p className="leading-relaxed">{result.declineNote}</p>
               </div>
             )}
+
+            {result.submissionId && (onEditSubmission || onDeleteBusiness) && (
+              <div className="pt-1 flex flex-wrap items-center justify-end gap-2">
+                {onEditSubmission && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onPlayClick();
+                      onEditSubmission({
+                        submissionId: result.submissionId!,
+                        businessName: result.businessName,
+                        arabicName: result.arabicName,
+                        familyOwner: result.familyOwner,
+                        town: result.town,
+                        category: result.category,
+                        offerings: result.offerings,
+                        products: result.products,
+                        contact: result.contact,
+                        contactChannels: result.contactChannels,
+                        isCurrentlyApproved: result.verificationStatus === 'verified',
+                        hasPendingUpdate: result.hasPendingUpdate,
+                        pendingUpdate: result.pendingUpdate,
+                      });
+                    }}
+                    className="ramsa-btn-tactile min-h-[38px] px-3.5 py-1.5 rounded-xl border border-[#7A1C24] dark:border-[#E2858D] text-[#7A1C24] dark:text-[#E2858D] text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-[#7A1C24]/5 dark:hover:bg-[#E2858D]/10 cursor-pointer"
+                  >
+                    <Pencil className="w-3.5 h-3.5 shrink-0" />
+                    <span>{isAr ? 'تعديل بيانات المشروع' : 'Edit Listing'}</span>
+                  </button>
+                )}
+
+                {onDeleteBusiness && (
+                  <button
+                    type="button"
+                    disabled={deletingBusinessId === result.submissionId}
+                    onClick={() =>
+                      handleOpenDeleteModal({
+                        submissionId: result.submissionId!,
+                        businessName: isAr
+                          ? result.arabicName || result.businessName
+                          : result.businessName,
+                        contact: result.contact,
+                      })
+                    }
+                    className="ramsa-btn-tactile min-h-[38px] px-3.5 py-1.5 rounded-xl border border-[#7A1C24]/50 dark:border-[#FCA5A5]/45 bg-[#7A1C24]/8 dark:bg-[#450A0A]/40 text-[#7A1C24] dark:text-[#FCA5A5] text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-[#7A1C24]/15 dark:hover:bg-[#7A1C24]/30 disabled:opacity-60 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                    <span>{isAr ? 'حذف المشروع' : 'Delete Business'}</span>
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         )}
       </div>
 
       <SaduTrimDivider compact animate={false} />
+
+      {confirmDeleteTarget &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            dir={isAr ? 'rtl' : 'ltr'}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-own-business-dialog-title"
+            className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-[#1C1917]/65 backdrop-blur-xs"
+            onClick={() => {
+              if (!deletingBusinessId) {
+                setConfirmDeleteTarget(null);
+                setDeleteModalError(null);
+              }
+            }}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md rounded-2xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#7A1C24]/35 dark:border-[#E2858D]/40 shadow-2xl overflow-hidden"
+            >
+              <div className="p-5 sm:p-6 space-y-4">
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-[#7A1C24]/10 dark:bg-[#E2858D]/15 border border-[#7A1C24]/25 dark:border-[#E2858D]/30 flex items-center justify-center shrink-0 text-[#7A1C24] dark:text-[#E2858D]">
+                    <AlertTriangle className="w-5 h-5" />
+                  </div>
+                  <div className="space-y-1 min-w-0">
+                    <h4
+                      id="delete-own-business-dialog-title"
+                      className="font-editorial text-lg font-bold text-[#7A1C24] dark:text-[#E2858D]"
+                    >
+                      {isAr ? 'تأكيد حذف المشروع نهائيًا' : 'Delete Business Permanently'}
+                    </h4>
+                    <p className="text-xs font-semibold text-[#1C1917] dark:text-[#EDEAE4] truncate">
+                      {confirmDeleteTarget.businessName} ·{' '}
+                      <span dir="ltr" className="font-mono text-[#9C6631] dark:text-[#D4A36A]">
+                        {confirmDeleteTarget.submissionId}
+                      </span>
+                    </p>
+                  </div>
+                </div>
+
+                <p className="text-sm text-[#1C1917] dark:text-[#EDEAE4] leading-relaxed">
+                  {isAr
+                    ? 'هل أنت متأكد أنك تريد حذف مشروعك؟ سيؤدي هذا إلى إزالة جميع السجلات المرتبطة به.'
+                    : 'Are you sure you want to delete your business? This will remove all records of it.'}
+                </p>
+
+                {deleteModalError && (
+                  <p
+                    role="alert"
+                    className="text-xs font-medium text-[#7A1C24] dark:text-[#FCA5A5] bg-[#7A1C24]/8 dark:bg-[#450A0A]/40 border border-[#7A1C24]/25 dark:border-[#7F1D1D] rounded-xl px-3 py-2"
+                  >
+                    {deleteModalError}
+                  </p>
+                )}
+
+                <div className="flex flex-wrap items-center justify-end gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    disabled={Boolean(deletingBusinessId)}
+                    onClick={() => {
+                      onPlayClick();
+                      setConfirmDeleteTarget(null);
+                      setDeleteModalError(null);
+                    }}
+                    className="ramsa-btn-tactile min-h-[40px] px-4 py-2 rounded-xl border border-[#E6E2DC] dark:border-[#24313F] bg-[#FAF9F6] dark:bg-[#0B1117] text-xs font-semibold text-[#57534E] dark:text-[#9BA8B5] hover:text-[#1C1917] dark:hover:text-[#EDEAE4] disabled:opacity-50 cursor-pointer"
+                  >
+                    {isAr ? 'إلغاء' : 'Cancel'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={Boolean(deletingBusinessId)}
+                    onClick={() => void handleConfirmDeleteBusiness()}
+                    className="ramsa-btn-tactile min-h-[40px] px-4 py-2 rounded-xl bg-[#7A1C24] dark:bg-[#A33640] text-white text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-95 disabled:opacity-60 cursor-pointer"
+                  >
+                    {deletingBusinessId ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    ) : (
+                      <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    <span>
+                      {deletingBusinessId
+                        ? isAr
+                          ? 'جارٍ الحذف...'
+                          : 'Deleting...'
+                        : isAr
+                          ? 'نعم، احذف المشروع'
+                          : 'Delete Business'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+              <SaduTrimDivider compact animate={false} />
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

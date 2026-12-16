@@ -7,6 +7,7 @@ import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import type {
   BusinessCategory,
+  BusinessContactChannels,
   CraftId,
   DashboardState,
   FamilyBusiness,
@@ -20,6 +21,11 @@ import {
   normalizeCheckStatusBucket,
   normalizeVerificationStatus,
 } from './src/utils/businessStatus';
+import {
+  buildCombinedContactString,
+  sanitizeContactChannels,
+  translateOrTransliterateText,
+} from './src/utils/bilingualText';
 
 const PORT = 3000;
 const DATA_DIR = path.resolve(process.cwd(), 'data');
@@ -581,8 +587,28 @@ async function startServer() {
     familyOwner: string;
     offerings: string;
     town: string;
+    products?: string[];
   }
   const makerTranslationCache = new Map<string, MakerTranslationResult>();
+
+  const buildFallbackTranslation = (
+    item: {
+      businessName: string;
+      familyOwner: string;
+      offerings: string;
+      town: string;
+      products: string[];
+    },
+    targetLang: 'en' | 'ar'
+  ): MakerTranslationResult => ({
+    businessName: translateOrTransliterateText(item.businessName, targetLang),
+    familyOwner: item.familyOwner
+      ? translateOrTransliterateText(item.familyOwner, targetLang)
+      : '',
+    offerings: translateOrTransliterateText(item.offerings, targetLang),
+    town: translateOrTransliterateText(item.town, targetLang),
+    products: item.products.map((p) => translateOrTransliterateText(p, targetLang)),
+  });
 
   app.post('/api/translate-makers', async (req, res) => {
     const { targetLang, items } = (req.body || {}) as {
@@ -593,6 +619,7 @@ async function startServer() {
         familyOwner?: string;
         offerings?: string;
         town?: string;
+        products?: string[];
       }>;
     };
 
@@ -610,6 +637,12 @@ async function startServer() {
         familyOwner: (item.familyOwner || '').trim(),
         offerings: (item.offerings || '').trim(),
         town: (item.town || '').trim(),
+        products: Array.isArray(item.products)
+          ? item.products
+              .filter((p): p is string => typeof p === 'string')
+              .map((p) => p.trim())
+              .slice(0, 30)
+          : [],
       }));
 
     if (normalizedItems.length === 0) {
@@ -622,8 +655,9 @@ async function startServer() {
       familyOwner: string;
       offerings: string;
       town: string;
+      products: string[];
     }) =>
-      `${targetLang}|${item.businessName}|${item.familyOwner}|${item.offerings}|${item.town}`;
+      `${targetLang}|${item.businessName}|${item.familyOwner}|${item.offerings}|${item.town}|${item.products.join('||')}`;
 
     const resolvedMap: Record<string, MakerTranslationResult> = {};
     const misses: typeof normalizedItems = [];
@@ -644,6 +678,9 @@ async function startServer() {
 
     const ai = getGeminiClient();
     if (!ai) {
+      for (const item of misses) {
+        resolvedMap[item.id] = buildFallbackTranslation(item, targetLang);
+      }
       res.json({ translations: resolvedMap, fallback: true });
       return;
     }
@@ -653,18 +690,18 @@ async function startServer() {
         ? [
             'Translate each Emirati / Al Dhafra heritage producer record below into natural, respectful, authentic Arabic suitable for an Al Dhafra cultural craft directory.',
             'Guidelines:',
-            '- Translate "businessName", "familyOwner" (Family / Maker Name), "offerings" (What Your Family Offers), and "town" into fluent Arabic.',
+            '- Translate or transliterate "businessName", "familyOwner" (keep "" if empty), "offerings", "town", and every item in the "products" array (preserving exact array length and order) into fluent Arabic.',
             '- Preserve Emirati tribal and family names accurately in Arabic script (e.g., Al Mansoori -> المنصوري, Al Dhaheri -> الظاهري, Al Mazrouei -> المزروعي, Al Qubaisi -> القبيسي, Al Rumaithi -> الرميثي, Al Muhairi -> المهيري, Al Suwaidi -> السويدي, Al Hameli -> الهاملي, Al Ketbi -> الكتبي).',
             '- Use authentic UAE heritage craft vocabulary (السدو، الخوص، السرود، الخرس، الدبس، الدلة، التلي، البخور، المندوس، المخلط، البرقع، القربة).',
-            '- If a field is already written in Arabic, return it cleanly preserved in Arabic.',
+            '- If a field or product is already written in Arabic, return it cleanly preserved in Arabic.',
           ].join('\n')
         : [
             'Translate each Emirati / Al Dhafra heritage producer record below into natural, dignified editorial English suitable for an Al Dhafra cultural craft directory.',
             'Guidelines:',
-            '- Translate "businessName", "familyOwner" (Family / Maker Name), "offerings" (What Your Family Offers), and "town" into clear English.',
+            '- Translate or transliterate "businessName", "familyOwner" (keep "" if empty), "offerings", "town", and every item in the "products" array (preserving exact array length and order) into clear English.',
             '- Transliterate Emirati tribal/family names accurately (e.g., عائلة المنصوري -> Al Mansoori Family, أم خليفة -> Umm Khalifa).',
             '- Keep recognized heritage terms authentic (Al-Sadu, Khoos, Sarood, Kharas, Dibs, Dallah, Tallie, Bukhoor, Al-Mandoos, Mukhallat, Al-Burqa, Al-Qirba).',
-            '- If a field is already written in English, return it cleanly preserved in English.',
+            '- If a field or product is already written in English, return it cleanly preserved in English.',
           ].join('\n');
 
     const schemaConfig = {
@@ -682,8 +719,12 @@ async function startServer() {
                 familyOwner: { type: Type.STRING },
                 offerings: { type: Type.STRING },
                 town: { type: Type.STRING },
+                products: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                },
               },
-              required: ['id', 'businessName', 'familyOwner', 'offerings', 'town'],
+              required: ['id', 'businessName', 'familyOwner', 'offerings', 'town', 'products'],
             },
           },
         },
@@ -737,6 +778,7 @@ async function startServer() {
           familyOwner?: string;
           offerings?: string;
           town?: string;
+          products?: string[];
         }>;
       };
 
@@ -747,11 +789,27 @@ async function startServer() {
           const orig = missById.get(entry.id);
           if (!orig) continue;
 
+          const translatedProducts = orig.products.map((origName, idx) => {
+            const candidate = Array.isArray(entry.products) ? entry.products[idx] : '';
+            const cleaned = typeof candidate === 'string' ? candidate.trim() : '';
+            return cleaned || translateOrTransliterateText(origName, targetLang);
+          });
+
           const translated: MakerTranslationResult = {
-            businessName: (entry.businessName || '').trim() || orig.businessName,
-            familyOwner: (entry.familyOwner || '').trim() || orig.familyOwner,
-            offerings: (entry.offerings || '').trim() || orig.offerings,
-            town: (entry.town || '').trim() || orig.town,
+            businessName:
+              (entry.businessName || '').trim() ||
+              translateOrTransliterateText(orig.businessName, targetLang),
+            familyOwner: orig.familyOwner
+              ? (entry.familyOwner || '').trim() ||
+                translateOrTransliterateText(orig.familyOwner, targetLang)
+              : '',
+            offerings:
+              (entry.offerings || '').trim() ||
+              translateOrTransliterateText(orig.offerings, targetLang),
+            town:
+              (entry.town || '').trim() ||
+              translateOrTransliterateText(orig.town, targetLang),
+            products: translatedProducts,
           };
 
           makerTranslationCache.set(makeCacheKey(orig), translated);
@@ -759,9 +817,18 @@ async function startServer() {
         }
       }
 
+      for (const item of misses) {
+        if (!resolvedMap[item.id]) {
+          resolvedMap[item.id] = buildFallbackTranslation(item, targetLang);
+        }
+      }
+
       res.json({ translations: resolvedMap, fallback: false });
     } catch (err) {
       console.warn('Maker dynamic translation fallback activated:', err);
+      for (const item of misses) {
+        resolvedMap[item.id] = buildFallbackTranslation(item, targetLang);
+      }
       res.json({ translations: resolvedMap, fallback: true });
     }
   });
@@ -1171,9 +1238,15 @@ async function startServer() {
         familyOwner: match.familyOwner,
         town: match.town,
         category: match.category,
+        offerings: match.offerings,
+        products: match.products,
+        contact: match.contact,
+        contactChannels: match.contactChannels,
         submissionId: match.submissionId,
         verificationStatus: bucket,
         verified: bucket === 'verified',
+        hasPendingUpdate: Boolean(match.hasPendingUpdate && match.pendingUpdate),
+        pendingUpdate: match.pendingUpdate,
         declineNote: match.declineNote,
         createdAt: match.createdAt,
         moderatedAt: match.moderatedAt,
@@ -1189,7 +1262,10 @@ async function startServer() {
       town,
       category,
       offerings,
+      products: incomingProducts,
+      photos: incomingPhotos,
       contact,
+      contactChannels: incomingContactChannels,
       submissionId: incomingSubmissionId,
       privacyConsent,
       privacyPolicyVersion,
@@ -1202,7 +1278,10 @@ async function startServer() {
       town?: string;
       category?: BusinessCategory;
       offerings?: string;
+      products?: Array<{ name?: string; nameEn?: string; nameAr?: string; price?: string; image?: string }>;
+      photos?: string[];
       contact?: string;
+      contactChannels?: BusinessContactChannels;
       submissionId?: string;
       privacyConsent?: boolean;
       privacyPolicyVersion?: string;
@@ -1213,15 +1292,61 @@ async function startServer() {
     const cleanBiz = (businessName ?? '').trim();
     const cleanOwner = (familyOwner ?? '').trim();
     const cleanTown = (town ?? '').trim();
-    const cleanOfferings = (offerings ?? '').trim();
-    const cleanContact = (contact ?? '').trim();
+    const cleanChannels = sanitizeContactChannels(incomingContactChannels);
+    const cleanContact =
+      (contact ?? '').trim() || (cleanChannels ? buildCombinedContactString(cleanChannels) : '');
     const cleanCategory = VALID_BUSINESS_CATEGORIES.includes(category as BusinessCategory)
       ? (category as BusinessCategory)
       : 'Al-Sadu & Textiles';
 
-    if (!cleanBiz || !cleanOwner || !cleanTown || !cleanOfferings || !cleanContact) {
+    const cleanProducts = Array.isArray(incomingProducts)
+      ? incomingProducts
+          .filter((item) => item && typeof item === 'object')
+          .map((item) => {
+            const name = typeof item.name === 'string' ? item.name.trim().slice(0, 140) : '';
+            const nameEn = typeof item.nameEn === 'string' ? item.nameEn.trim().slice(0, 140) : '';
+            const nameAr = typeof item.nameAr === 'string' ? item.nameAr.trim().slice(0, 140) : '';
+            const price = typeof item.price === 'string' ? item.price.trim().slice(0, 60) : '';
+            const rawImg = typeof item.image === 'string' ? item.image.trim() : '';
+            const validImg =
+              rawImg.startsWith('https://') ||
+              rawImg.startsWith('http://') ||
+              rawImg.startsWith('data:image/')
+                ? rawImg
+                : undefined;
+            return {
+              name,
+              ...(nameEn ? { nameEn } : {}),
+              ...(nameAr ? { nameAr } : {}),
+              price,
+              ...(validImg ? { image: validImg } : {}),
+            };
+          })
+          .filter((item) => item.name.length > 0)
+      : [];
+
+    const cleanPhotos = Array.isArray(incomingPhotos)
+      ? incomingPhotos
+          .filter((p): p is string => typeof p === 'string')
+          .map((p) => p.trim())
+          .filter(
+            (p) =>
+              p.startsWith('https://') ||
+              p.startsWith('http://') ||
+              p.startsWith('data:image/')
+          )
+          .slice(0, 12)
+      : [];
+
+    const cleanOfferings = (offerings ?? '').trim();
+    const hasCompleteProduct = cleanProducts.some((p) => p.name.length > 0 && p.price.length > 0);
+
+    if (!cleanBiz || !cleanTown || !cleanOfferings || !cleanContact || !hasCompleteProduct) {
       res.status(400).json({
-        error: 'Please fill in your business name, family name, town/oasis, offerings, and contact.',
+        error:
+          language === 'ar'
+            ? 'يرجى تعبئة اسم المشروع والمدينة والوصف وقناة تواصل واحدة على الأقل ومنتج واحد بالاسم والسعر.'
+            : 'Please fill in your business name, town/oasis, business offerings, at least one contact channel, and at least one product with name and price.',
       });
       return;
     }
@@ -1253,7 +1378,10 @@ async function startServer() {
       town: cleanTown,
       category: cleanCategory,
       offerings: cleanOfferings,
+      products: cleanProducts.length > 0 ? cleanProducts : undefined,
+      photos: cleanPhotos.length > 0 ? cleanPhotos : undefined,
       contact: cleanContact,
+      ...(cleanChannels ? { contactChannels: cleanChannels } : {}),
       verificationStatus: 'pending',
       verified: false,
       createdAt: nowIso,
@@ -1343,6 +1471,223 @@ async function startServer() {
 
     if (!found) {
       res.status(404).json({ error: 'Family business submission not found.' });
+      return;
+    }
+
+    writeStore(state);
+    res.json({ dashboard: state });
+  });
+
+  app.post('/api/businesses/update', (req, res) => {
+    const {
+      submissionId,
+      businessName,
+      arabicName,
+      familyOwner,
+      town,
+      category,
+      offerings,
+      products: incomingProducts,
+      photos: incomingPhotos,
+      contact,
+      contactChannels: incomingContactChannels,
+      language,
+    } = req.body as {
+      submissionId?: string;
+      businessName?: string;
+      arabicName?: string;
+      familyOwner?: string;
+      town?: string;
+      category?: BusinessCategory;
+      offerings?: string;
+      products?: Array<{ name?: string; nameEn?: string; nameAr?: string; price?: string; image?: string }>;
+      photos?: string[];
+      contact?: string;
+      contactChannels?: BusinessContactChannels;
+      language?: 'en' | 'ar';
+    };
+
+    const cleanSubId = (submissionId ?? '').trim().toUpperCase();
+    const cleanBiz = (businessName ?? '').trim();
+    const cleanOwner = (familyOwner ?? '').trim();
+    const cleanTown = (town ?? '').trim();
+    const cleanChannels = sanitizeContactChannels(incomingContactChannels);
+    const cleanContact =
+      (contact ?? '').trim() || (cleanChannels ? buildCombinedContactString(cleanChannels) : '');
+    const cleanCategory = VALID_BUSINESS_CATEGORIES.includes(category as BusinessCategory)
+      ? (category as BusinessCategory)
+      : 'Al-Sadu & Textiles';
+
+    const cleanProducts = Array.isArray(incomingProducts)
+      ? incomingProducts
+          .filter((item) => item && typeof item === 'object')
+          .map((item) => {
+            const name = typeof item.name === 'string' ? item.name.trim().slice(0, 140) : '';
+            const nameEn = typeof item.nameEn === 'string' ? item.nameEn.trim().slice(0, 140) : '';
+            const nameAr = typeof item.nameAr === 'string' ? item.nameAr.trim().slice(0, 140) : '';
+            const price = typeof item.price === 'string' ? item.price.trim().slice(0, 60) : '';
+            const rawImg = typeof item.image === 'string' ? item.image.trim() : '';
+            const validImg =
+              rawImg.startsWith('https://') ||
+              rawImg.startsWith('http://') ||
+              rawImg.startsWith('data:image/')
+                ? rawImg
+                : undefined;
+            return {
+              name,
+              ...(nameEn ? { nameEn } : {}),
+              ...(nameAr ? { nameAr } : {}),
+              price,
+              ...(validImg ? { image: validImg } : {}),
+            };
+          })
+          .filter((item) => item.name.length > 0)
+      : [];
+
+    const cleanPhotos = Array.isArray(incomingPhotos)
+      ? incomingPhotos
+          .filter((url): url is string => typeof url === 'string')
+          .map((url) => url.trim())
+          .filter(
+            (url) =>
+              url.startsWith('https://') ||
+              url.startsWith('http://') ||
+              url.startsWith('data:image/')
+          )
+      : undefined;
+
+    const cleanOfferings = (offerings ?? '').trim();
+    const hasCompleteProduct = cleanProducts.some((p) => p.name.length > 0 && p.price.length > 0);
+
+    if (!cleanSubId || !cleanBiz || !cleanTown || !cleanOfferings || !cleanContact || !hasCompleteProduct) {
+      res.status(400).json({
+        error: 'Please fill in all required listing fields before submitting your update.',
+      });
+      return;
+    }
+
+    const state = readStore();
+    const nowIso = new Date().toISOString();
+    let matched = false;
+    let isPendingUpdateMode = false;
+
+    state.familyBusinesses = state.familyBusinesses.map((biz) => {
+      if ((biz.submissionId || '').trim().toUpperCase() !== cleanSubId) {
+        return biz;
+      }
+      matched = true;
+      const currentBucket = normalizeCheckStatusBucket(biz.verificationStatus, biz.verified);
+      if (currentBucket === 'verified') {
+        isPendingUpdateMode = true;
+        return {
+          ...biz,
+          verificationStatus: 'verified',
+          verified: true,
+          hasPendingUpdate: true,
+          pendingUpdate: {
+            businessName: cleanBiz,
+            arabicName: (arabicName ?? '').trim() || undefined,
+            familyOwner: cleanOwner,
+            town: cleanTown,
+            category: cleanCategory,
+            offerings: cleanOfferings,
+            products: cleanProducts.length > 0 ? cleanProducts : undefined,
+            ...(cleanPhotos && cleanPhotos.length > 0 ? { photos: cleanPhotos } : {}),
+            contact: cleanContact,
+            ...(cleanChannels ? { contactChannels: cleanChannels } : {}),
+            submittedAt: nowIso,
+            language: language === 'ar' ? 'ar' : 'en',
+          },
+        };
+      }
+
+      return {
+        ...biz,
+        businessName: cleanBiz,
+        arabicName: (arabicName ?? '').trim() || undefined,
+        familyOwner: cleanOwner,
+        town: cleanTown,
+        category: cleanCategory,
+        offerings: cleanOfferings,
+        products: cleanProducts.length > 0 ? cleanProducts : undefined,
+        ...(cleanPhotos && cleanPhotos.length > 0 ? { photos: cleanPhotos } : {}),
+        contact: cleanContact,
+        contactChannels: cleanChannels,
+        verificationStatus: 'pending',
+        verified: false,
+        hasPendingUpdate: false,
+        pendingUpdate: undefined,
+        declineNote: undefined,
+      };
+    });
+
+    if (matched) {
+      writeStore(state);
+    }
+
+    res.json({
+      ok: true,
+      matched,
+      hasPendingUpdate: isPendingUpdateMode,
+      submissionId: cleanSubId,
+      businessName: cleanBiz,
+      dashboard: state,
+    });
+  });
+
+  app.post('/api/businesses/:id/resolve-update', (req, res) => {
+    const { id } = req.params;
+    const rawAction = req.body?.action ?? req.body?.decision;
+    const action = rawAction === 'decline' ? 'decline' : 'approve';
+    const declineNote =
+      typeof req.body?.declineNote === 'string'
+        ? req.body.declineNote.trim().slice(0, 280)
+        : '';
+    const state = readStore();
+    const nowIso = new Date().toISOString();
+    let found = false;
+
+    state.familyBusinesses = state.familyBusinesses.map((biz) => {
+      if (biz.id !== id) return biz;
+      found = true;
+      if (action === 'approve' && biz.pendingUpdate) {
+        const upd = biz.pendingUpdate;
+        return {
+          ...biz,
+          businessName: upd.businessName,
+          arabicName: upd.arabicName || undefined,
+          familyOwner: upd.familyOwner,
+          town: upd.town,
+          category: upd.category,
+          offerings: upd.offerings,
+          products: Array.isArray(upd.products) ? upd.products : biz.products,
+          photos: Array.isArray(upd.photos) ? upd.photos : biz.photos,
+          contact: upd.contact,
+          contactChannels: upd.contactChannels ?? biz.contactChannels,
+          businessNameEn: undefined,
+          familyOwnerAr: undefined,
+          familyOwnerEn: undefined,
+          offeringsAr: undefined,
+          offeringsEn: undefined,
+          verificationStatus: 'verified',
+          verified: true,
+          hasPendingUpdate: false,
+          pendingUpdate: undefined,
+          declineNote: undefined,
+          moderatedAt: nowIso,
+        };
+      }
+      return {
+        ...biz,
+        hasPendingUpdate: false,
+        pendingUpdate: undefined,
+        ...(declineNote ? { declineNote } : {}),
+        moderatedAt: nowIso,
+      };
+    });
+
+    if (!found) {
+      res.status(404).json({ error: 'Family business not found.' });
       return;
     }
 

@@ -26,6 +26,8 @@ import { preloadCraftAudioVersions } from './data/craftAudio';
 import { UI_COPY, type Lang } from './i18n/translations';
 import type {
   BusinessCategory,
+  BusinessContactChannels,
+  BusinessProduct,
   CertificateRecipient,
   CraftCursorId,
   CraftId,
@@ -36,6 +38,13 @@ import type {
   PrivacyConsentMetadata,
   ScanLog,
 } from './types';
+import { sanitizeContactChannels } from './utils/bilingualText';
+import {
+  formatProductsSummary,
+  resolveProductDraftsWithImages,
+  sanitizeBusinessProducts,
+  type ProductRowDraft,
+} from './utils/businessMedia';
 import { playButtonClick, playConfirmationPop, playLoomTap } from './utils/soundEffects';
 import { setOasisBreezeActive } from './utils/soundEffects';
 import {
@@ -62,6 +71,7 @@ import {
   getCraftCursorOption,
 } from './utils/craftCursors';
 import {
+  deleteMakerBySubmissionIdFromFirestore,
   fetchActiveYouthStatsFromServer,
   fetchCertificatesFromServer,
   fetchDashboardCountersFromServer,
@@ -77,6 +87,7 @@ import {
   recordCraftCardViewInFirestore,
   recordTraditionalCraftScanInFirestore,
   recordVerifiedMakerInFirestore,
+  submitMakerUpdateInFirestore,
   subscribeToActiveYouthStats,
   subscribeToCertificates,
   subscribeToDashboardCounters,
@@ -1228,9 +1239,13 @@ export default function App() {
       town: string;
       category: BusinessCategory;
       offerings: string;
+      products?: BusinessProduct[];
+      productDrafts?: ProductRowDraft[];
+      editingSubmissionId?: string;
       contact: string;
+      contactChannels?: BusinessContactChannels;
     } & PrivacyConsentMetadata
-  ): Promise<{ submissionId: string; businessName: string }> => {
+  ): Promise<{ submissionId: string; businessName: string; hasPendingUpdate?: boolean }> => {
     if (isNetworkOffline()) {
       throw new Error(
         lang === 'ar'
@@ -1239,17 +1254,127 @@ export default function App() {
       );
     }
 
-    const submissionId = generateBusinessSubmissionId();
+    const editingSubId = payload.editingSubmissionId?.trim().toUpperCase() || '';
+    const submissionId = editingSubId || generateBusinessSubmissionId();
+
+    const resolvedProducts =
+      Array.isArray(payload.productDrafts) && payload.productDrafts.length > 0
+        ? await resolveProductDraftsWithImages(payload.productDrafts, submissionId)
+        : sanitizeBusinessProducts(payload.products);
+
+    const productsSummary = formatProductsSummary(resolvedProducts);
+    const cleanOfferings =
+      payload.offerings.trim() ||
+      productsSummary ||
+      payload.businessName.trim();
+    const cleanChannels = sanitizeContactChannels(payload.contactChannels);
+
+    const remoteProductPhotoUrls = resolvedProducts
+      .map((p) => p.image)
+      .filter((u): u is string => Boolean(u && (u.startsWith('http://') || u.startsWith('https://'))));
+
+    if (editingSubId) {
+      const [fsUpdateRes, serverResp] = await Promise.all([
+        submitMakerUpdateInFirestore({
+          submissionId: editingSubId,
+          businessName: payload.businessName,
+          arabicName: payload.arabicName,
+          familyOwner: payload.familyOwner,
+          town: payload.town,
+          category: payload.category,
+          offerings: cleanOfferings,
+          products: resolvedProducts,
+          contact: payload.contact,
+          contactChannels: cleanChannels,
+          language: payload.language,
+        }),
+        fetch('/api/businesses/update', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            submissionId: editingSubId,
+            businessName: payload.businessName,
+            arabicName: payload.arabicName,
+            familyOwner: payload.familyOwner,
+            town: payload.town,
+            category: payload.category,
+            offerings: cleanOfferings,
+            products: resolvedProducts,
+            contact: payload.contact,
+            contactChannels: cleanChannels,
+            language: payload.language,
+          }),
+        }),
+      ]);
+
+      const updateData = (await serverResp.json().catch(() => ({}))) as {
+        error?: string;
+        hasPendingUpdate?: boolean;
+        dashboard?: DashboardState;
+      };
+      if (!serverResp.ok) {
+        throw new Error(updateData.error || 'Could not submit business update for review.');
+      }
+
+      const hasPendingUpdate =
+        fsUpdateRes.mode === 'pending_update' || Boolean(updateData.hasPendingUpdate);
+
+      await postToGoogleSheetWebhook({
+        type: 'maker',
+        submissionId: editingSubId,
+        isUpdate: true,
+        updateStatus: hasPendingUpdate ? 'Live · Update Under Review' : 'Pending Verification',
+        businessName: payload.businessName,
+        arabicName: payload.arabicName || '',
+        makerName: payload.familyOwner,
+        contact: payload.contact,
+        location: payload.town,
+        craft: payload.category,
+        offerings: cleanOfferings,
+        productsSummary: productsSummary || undefined,
+        products: resolvedProducts.length > 0 ? resolvedProducts : undefined,
+        photoUrls: remoteProductPhotoUrls.join(', ') || undefined,
+        photoCount: resolvedProducts.filter((p) => Boolean(p.image)).length,
+        privacyConsent: payload.privacyConsent,
+        privacyPolicyVersion: payload.privacyPolicyVersion,
+        consentTimestamp: payload.consentTimestamp,
+        language: payload.language,
+      });
+
+      const nextCached = saveCachedBusinessSubmission({
+        submissionId: editingSubId,
+        businessName: payload.businessName.trim(),
+        arabicName: payload.arabicName?.trim() || undefined,
+        submittedAt: new Date().toISOString(),
+      });
+      setCachedBusinessSubmissions(nextCached);
+      setLastSubmittedBusinessId(editingSubId);
+      playConfirmationPop(isMuted);
+      if (updateData.dashboard) {
+        setDashboard((prev) => applyServerStatePreservingLocal(updateData.dashboard!, prev));
+      }
+
+      return {
+        submissionId: editingSubId,
+        businessName: payload.businessName,
+        hasPendingUpdate,
+      };
+    }
 
     const webhookPromise = postToGoogleSheetWebhook({
       type: 'maker',
+      submissionId,
       businessName: payload.businessName,
       arabicName: payload.arabicName || '',
       makerName: payload.familyOwner,
       contact: payload.contact,
       location: payload.town,
       craft: payload.category,
-      offerings: payload.offerings,
+      offerings: cleanOfferings,
+      productsSummary: productsSummary || undefined,
+      products: resolvedProducts.length > 0 ? resolvedProducts : undefined,
+      photoUrls: remoteProductPhotoUrls.join(', ') || undefined,
+      photoCount: resolvedProducts.filter((p) => Boolean(p.image)).length,
       privacyConsent: payload.privacyConsent,
       privacyPolicyVersion: payload.privacyPolicyVersion,
       consentTimestamp: payload.consentTimestamp,
@@ -1257,8 +1382,20 @@ export default function App() {
     });
 
     void recordVerifiedMakerInFirestore({
-      ...payload,
+      businessName: payload.businessName,
+      arabicName: payload.arabicName,
+      familyOwner: payload.familyOwner,
+      town: payload.town,
+      category: payload.category,
+      offerings: cleanOfferings,
+      products: resolvedProducts,
+      contact: payload.contact,
+      contactChannels: cleanChannels,
       submissionId,
+      privacyConsent: payload.privacyConsent,
+      privacyPolicyVersion: payload.privacyPolicyVersion,
+      consentTimestamp: payload.consentTimestamp,
+      language: payload.language,
     });
 
     const [res] = await Promise.all([
@@ -1266,7 +1403,19 @@ export default function App() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          ...payload,
+          businessName: payload.businessName,
+          arabicName: payload.arabicName,
+          familyOwner: payload.familyOwner,
+          town: payload.town,
+          category: payload.category,
+          offerings: cleanOfferings,
+          products: resolvedProducts,
+          contact: payload.contact,
+          contactChannels: cleanChannels,
+          privacyConsent: payload.privacyConsent,
+          privacyPolicyVersion: payload.privacyPolicyVersion,
+          consentTimestamp: payload.consentTimestamp,
+          language: payload.language,
           submissionId,
         }),
       }),
@@ -1313,6 +1462,153 @@ export default function App() {
   const handleRemoveCachedBusinessSubmission = (submissionId: string) => {
     const nextCached = removeCachedBusinessSubmission(submissionId);
     setCachedBusinessSubmissions(nextCached);
+  };
+
+  const handleDeleteOwnBusiness = async (
+    submissionId: string,
+    fallbackInfo?: { businessName?: string; contact?: string }
+  ): Promise<void> => {
+    const cleanSubId = submissionId.trim().toUpperCase();
+    if (!cleanSubId) return;
+
+    if (isNetworkOffline()) {
+      throw new Error(
+        lang === 'ar'
+          ? 'أنت غير متصل بالإنترنت حاليًا. يرجى الاتصال بالإنترنت لحذف مشروعك نهائيًا.'
+          : 'You are currently offline. Please reconnect to permanently delete your business.'
+      );
+    }
+
+    const matchingIds = new Set<string>();
+    const businessKeySet = new Set<string>();
+
+    for (const biz of [
+      ...firestoreVerifiedMakers,
+      ...sheetVerifiedMakers,
+      ...dashboard.familyBusinesses,
+    ]) {
+      if ((biz.submissionId || '').trim().toUpperCase() === cleanSubId) {
+        matchingIds.add(biz.id);
+        const key = `${biz.businessName.trim().toLowerCase()}|${biz.contact.trim().toLowerCase()}`;
+        if (key !== '|') businessKeySet.add(key);
+      }
+    }
+
+    if (fallbackInfo?.businessName && fallbackInfo?.contact) {
+      const fbKey = `${fallbackInfo.businessName.trim().toLowerCase()}|${fallbackInfo.contact.trim().toLowerCase()}`;
+      if (fbKey !== '|') businessKeySet.add(fbKey);
+    }
+
+    const fsResult = await deleteMakerBySubmissionIdFromFirestore(cleanSubId);
+    if (!fsResult.ok) {
+      throw new Error(
+        lang === 'ar'
+          ? 'تعذر حذف المشروع من قاعدة البيانات حاليًا. يرجى المحاولة مرة أخرى.'
+          : 'Unable to delete your business from the database right now. Please try again.'
+      );
+    }
+
+    for (const key of fsResult.businessKeys) {
+      if (key && key !== '|') businessKeySet.add(key);
+    }
+    const collectedKeys = Array.from(businessKeySet);
+
+    try {
+      const resp = await fetch('/api/businesses/remove', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          submissionId: cleanSubId,
+          ...(collectedKeys[0] ? { businessKey: collectedKeys[0] } : {}),
+        }),
+      });
+      if (resp.ok) {
+        const data = (await resp.json().catch(() => null)) as {
+          dashboard?: DashboardState;
+        } | null;
+        if (data?.dashboard) {
+          setDashboard((prev) => applyServerStatePreservingLocal(data.dashboard!, prev));
+        }
+      }
+      for (const extraKey of collectedKeys.slice(1)) {
+        await fetch('/api/businesses/remove', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ submissionId: cleanSubId, businessKey: extraKey }),
+        }).catch(() => {});
+      }
+    } catch {
+      // Non-blocking: Firestore record and linked images are already permanently removed
+    }
+
+    setFirestoreVerifiedMakers((prev) =>
+      prev.filter(
+        (m) =>
+          (m.submissionId || '').trim().toUpperCase() !== cleanSubId &&
+          !matchingIds.has(m.id)
+      )
+    );
+
+    setSheetVerifiedMakers((prev) =>
+      prev.filter((b) => {
+        if ((b.submissionId || '').trim().toUpperCase() === cleanSubId) return false;
+        const bKey = `${b.businessName.trim().toLowerCase()}|${b.contact.trim().toLowerCase()}`;
+        return !businessKeySet.has(bKey);
+      })
+    );
+
+    if (collectedKeys.length > 0) {
+      setLocalDeletedBusinessKeys((prev) => {
+        const next = Array.from(new Set([...collectedKeys, ...prev])).slice(0, 200);
+        try {
+          localStorage.setItem('ramsa_deleted_business_keys', JSON.stringify(next));
+        } catch {
+          // Ignore storage error
+        }
+        return next;
+      });
+    }
+
+    setDashboard((prev) => {
+      const nextBusinesses = prev.familyBusinesses.filter((b) => {
+        if ((b.submissionId || '').trim().toUpperCase() === cleanSubId) return false;
+        if (matchingIds.has(b.id)) return false;
+        const bKey = `${b.businessName.trim().toLowerCase()}|${b.contact.trim().toLowerCase()}`;
+        return !businessKeySet.has(bKey);
+      });
+      const existingSaved = prev.savedBusinessIds || [];
+      const nextSavedBusinessIds = existingSaved.filter((id) => !matchingIds.has(id));
+      if (nextSavedBusinessIds.length !== existingSaved.length) {
+        const existingLocal = initialLocalProgress.current;
+        persistLocalProgressUpdate({
+          earnedBadgeIds: existingLocal?.earnedBadgeIds ?? prev.earnedBadgeIds,
+          savedCraftIds: existingLocal?.savedCraftIds ?? prev.savedCraftIds,
+          savedRouteIds: existingLocal?.savedRouteIds ?? prev.savedRouteIds,
+          savedBusinessIds: nextSavedBusinessIds,
+          exploredCraftIds: existingLocal?.exploredCraftIds ?? exploredCraftIds,
+        });
+      }
+      const nextDismissed = Array.from(
+        new Set([
+          ...collectedKeys,
+          ...(Array.isArray(prev.dismissedBusinessKeys) ? prev.dismissedBusinessKeys : []),
+        ])
+      ).slice(0, 200);
+
+      return {
+        ...prev,
+        familyBusinesses: nextBusinesses,
+        savedBusinessIds: nextSavedBusinessIds,
+        dismissedBusinessKeys: nextDismissed,
+      };
+    });
+
+    const nextCached = removeCachedBusinessSubmission(cleanSubId);
+    setCachedBusinessSubmissions(nextCached);
+    setLastSubmittedBusinessId((prev) =>
+      prev && prev.trim().toUpperCase() === cleanSubId ? undefined : prev
+    );
+    playConfirmationPop(isMuted);
   };
 
   const handleMakerProfileView = (business: FamilyBusiness) => {
@@ -1430,6 +1726,7 @@ export default function App() {
 
   const mergedFamilyBusinesses = (() => {
     const seen = new Set<string>();
+    const seenSubIds = new Set<string>();
     const dismissedSet = new Set(effectiveDismissedBusinessKeys);
     const combined: FamilyBusiness[] = [];
 
@@ -1441,7 +1738,10 @@ export default function App() {
       if (LEGACY_FAKE_BUSINESS_IDS.has(biz.id)) continue;
       const key = `${biz.businessName.trim().toLowerCase()}|${biz.contact.trim().toLowerCase()}`;
       if (dismissedSet.has(key)) continue;
+      const subId = biz.submissionId?.trim().toUpperCase();
+      if (subId && seenSubIds.has(subId)) continue;
       if (seen.has(key)) continue;
+      if (subId) seenSubIds.add(subId);
       seen.add(key);
       combined.push(biz);
     }
@@ -1834,7 +2134,7 @@ export default function App() {
                 className={`relative rounded-2xl backdrop-blur-xs border overflow-hidden transition-colors duration-200 ${
                   isNightMode
                     ? 'bg-[#15120f]/90 border-[#26211c]'
-                    : 'bg-[#FFFFFF]/88 border-[#E6E2DC]'
+                    : 'bg-[#FDFBF7]/94 border-[#E6E2DC]'
                 }`}
               >
                 <div className="relative">
@@ -2248,6 +2548,7 @@ export default function App() {
             lastSubmittedBusinessId={lastSubmittedBusinessId}
             cachedBusinessSubmissions={cachedBusinessSubmissions}
             onRemoveCachedBusinessSubmission={handleRemoveCachedBusinessSubmission}
+            onDeleteBusiness={handleDeleteOwnBusiness}
             openFamilyFormSignal={familyFormOpenSignal}
             highlightFamilySection={highlightFamilySection}
             onCreateBusiness={handleCreateBusiness}

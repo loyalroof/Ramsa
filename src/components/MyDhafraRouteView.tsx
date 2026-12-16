@@ -5,7 +5,9 @@ import {
   BookmarkCheck,
   Check,
   ExternalLink,
+  Globe,
   MapPin,
+  MessageCircle,
   Navigation,
   PhoneCall,
   Plus,
@@ -20,6 +22,13 @@ import {
 } from '../data/heritageData';
 import { UI_COPY, type Lang } from '../i18n/translations';
 import type { CraftId, FamilyBusiness } from '../types';
+import {
+  extractWebsiteUrl,
+  extractWhatsappDigits,
+  normalizeWebsiteUrl,
+  parseContactChannelsFromLegacyContact,
+  translateOrTransliterateText,
+} from '../utils/bilingualText';
 import { renderTextWithLtrPhones } from '../utils/formatPhoneBidi';
 import { AlSilaSouqArtwork, DatePalmAccent, SaduTrimDivider } from './SaduTrimDivider';
 
@@ -502,15 +511,50 @@ export const MyDhafraRouteView: React.FC<MyDhafraRouteViewProps> = ({
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {savedBusinesses.map((biz) => {
               const displayName =
-                lang === 'ar' ? biz.arabicName || biz.businessName : biz.businessNameEn || biz.businessName;
-              const displayOwner =
+                lang === 'ar'
+                  ? biz.arabicName?.trim() ||
+                    translateOrTransliterateText(biz.businessNameEn || biz.businessName, 'ar')
+                  : biz.businessNameEn?.trim() ||
+                    translateOrTransliterateText(biz.businessName || biz.arabicName || '', 'en');
+              const rawOwner =
                 lang === 'ar' ? biz.familyOwnerAr || biz.familyOwner : biz.familyOwnerEn || biz.familyOwner;
+              const displayOwner = rawOwner.trim()
+                ? lang === 'ar'
+                  ? biz.familyOwnerAr?.trim() || translateOrTransliterateText(rawOwner, 'ar')
+                  : biz.familyOwnerEn?.trim() || translateOrTransliterateText(rawOwner, 'en')
+                : '';
               const displayOfferings =
-                lang === 'ar' ? biz.offeringsAr || biz.offerings : biz.offeringsEn || biz.offerings;
+                lang === 'ar'
+                  ? biz.offeringsAr?.trim() ||
+                    translateOrTransliterateText(biz.offeringsEn || biz.offerings, 'ar')
+                  : biz.offeringsEn?.trim() ||
+                    translateOrTransliterateText(biz.offerings || biz.offeringsAr || '', 'en');
               const displayTown =
                 lang === 'ar' ? AL_DHAFRA_TOWN_AR[biz.town] || biz.town : biz.town;
               const displayCategory =
                 lang === 'ar' ? BUSINESS_CATEGORY_AR[biz.category] || biz.category : biz.category;
+
+              const hasExplicitChannels = Boolean(
+                biz.contactChannels &&
+                  (biz.contactChannels.phone ||
+                    biz.contactChannels.whatsapp ||
+                    biz.contactChannels.website)
+              );
+              const parsedLegacy = hasExplicitChannels
+                ? null
+                : parseContactChannelsFromLegacyContact(biz.contact);
+              const phoneDisplay = hasExplicitChannels
+                ? biz.contactChannels?.phone?.trim() || ''
+                : parsedLegacy?.phone ||
+                  (!parsedLegacy?.whatsapp && !parsedLegacy?.website ? biz.contact : '');
+              const whatsappRaw = hasExplicitChannels
+                ? biz.contactChannels?.whatsapp?.trim() || ''
+                : parsedLegacy?.whatsapp || '';
+              const whatsappDigits = extractWhatsappDigits(whatsappRaw);
+              const websiteRaw = hasExplicitChannels
+                ? biz.contactChannels?.website?.trim() || ''
+                : parsedLegacy?.website || extractWebsiteUrl(biz.contact) || '';
+              const websiteUrl = normalizeWebsiteUrl(websiteRaw);
 
               return (
                 <article
@@ -529,13 +573,24 @@ export const MyDhafraRouteView: React.FC<MyDhafraRouteViewProps> = ({
                       </span>
                     </div>
 
-                    <h3 className="font-editorial text-xl font-bold text-[#7A1C24] dark:text-[#E2858D]">
+                    <h3
+                      dir="auto"
+                      className="font-editorial text-xl font-bold text-[#7A1C24] dark:text-[#E2858D] leading-relaxed"
+                    >
                       {displayName}
                     </h3>
-                    <p className="text-xs font-semibold text-[#1C1917] dark:text-[#EDEAE4]">
-                      {displayOwner}
-                    </p>
-                    <p className="text-sm text-[#57534E] dark:text-[#9BA8B5] leading-relaxed">
+                    {displayOwner && (
+                      <p
+                        dir="auto"
+                        className="text-xs font-semibold text-[#1C1917] dark:text-[#EDEAE4] leading-relaxed"
+                      >
+                        {displayOwner}
+                      </p>
+                    )}
+                    <p
+                      dir="auto"
+                      className="text-sm text-[#57534E] dark:text-[#9BA8B5] leading-relaxed"
+                    >
                       {displayOfferings}
                     </p>
                     <p className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#1E4632] dark:text-[#7CD4A6]">
@@ -547,27 +602,58 @@ export const MyDhafraRouteView: React.FC<MyDhafraRouteViewProps> = ({
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[#E6E2DC] dark:border-[#24313F]">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onPlayClick();
-                        setCopiedBizId(biz.id);
-                        navigator.clipboard?.writeText(biz.contact).catch(() => {});
-                        window.setTimeout(() => {
-                          setCopiedBizId((curr) => (curr === biz.id ? null : curr));
-                        }, 2200);
-                      }}
-                      className="ramsa-btn-tactile min-h-[40px] px-3 py-1.5 rounded-xl bg-[#FAF9F6] dark:bg-[#0B1117] border border-[#E6E2DC] dark:border-[#24313F] text-xs font-semibold text-[#1C1917] dark:text-[#EDEAE4] inline-flex items-center gap-1.5 hover:border-[#9C6631] cursor-pointer"
-                    >
-                      <PhoneCall className="w-3.5 h-3.5 text-[#9C6631] dark:text-[#D4A36A] shrink-0" />
-                      <span>{renderTextWithLtrPhones(biz.contact)}</span>
-                      {copiedBizId === biz.id && (
-                        <span className="inline-flex items-center gap-0.5 text-[11px] text-[#1E4632] dark:text-[#7CD4A6]">
-                          <Check className="w-3 h-3 shrink-0" />
-                          {lang === 'ar' ? 'تم النسخ' : 'Copied!'}
-                        </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {phoneDisplay && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onPlayClick();
+                            setCopiedBizId(biz.id);
+                            navigator.clipboard?.writeText(phoneDisplay).catch(() => {});
+                            window.setTimeout(() => {
+                              setCopiedBizId((curr) => (curr === biz.id ? null : curr));
+                            }, 2200);
+                          }}
+                          className="ramsa-btn-tactile min-h-[40px] px-3 py-1.5 rounded-xl bg-[#FAF9F6] dark:bg-[#0B1117] border border-[#E6E2DC] dark:border-[#24313F] text-xs font-semibold text-[#1C1917] dark:text-[#EDEAE4] inline-flex items-center gap-1.5 hover:border-[#9C6631] cursor-pointer"
+                        >
+                          <PhoneCall className="w-3.5 h-3.5 text-[#9C6631] dark:text-[#D4A36A] shrink-0" />
+                          <span>{renderTextWithLtrPhones(phoneDisplay)}</span>
+                          {copiedBizId === biz.id && (
+                            <span className="inline-flex items-center gap-0.5 text-[11px] text-[#1E4632] dark:text-[#7CD4A6]">
+                              <Check className="w-3 h-3 shrink-0" />
+                              {lang === 'ar' ? 'تم النسخ' : 'Copied!'}
+                            </span>
+                          )}
+                        </button>
                       )}
-                    </button>
+
+                      {whatsappDigits && (
+                        <a
+                          href={`https://wa.me/${whatsappDigits}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={onPlayClick}
+                          className="ramsa-btn-tactile min-h-[40px] px-3 py-1.5 rounded-xl bg-[#1E4632] dark:bg-[#266346] text-white text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-95"
+                        >
+                          <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                          <span>{lang === 'ar' ? 'واتساب' : 'WhatsApp'}</span>
+                        </a>
+                      )}
+
+                      {websiteUrl && (
+                        <a
+                          href={websiteUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={onPlayClick}
+                          className="ramsa-btn-tactile min-h-[40px] px-3 py-1.5 rounded-xl bg-[#FAF9F6] dark:bg-[#0B1117] border border-[#E6E2DC] dark:border-[#24313F] text-xs font-semibold text-[#1C1917] dark:text-[#EDEAE4] inline-flex items-center gap-1.5 hover:border-[#9C6631]"
+                        >
+                          <Globe className="w-3.5 h-3.5 text-[#9C6631] dark:text-[#D4A36A] shrink-0" />
+                          <span>{lang === 'ar' ? 'الموقع' : 'Website'}</span>
+                          <ExternalLink className="w-3 h-3 shrink-0 opacity-70" />
+                        </a>
+                      )}
+                    </div>
 
                     {onToggleSaveBusiness && (
                       <button

@@ -3,6 +3,7 @@ import {
   addDoc,
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocFromServer,
@@ -22,8 +23,11 @@ import {
   type Firestore,
   type Timestamp,
 } from 'firebase/firestore';
+import { deleteBusinessStorageImages } from './businessMedia';
 import type {
   BusinessCategory,
+  BusinessContactChannels,
+  BusinessProduct,
   BusinessStatusLookupResult,
   BusinessVerificationStatus,
   CertificateRecipient,
@@ -35,6 +39,7 @@ import type {
   MemoryCraftTag,
   MilestoneTier,
   MilestoneUnlockCounts,
+  PendingBusinessUpdate,
   ScanLog,
   VisitorSignup,
   YouthAmbassador,
@@ -49,6 +54,7 @@ import type {
   YouthSubmissionStatus,
   YouthSubmissionType,
 } from '../types';
+import { sanitizeContactChannels } from './bilingualText';
 import {
   doesBusinessMatchLookupQuery,
   generateBusinessSubmissionId,
@@ -273,6 +279,141 @@ function parseScanDoc(id: string, raw: Record<string, unknown>): ScanLog | null 
   };
 }
 
+function parseFirestoreProducts(rawProducts: unknown): BusinessProduct[] | undefined {
+  if (!Array.isArray(rawProducts)) return undefined;
+  const parsed: BusinessProduct[] = [];
+  for (const item of rawProducts) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as {
+      name?: unknown;
+      nameEn?: unknown;
+      nameAr?: unknown;
+      price?: unknown;
+      image?: unknown;
+    };
+    const name = typeof rec.name === 'string' ? rec.name.trim() : '';
+    const nameEn =
+      typeof rec.nameEn === 'string' && rec.nameEn.trim() ? rec.nameEn.trim() : undefined;
+    const nameAr =
+      typeof rec.nameAr === 'string' && rec.nameAr.trim() ? rec.nameAr.trim() : undefined;
+    const price = typeof rec.price === 'string' ? rec.price.trim() : '';
+    const rawImg = typeof rec.image === 'string' ? rec.image.trim() : '';
+    const image =
+      rawImg.startsWith('https://') ||
+      rawImg.startsWith('http://') ||
+      rawImg.startsWith('data:image/')
+        ? rawImg
+        : undefined;
+    if (name) {
+      parsed.push({
+        name,
+        ...(nameEn ? { nameEn } : {}),
+        ...(nameAr ? { nameAr } : {}),
+        price,
+        ...(image ? { image } : {}),
+      });
+    }
+  }
+  return parsed.length > 0 ? parsed : undefined;
+}
+
+function parsePendingBusinessUpdate(
+  rawPending: unknown,
+  fallbackDoc?: Record<string, unknown>
+): PendingBusinessUpdate | undefined {
+  if (!rawPending || typeof rawPending !== 'object') return undefined;
+  const rec = rawPending as Record<string, unknown>;
+
+  const pickString = (...candidates: unknown[]): string => {
+    for (const c of candidates) {
+      if (typeof c === 'string' && c.trim().length > 0) return c.trim();
+    }
+    return '';
+  };
+
+  const businessName = pickString(rec.businessName, fallbackDoc?.businessName);
+  const contact = pickString(rec.contact, fallbackDoc?.contact);
+  if (!businessName || !contact) return undefined;
+
+  const rawCategory = pickString(rec.category, rec.specialty, fallbackDoc?.category);
+  const category: BusinessCategory = VALID_MAKERS_CATEGORIES.includes(
+    rawCategory as BusinessCategory
+  )
+    ? (rawCategory as BusinessCategory)
+    : 'Al-Sadu & Textiles';
+
+  const hasExplicitProducts = Array.isArray(rec.products);
+  const products = hasExplicitProducts
+    ? parseFirestoreProducts(rec.products)
+    : parseFirestoreProducts(fallbackDoc?.products);
+
+  const hasExplicitPhotos = Array.isArray(rec.photos) || Array.isArray(rec.images);
+  const photos = hasExplicitPhotos
+    ? parseFirestorePhotos(rec.photos, rec.images)
+    : parseFirestorePhotos(fallbackDoc?.photos, fallbackDoc?.images);
+
+  const contactChannels =
+    rec.contactChannels !== undefined
+      ? sanitizeContactChannels(rec.contactChannels)
+      : sanitizeContactChannels(fallbackDoc?.contactChannels);
+
+  const arabicNameStr =
+    typeof rec.arabicName === 'string'
+      ? rec.arabicName.trim()
+      : typeof fallbackDoc?.arabicName === 'string'
+        ? fallbackDoc.arabicName.trim()
+        : '';
+
+  const familyOwner =
+    typeof rec.familyOwner === 'string'
+      ? rec.familyOwner.trim()
+      : typeof rec.makerName === 'string'
+        ? rec.makerName.trim()
+        : typeof fallbackDoc?.familyOwner === 'string'
+          ? fallbackDoc.familyOwner.trim()
+          : '';
+  const town = pickString(rec.town, rec.location, fallbackDoc?.town) || 'Al Dhafra';
+  const offerings =
+    pickString(rec.offerings, rec.description, fallbackDoc?.offerings) || businessName;
+
+  return {
+    businessName,
+    arabicName: arabicNameStr || undefined,
+    familyOwner,
+    town,
+    category,
+    offerings,
+    ...(products ? { products } : {}),
+    ...(photos ? { photos } : {}),
+    contact,
+    ...(contactChannels ? { contactChannels } : {}),
+    submittedAt:
+      typeof rec.submittedAt === 'string' && rec.submittedAt.trim()
+        ? rec.submittedAt.trim()
+        : new Date().toISOString(),
+    language: rec.language === 'ar' ? 'ar' : 'en',
+  };
+}
+
+function parseFirestorePhotos(rawPhotos: unknown, rawImages?: unknown): string[] | undefined {
+  const source = Array.isArray(rawPhotos)
+    ? rawPhotos
+    : Array.isArray(rawImages)
+      ? rawImages
+      : null;
+  if (!source) return undefined;
+  const parsed = source
+    .filter((item): item is string => typeof item === 'string')
+    .map((item) => item.trim())
+    .filter(
+      (item) =>
+        item.startsWith('https://') ||
+        item.startsWith('http://') ||
+        item.startsWith('data:image/')
+    );
+  return parsed.length > 0 ? parsed : undefined;
+}
+
 function parseVerifiedMakerDoc(id: string, raw: Record<string, unknown>): FamilyBusiness | null {
   if (
     raw.deleted === true ||
@@ -282,7 +423,11 @@ function parseVerifiedMakerDoc(id: string, raw: Record<string, unknown>): Family
   ) {
     return null;
   }
-  const status = normalizeVerificationStatus(raw.verificationStatus, raw.verified, 'verified');
+  const status = normalizeVerificationStatus(
+    raw.verificationStatus ?? raw.status,
+    raw.verified,
+    'verified'
+  );
   if (status !== 'verified') return null;
 
   const businessName = typeof raw.businessName === 'string' ? raw.businessName.trim() : '';
@@ -293,6 +438,10 @@ function parseVerifiedMakerDoc(id: string, raw: Record<string, unknown>): Family
   const category: BusinessCategory = VALID_MAKERS_CATEGORIES.includes(rawCategory as BusinessCategory)
     ? (rawCategory as BusinessCategory)
     : 'Al-Sadu & Textiles';
+
+  const products = parseFirestoreProducts(raw.products);
+  const photos = parseFirestorePhotos(raw.photos, raw.images);
+  const contactChannels = sanitizeContactChannels(raw.contactChannels);
 
   return {
     id: `fs-maker-${id}`,
@@ -307,9 +456,9 @@ function parseVerifiedMakerDoc(id: string, raw: Record<string, unknown>): Family
         ? raw.businessNameEn.trim()
         : undefined,
     familyOwner:
-      typeof raw.familyOwner === 'string' && raw.familyOwner.trim()
+      typeof raw.familyOwner === 'string'
         ? raw.familyOwner.trim()
-        : 'Al Dhafra Family Producer',
+        : '',
     familyOwnerAr:
       typeof raw.familyOwnerAr === 'string' && raw.familyOwnerAr.trim()
         ? raw.familyOwnerAr.trim()
@@ -332,7 +481,10 @@ function parseVerifiedMakerDoc(id: string, raw: Record<string, unknown>): Family
       typeof raw.offeringsEn === 'string' && raw.offeringsEn.trim()
         ? raw.offeringsEn.trim()
         : undefined,
+    products,
+    photos,
     contact,
+    ...(contactChannels ? { contactChannels } : {}),
     verificationStatus: 'verified',
     verified: true,
     moderatedAt:
@@ -427,12 +579,19 @@ async function resolveApiKey(): Promise<string> {
   }
 }
 
-async function getFirestoreClient(): Promise<Firestore | null> {
-  if (isBrowserOffline()) return null;
-  if (firestoreInstance) return firestoreInstance;
-  if (initPromise) return initPromise;
+let firebaseAppInstance: FirebaseApp | null = null;
+let firebaseAppInitPromise: Promise<FirebaseApp | null> | null = null;
 
-  initPromise = (async () => {
+export async function getFirebaseAppClient(): Promise<FirebaseApp | null> {
+  if (isBrowserOffline()) return null;
+  if (firebaseAppInstance) return firebaseAppInstance;
+  if (getApps().length > 0) {
+    firebaseAppInstance = getApp();
+    return firebaseAppInstance;
+  }
+  if (firebaseAppInitPromise) return firebaseAppInitPromise;
+
+  firebaseAppInitPromise = (async () => {
     try {
       const apiKey = await resolveApiKey();
       if (!apiKey) {
@@ -446,6 +605,30 @@ async function getFirestoreClient(): Promise<Firestore | null> {
               ...firebaseConfig,
               apiKey,
             });
+      firebaseAppInstance = app;
+      return app;
+    } catch (err) {
+      console.warn('Firebase app initialization skipped:', err);
+      return null;
+    } finally {
+      firebaseAppInitPromise = null;
+    }
+  })();
+
+  return firebaseAppInitPromise;
+}
+
+async function getFirestoreClient(): Promise<Firestore | null> {
+  if (isBrowserOffline()) return null;
+  if (firestoreInstance) return firestoreInstance;
+  if (initPromise) return initPromise;
+
+  initPromise = (async () => {
+    try {
+      const app = await getFirebaseAppClient();
+      if (!app) {
+        return null;
+      }
 
       const db = getFirestore(app);
       firestoreInstance = db;
@@ -858,7 +1041,10 @@ export async function recordVerifiedMakerInFirestore(payload: {
   town: string;
   category: BusinessCategory;
   offerings: string;
+  products?: BusinessProduct[];
+  photos?: string[];
   contact: string;
+  contactChannels?: BusinessContactChannels;
   submissionId?: string;
   privacyConsent?: boolean;
   privacyPolicyVersion?: string;
@@ -869,6 +1055,10 @@ export async function recordVerifiedMakerInFirestore(payload: {
     typeof payload.submissionId === 'string' && payload.submissionId.trim()
       ? payload.submissionId.trim().toUpperCase()
       : generateBusinessSubmissionId();
+
+  const cleanProducts = parseFirestoreProducts(payload.products) || [];
+  const cleanPhotos = parseFirestorePhotos(payload.photos) || [];
+  const cleanChannels = sanitizeContactChannels(payload.contactChannels);
 
   try {
     const db = await getFirestoreClient();
@@ -881,7 +1071,10 @@ export async function recordVerifiedMakerInFirestore(payload: {
       town: payload.town.trim() || 'Al Dhafra',
       category: payload.category,
       offerings: payload.offerings.trim(),
+      products: cleanProducts,
+      photos: cleanPhotos,
       contact: payload.contact.trim(),
+      ...(cleanChannels ? { contactChannels: cleanChannels } : {}),
       verificationStatus: 'pending',
       verified: false,
       declineNote: '',
@@ -3315,12 +3508,22 @@ function parseAnyMakerDocForModerator(
     : 'Al-Sadu & Textiles';
 
   const verificationStatus = normalizeVerificationStatus(
-    raw.verificationStatus,
+    raw.verificationStatus ?? raw.status,
     raw.verified,
     'verified'
   );
   const verified =
     typeof raw.verified === 'boolean' ? raw.verified : verificationStatus === 'verified';
+
+  const products = parseFirestoreProducts(raw.products);
+  const photos = parseFirestorePhotos(raw.photos, raw.images);
+  const contactChannels = sanitizeContactChannels(raw.contactChannels);
+  const pendingUpdate = parsePendingBusinessUpdate(raw.pendingUpdate, raw);
+  const hasPendingUpdate = Boolean(
+    pendingUpdate &&
+      (raw.hasPendingUpdate === true ||
+        (raw.hasPendingUpdate !== false && raw.pendingUpdate != null))
+  );
 
   return {
     id: `fs-maker-${id}`,
@@ -3338,9 +3541,9 @@ function parseAnyMakerDocForModerator(
         ? raw.businessNameEn.trim()
         : undefined,
     familyOwner:
-      typeof raw.familyOwner === 'string' && raw.familyOwner.trim()
+      typeof raw.familyOwner === 'string'
         ? raw.familyOwner.trim()
-        : 'Al Dhafra Family Producer',
+        : '',
     familyOwnerAr:
       typeof raw.familyOwnerAr === 'string' && raw.familyOwnerAr.trim()
         ? raw.familyOwnerAr.trim()
@@ -3363,9 +3566,14 @@ function parseAnyMakerDocForModerator(
       typeof raw.offeringsEn === 'string' && raw.offeringsEn.trim()
         ? raw.offeringsEn.trim()
         : undefined,
+    products,
+    photos,
     contact,
+    ...(contactChannels ? { contactChannels } : {}),
     verificationStatus,
     verified,
+    hasPendingUpdate,
+    pendingUpdate,
     declineNote:
       typeof raw.declineNote === 'string' && raw.declineNote.trim()
         ? raw.declineNote.trim()
@@ -3483,6 +3691,7 @@ export async function setMakerVerificationStatusInFirestore(
       tx.set(
         makerRef,
         {
+          status: willBeVerified ? 'approved' : nextStatus,
           verificationStatus: nextStatus,
           verified: willBeVerified,
           declineNote: cleanNote,
@@ -3516,6 +3725,36 @@ export async function setMakerVerificationStatusInFirestore(
     console.warn('Unable to update maker verification status in Firestore:', err);
     return false;
   }
+}
+
+function collectMakerImageUrls(data: Record<string, unknown>): string[] {
+  const urls: string[] = [];
+  const pushFromArray = (arr: unknown) => {
+    if (!Array.isArray(arr)) return;
+    for (const item of arr) {
+      if (typeof item === 'string' && item.trim()) {
+        urls.push(item.trim());
+      } else if (item && typeof item === 'object') {
+        const img = (item as { image?: unknown }).image;
+        if (typeof img === 'string' && img.trim()) {
+          urls.push(img.trim());
+        }
+      }
+    }
+  };
+
+  pushFromArray(data.photos);
+  pushFromArray(data.images);
+  pushFromArray(data.products);
+
+  if (data.pendingUpdate && typeof data.pendingUpdate === 'object') {
+    const upd = data.pendingUpdate as Record<string, unknown>;
+    pushFromArray(upd.photos);
+    pushFromArray(upd.images);
+    pushFromArray(upd.products);
+  }
+
+  return Array.from(new Set(urls));
 }
 
 export interface DeleteMakerResult {
@@ -3584,8 +3823,15 @@ export async function deleteMakerFromFirestore(
 
     const wasVerified =
       data.verified !== false &&
-      normalizeVerificationStatus(data.verificationStatus, data.verified, 'verified') ===
+      normalizeVerificationStatus(data.verificationStatus ?? data.status, data.verified, 'verified') ===
         'verified';
+
+    const docSubId =
+      typeof data.submissionId === 'string' && data.submissionId.trim()
+        ? data.submissionId.trim().toUpperCase()
+        : undefined;
+    const imageUrls = collectMakerImageUrls(data);
+    await deleteBusinessStorageImages(docSubId, imageUrls).catch(() => {});
 
     try {
       await deleteDoc(makerRef);
@@ -3606,6 +3852,10 @@ export async function deleteMakerFromFirestore(
               contact: '',
               submissionId: '',
               offerings: '',
+              products: [],
+              photos: [],
+              hasPendingUpdate: false,
+              pendingUpdate: deleteField(),
               declineNote: '',
               deletedBy: 'moderator',
               deletedAtIso: new Date().toISOString(),
@@ -3664,6 +3914,442 @@ export async function deleteMakerFromFirestore(
   }
 }
 
+export interface DeleteMakerBySubmissionIdResult {
+  ok: boolean;
+  deletedDocsCount: number;
+  businessKeys: string[];
+  errorCode?: string;
+}
+
+export async function deleteMakerBySubmissionIdFromFirestore(
+  submissionId: string
+): Promise<DeleteMakerBySubmissionIdResult> {
+  const cleanSubId = submissionId.trim().toUpperCase();
+  if (!cleanSubId) {
+    return { ok: false, deletedDocsCount: 0, businessKeys: [], errorCode: 'invalid-id' };
+  }
+
+  try {
+    if (isBrowserOffline()) {
+      return { ok: false, deletedDocsCount: 0, businessKeys: [], errorCode: 'offline' };
+    }
+    const db = await getFirestoreClient();
+    if (!db) {
+      return { ok: true, deletedDocsCount: 0, businessKeys: [] };
+    }
+
+    let matchingDocs: DocumentSnapshot[] = [];
+    try {
+      const exactQuery = query(
+        collection(db, MAKERS_COLLECTION),
+        where('submissionId', '==', cleanSubId),
+        limit(10)
+      );
+      const exactSnap = await getDocsFromServer(exactQuery).catch(() => getDocs(exactQuery));
+      matchingDocs = exactSnap.docs;
+    } catch {
+      matchingDocs = [];
+    }
+
+    if (matchingDocs.length === 0) {
+      const scanQuery = query(collection(db, MAKERS_COLLECTION), limit(200));
+      const scanSnap = await getDocsFromServer(scanQuery).catch(() => getDocs(scanQuery));
+      matchingDocs = scanSnap.docs.filter((d) => {
+        const data = d.data() as Record<string, unknown>;
+        if (
+          data.deleted === true ||
+          data.isDeleted === true ||
+          data.verificationStatus === 'deleted'
+        ) {
+          return false;
+        }
+        const docSubId =
+          typeof data.submissionId === 'string' ? data.submissionId.trim().toUpperCase() : '';
+        return docSubId === cleanSubId;
+      });
+    }
+
+    if (matchingDocs.length === 0) {
+      return { ok: true, deletedDocsCount: 0, businessKeys: [] };
+    }
+
+    let deletedDocsCount = 0;
+    let verifiedDelta = 0;
+    const businessKeys: string[] = [];
+
+    for (const d of matchingDocs) {
+      const data = (d.data() || {}) as Record<string, unknown>;
+      if (
+        data.deleted === true ||
+        data.isDeleted === true ||
+        data.verificationStatus === 'deleted'
+      ) {
+        continue;
+      }
+
+      const bName = typeof data.businessName === 'string' ? data.businessName.trim().toLowerCase() : '';
+      const bContact = typeof data.contact === 'string' ? data.contact.trim().toLowerCase() : '';
+      if (bName && bContact) {
+        businessKeys.push(`${bName}|${bContact}`);
+      }
+
+      const wasVerified =
+        data.verified !== false &&
+        normalizeVerificationStatus(data.verificationStatus ?? data.status, data.verified, 'verified') ===
+          'verified';
+
+      const imageUrls = collectMakerImageUrls(data);
+      await deleteBusinessStorageImages(cleanSubId, imageUrls).catch(() => {});
+
+      try {
+        await deleteDoc(d.ref);
+        deletedDocsCount += 1;
+        if (wasVerified) verifiedDelta += 1;
+      } catch (delErr) {
+        const delCode = (delErr as { code?: string })?.code || '';
+        if (delCode === 'permission-denied' || delCode.toLowerCase().includes('permission')) {
+          try {
+            await setDoc(
+              d.ref,
+              {
+                deleted: true,
+                isDeleted: true,
+                verificationStatus: 'deleted',
+                verified: false,
+                businessName: '',
+                arabicName: '',
+                familyOwner: '',
+                contact: '',
+                submissionId: '',
+                offerings: '',
+                products: [],
+                photos: [],
+                hasPendingUpdate: false,
+                pendingUpdate: deleteField(),
+                declineNote: '',
+                deletedBy: 'owner',
+                deletedAtIso: new Date().toISOString(),
+                deletedAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              },
+              { merge: false }
+            );
+            deletedDocsCount += 1;
+            if (wasVerified) verifiedDelta += 1;
+          } catch (tombstoneErr) {
+            return {
+              ok: false,
+              deletedDocsCount,
+              businessKeys,
+              errorCode: (tombstoneErr as { code?: string })?.code || delCode,
+            };
+          }
+        } else {
+          return {
+            ok: false,
+            deletedDocsCount,
+            businessKeys,
+            errorCode: delCode || 'delete-failed',
+          };
+        }
+      }
+    }
+
+    if (verifiedDelta > 0) {
+      try {
+        const metricsRef = doc(db, DASHBOARD_COLLECTION, DASHBOARD_DOC_ID);
+        await runTransaction(db, async (tx) => {
+          const metricsSnap = await tx.get(metricsRef);
+          if (!metricsSnap.exists()) return;
+          const mData = metricsSnap.data() as Record<string, unknown>;
+          if (
+            typeof mData.ramsa_verified_makers === 'number' &&
+            Number.isFinite(mData.ramsa_verified_makers)
+          ) {
+            const currentCounter = Math.max(0, Math.floor(mData.ramsa_verified_makers));
+            tx.set(
+              metricsRef,
+              {
+                ramsa_verified_makers: Math.max(0, currentCounter - verifiedDelta),
+                updatedAt: serverTimestamp(),
+              },
+              { merge: true }
+            );
+          }
+        });
+      } catch (counterErr) {
+        console.warn('Unable to decrement ramsa_verified_makers after owner deletion:', counterErr);
+      }
+    }
+
+    return { ok: true, deletedDocsCount, businessKeys };
+  } catch (err) {
+    const errCode = (err as { code?: string })?.code || 'unknown';
+    console.warn('Unable to delete business by submissionId in Firestore:', err);
+    return { ok: false, deletedDocsCount: 0, businessKeys: [], errorCode: errCode };
+  }
+}
+
+export async function submitMakerUpdateInFirestore(payload: {
+  submissionId: string;
+  businessName: string;
+  arabicName?: string;
+  familyOwner: string;
+  town: string;
+  category: BusinessCategory;
+  offerings: string;
+  products?: BusinessProduct[];
+  photos?: string[];
+  contact: string;
+  contactChannels?: BusinessContactChannels;
+  language?: 'en' | 'ar';
+}): Promise<{ ok: boolean; mode: 'pending_update' | 'direct_pending' | 'not_found'; docId?: string }> {
+  const cleanSubId = payload.submissionId.trim().toUpperCase();
+  if (!cleanSubId) return { ok: false, mode: 'not_found' };
+
+  const cleanProducts = parseFirestoreProducts(payload.products) || [];
+  const cleanPhotos = parseFirestorePhotos(payload.photos);
+  const cleanChannels = sanitizeContactChannels(payload.contactChannels);
+  const nowIso = new Date().toISOString();
+
+  try {
+    const db = await getFirestoreClient();
+    if (!db) return { ok: false, mode: 'not_found' };
+
+    const q = query(collection(db, MAKERS_COLLECTION), limit(200));
+    let snapshot;
+    try {
+      snapshot = await getDocsFromServer(q);
+    } catch {
+      snapshot = await getDocs(q);
+    }
+
+    const matchingDoc = snapshot.docs.find((d) => {
+      const data = d.data() as Record<string, unknown>;
+      if (data.deleted === true || data.isDeleted === true || data.verificationStatus === 'deleted') {
+        return false;
+      }
+      const docSubId =
+        typeof data.submissionId === 'string' ? data.submissionId.trim().toUpperCase() : '';
+      return docSubId === cleanSubId;
+    });
+
+    if (!matchingDoc) {
+      return { ok: false, mode: 'not_found' };
+    }
+
+    const existingData = matchingDoc.data() as Record<string, unknown>;
+    const existingStatus = normalizeVerificationStatus(
+      existingData.verificationStatus ?? existingData.status,
+      existingData.verified,
+      'pending'
+    );
+    const isCurrentlyApproved = existingStatus === 'verified' && existingData.verified !== false;
+    const makerRef = doc(db, MAKERS_COLLECTION, matchingDoc.id);
+
+    if (isCurrentlyApproved) {
+      const pendingUpdate: PendingBusinessUpdate = {
+        businessName: payload.businessName.trim(),
+        arabicName: payload.arabicName?.trim() || '',
+        familyOwner: payload.familyOwner.trim(),
+        town: payload.town.trim() || 'Al Dhafra',
+        category: payload.category,
+        offerings: payload.offerings.trim(),
+        products: cleanProducts,
+        ...(cleanPhotos ? { photos: cleanPhotos } : {}),
+        contact: payload.contact.trim(),
+        ...(cleanChannels ? { contactChannels: cleanChannels } : {}),
+        submittedAt: nowIso,
+        language: payload.language === 'ar' ? 'ar' : 'en',
+      };
+
+      await setDoc(
+        makerRef,
+        {
+          status: 'approved',
+          verificationStatus: 'verified',
+          verified: true,
+          hasPendingUpdate: true,
+          pendingUpdate,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+      return { ok: true, mode: 'pending_update', docId: matchingDoc.id };
+    }
+
+    await setDoc(
+      makerRef,
+      {
+        businessName: payload.businessName.trim(),
+        arabicName: payload.arabicName?.trim() || '',
+        familyOwner: payload.familyOwner.trim(),
+        town: payload.town.trim() || 'Al Dhafra',
+        category: payload.category,
+        offerings: payload.offerings.trim(),
+        products: cleanProducts,
+        ...(cleanPhotos ? { photos: cleanPhotos } : {}),
+        contact: payload.contact.trim(),
+        contactChannels: cleanChannels ? cleanChannels : deleteField(),
+        status: 'pending',
+        verificationStatus: 'pending',
+        verified: false,
+        hasPendingUpdate: false,
+        pendingUpdate: deleteField(),
+        declineNote: '',
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+    return { ok: true, mode: 'direct_pending', docId: matchingDoc.id };
+  } catch (err) {
+    console.warn('Unable to submit maker update in Firestore:', err);
+    return { ok: false, mode: 'not_found' };
+  }
+}
+
+export async function resolveMakerPendingUpdateInFirestore(
+  makerIdOrDocId: string,
+  action: 'approve' | 'decline',
+  declineNote?: string,
+  fallbackSubmissionId?: string
+): Promise<boolean> {
+  const cleanDocId = makerIdOrDocId.replace(/^fs-maker-/, '').trim();
+  const cleanSubId = typeof fallbackSubmissionId === 'string'
+    ? fallbackSubmissionId.trim().toUpperCase()
+    : '';
+  if (!cleanDocId && !cleanSubId) return false;
+  try {
+    const db = await getFirestoreClient();
+    if (!db) return false;
+
+    let makerRef = cleanDocId ? doc(db, MAKERS_COLLECTION, cleanDocId) : null;
+    let snap: DocumentSnapshot | null = makerRef
+      ? await getDocFromServer(makerRef).catch(() => getDoc(makerRef!))
+      : null;
+
+    if ((!snap || !snap.exists()) && cleanSubId) {
+      const q = query(
+        collection(db, MAKERS_COLLECTION),
+        where('submissionId', '==', cleanSubId),
+        limit(5)
+      );
+      const qSnap = await getDocsFromServer(q).catch(() => getDocs(q));
+      if (!qSnap.empty) {
+        snap = qSnap.docs[0];
+        makerRef = snap.ref;
+      }
+    }
+
+    if (!snap || !snap.exists() || !makerRef) return false;
+
+    const data = snap.data() as Record<string, unknown>;
+    const rawPending =
+      data.pendingUpdate && typeof data.pendingUpdate === 'object'
+        ? (data.pendingUpdate as Record<string, unknown>)
+        : null;
+    const pendingUpdate = parsePendingBusinessUpdate(rawPending, data);
+    const nowIso = new Date().toISOString();
+
+    if (action === 'approve' && pendingUpdate && rawPending) {
+      const hasExplicitProducts = Array.isArray(rawPending.products);
+      const nextProducts = hasExplicitProducts
+        ? parseFirestoreProducts(rawPending.products) || []
+        : parseFirestoreProducts(data.products) || [];
+
+      const hasExplicitPhotos =
+        Array.isArray(rawPending.photos) || Array.isArray(rawPending.images);
+      const nextPhotos = hasExplicitPhotos
+        ? parseFirestorePhotos(rawPending.photos, rawPending.images) || []
+        : undefined;
+
+      const resolvedChannels =
+        rawPending.contactChannels !== undefined
+          ? sanitizeContactChannels(rawPending.contactChannels)
+          : sanitizeContactChannels(data.contactChannels);
+
+      const updatePayload: Record<string, unknown> = {
+        businessName: pendingUpdate.businessName,
+        arabicName: pendingUpdate.arabicName || '',
+        familyOwner: pendingUpdate.familyOwner,
+        town: pendingUpdate.town,
+        category: pendingUpdate.category,
+        offerings: pendingUpdate.offerings,
+        products: nextProducts,
+        contact: pendingUpdate.contact,
+        contactChannels: resolvedChannels ? resolvedChannels : deleteField(),
+        status: 'approved',
+        verificationStatus: 'verified',
+        verified: true,
+        hasPendingUpdate: false,
+        pendingUpdate: deleteField(),
+        declineNote: '',
+        moderatedBy: 'moderator',
+        moderatedAtIso: nowIso,
+        updatedAt: serverTimestamp(),
+        businessNameEn: deleteField(),
+        familyOwnerAr: deleteField(),
+        familyOwnerEn: deleteField(),
+        offeringsAr: deleteField(),
+        offeringsEn: deleteField(),
+      };
+
+      if (nextPhotos !== undefined) {
+        updatePayload.photos = nextPhotos;
+        updatePayload.images = deleteField();
+      }
+
+      await setDoc(makerRef, updatePayload, { merge: true });
+      return true;
+    }
+
+    const cleanNote =
+      typeof declineNote === 'string' ? declineNote.trim().slice(0, 280) : '';
+    await setDoc(
+      makerRef,
+      {
+        status: 'approved',
+        verificationStatus: 'verified',
+        verified: true,
+        hasPendingUpdate: false,
+        pendingUpdate: deleteField(),
+        ...(cleanNote ? { declineNote: cleanNote } : {}),
+        moderatedBy: 'moderator',
+        moderatedAtIso: nowIso,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+    return true;
+  } catch (err) {
+    console.warn('Unable to resolve pending business update in Firestore:', err);
+    return false;
+  }
+}
+
+export async function lookupFullMakerRecordInFirestore(
+  rawQuery: string
+): Promise<FamilyBusiness | null> {
+  const cleaned = rawQuery.trim();
+  if (!cleaned || cleaned.length < 3) return null;
+  try {
+    const db = await getFirestoreClient();
+    if (!db) return null;
+    const q = query(collection(db, MAKERS_COLLECTION), limit(200));
+    const snapshot = await getDocsFromServer(q).catch(() => getDocs(q));
+    const parsed = snapshot.docs
+      .map((d) => parseAnyMakerDocForModerator(d.id, d.data() as Record<string, unknown>))
+      .filter((item): item is FamilyBusiness => item !== null)
+      .sort(
+        (a, b) =>
+          (new Date(b.createdAt).getTime() || 0) - (new Date(a.createdAt).getTime() || 0)
+      );
+    return parsed.find((biz) => doesBusinessMatchLookupQuery(biz, cleaned)) || null;
+  } catch {
+    return null;
+  }
+}
+
 export async function lookupMakerSubmissionStatusInFirestore(
   rawQuery: string
 ): Promise<BusinessStatusLookupResult | null> {
@@ -3700,9 +4386,15 @@ export async function lookupMakerSubmissionStatusInFirestore(
       familyOwner: match.familyOwner,
       town: match.town,
       category: match.category,
+      offerings: match.offerings,
+      products: match.products,
+      contact: match.contact,
+      ...(match.contactChannels ? { contactChannels: match.contactChannels } : {}),
       submissionId: match.submissionId,
       verificationStatus: bucket,
       verified: bucket === 'verified',
+      hasPendingUpdate: Boolean(match.hasPendingUpdate && match.pendingUpdate),
+      pendingUpdate: match.pendingUpdate,
       declineNote: match.declineNote,
       createdAt: match.createdAt,
       moderatedAt: match.moderatedAt,
