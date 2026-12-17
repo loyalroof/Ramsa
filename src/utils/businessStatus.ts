@@ -17,6 +17,11 @@ export function normalizeVerificationStatus(
   verifiedFlag?: unknown,
   fallbackIfMissing: BusinessVerificationStatus = 'pending'
 ): BusinessVerificationStatus {
+  if (typeof rawStatus === 'string' && rawStatus.trim().length > 0) {
+    const cleaned = rawStatus.trim().toLowerCase();
+    if (cleaned === 'archived' || cleaned === 'deleted') return 'declined';
+  }
+
   if (verifiedFlag === false) {
     if (typeof rawStatus === 'string' && rawStatus.trim().toLowerCase() === 'pending') {
       return 'pending';
@@ -40,6 +45,10 @@ export function normalizeCheckStatusBucket(
   rawStatus: unknown,
   verifiedFlag?: unknown
 ): 'verified' | 'pending' | 'declined' {
+  if (typeof rawStatus === 'string') {
+    const cleaned = rawStatus.trim().toLowerCase();
+    if (cleaned === 'archived' || cleaned === 'deleted') return 'declined';
+  }
   const status = normalizeVerificationStatus(rawStatus, verifiedFlag, 'pending');
   if (status === 'verified' && verifiedFlag !== false) return 'verified';
   if (status === 'declined' || status === 'unverified') return 'declined';
@@ -47,9 +56,24 @@ export function normalizeCheckStatusBucket(
 }
 
 export function isVerifiedFamilyBusiness(
-  biz: Pick<FamilyBusiness, 'verificationStatus' | 'verified'>
+  biz: Pick<FamilyBusiness, 'verificationStatus' | 'verified'> & {
+    status?: unknown;
+    archived?: unknown;
+    isDeleted?: unknown;
+    deleted?: unknown;
+  }
 ): boolean {
   if (biz.verified === false) return false;
+  const raw = biz as Record<string, unknown>;
+  if (
+    raw.status === 'archived' ||
+    raw.verificationStatus === 'archived' ||
+    raw.archived === true ||
+    raw.deleted === true ||
+    raw.isDeleted === true
+  ) {
+    return false;
+  }
   return biz.verificationStatus === 'verified';
 }
 

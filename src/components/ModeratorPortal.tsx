@@ -7,12 +7,19 @@ import {
   Building2,
   Check,
   CheckCircle2,
+  ExternalLink,
   Flag,
+  Globe,
+  ImagePlus,
   KeyRound,
   Loader2,
   Lock,
   MapPin,
+  MessageCircle,
   MessageSquare,
+  Pencil,
+  PhoneCall,
+  Plus,
   Search,
   ShieldCheck,
   ShieldOff,
@@ -21,9 +28,17 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { AL_DHAFRA_TOWN_AR, BUSINESS_CATEGORY_AR } from '../data/heritageData';
+import {
+  AL_DHAFRA_TOWNS,
+  AL_DHAFRA_TOWN_AR,
+  BUSINESS_CATEGORIES,
+  BUSINESS_CATEGORY_AR,
+} from '../data/heritageData';
 import type { Lang } from '../i18n/translations';
 import type {
+  BusinessCategory,
+  BusinessContactChannels,
+  BusinessProduct,
   DashboardState,
   FamilyBusiness,
   VisitorSignup,
@@ -47,15 +62,28 @@ import {
   subscribeToYouthHelpRequests,
   subscribeToYouthSubmissions,
   terminateYouthAmbassadorByModeratorInFirestore,
+  updateMakerDirectlyByModeratorInFirestore,
 } from '../utils/firestoreDashboard';
 import { renderTextWithLtrPhones } from '../utils/formatPhoneBidi';
 import { normalizeCheckStatusBucket } from '../utils/businessStatus';
-import { formatAedPriceDisplay } from '../utils/businessMedia';
 import {
+  compressImageForSouq,
+  formatAedPriceDisplay,
+  resolveProductDraftsWithImages,
+  sanitizeBusinessProducts,
+  type ProductRowDraft,
+} from '../utils/businessMedia';
+import {
+  buildCombinedContactString,
+  extractWhatsappDigits,
   hasArabicScript,
   normalizeProductUnitTranslation,
+  normalizeWebsiteUrl,
+  parseContactChannelsFromLegacyContact,
+  sanitizeContactChannels,
   translateOrTransliterateText,
 } from '../utils/bilingualText';
+import { cleanNumericPriceInput } from './FamilyBusinessesSection';
 import { isNetworkOffline, useOnlineStatus } from '../hooks/useOnlineStatus';
 import { SaduTrimDivider } from './SaduTrimDivider';
 
@@ -246,8 +274,12 @@ export const ModeratorPasscodeModal: React.FC<ModeratorPasscodeModalProps> = ({
             </label>
             <input
               id="ramsa-moderator-modal-passcode"
-              type="password"
+              name="moderator-access-pin"
+              type="text"
               autoComplete="one-time-code"
+              data-lpignore="true"
+              data-1p-ignore="true"
+              style={{ WebkitTextSecurity: 'disc' } as React.CSSProperties}
               autoCapitalize="off"
               autoCorrect="off"
               spellCheck={false}
@@ -260,7 +292,7 @@ export const ModeratorPasscodeModal: React.FC<ModeratorPasscodeModalProps> = ({
                 if (localError) setLocalError(false);
               }}
               placeholder={isAr ? 'أدخل رمز المشرف...' : 'Enter moderator password'}
-              className={`w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border bg-[#FAF9F6] dark:bg-[#0d0b09] text-sm text-[#1C1917] dark:text-[#f5efe6] focus:outline-none transition-colors ${
+              className={`w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border bg-[#FAF9F6] dark:bg-[#0d0b09] text-sm text-[#1C1917] dark:text-[#f5efe6] focus:outline-none transition-colors text-security-disc ${
                 localError
                   ? 'border-[#7A1C24] dark:border-[#FCA5A5] ring-1 ring-[#7A1C24]/25 dark:ring-[#FCA5A5]/25 focus:border-[#7A1C24] dark:focus:border-[#FCA5A5]'
                   : 'border-[#E6E2DC] dark:border-[#26211c] focus:border-[#7A1C24] dark:focus:border-[#D4A36A]'
@@ -319,6 +351,10 @@ interface ModeratorPortalProps {
   serverSignups: VisitorSignup[];
   dismissedBusinessKeys?: string[];
   onServerDashboardUpdated: (nextDashboard: DashboardState) => void;
+  onBusinessResolved?: (
+    updatedBusiness: FamilyBusiness,
+    previousBusiness?: FamilyBusiness
+  ) => void;
   onBusinessDeleted?: (
     firestoreDocId?: string,
     serverBizId?: string,
@@ -369,6 +405,15 @@ interface DynamicMakerTranslation {
 function buildModeratorMakerCacheKey(biz: FamilyBusiness, lang: Lang): string {
   const prodsSig = Array.isArray(biz.products) ? biz.products.map((p) => p.name).join('^') : '';
   return `${biz.id}:${lang}:${biz.businessName}|${biz.familyOwner}|${biz.offerings}|${biz.town}|${prodsSig}`;
+}
+
+function hasBusinessPendingEdit(
+  biz: Pick<FamilyBusiness, 'hasPendingUpdate' | 'pendingUpdate'>
+): boolean {
+  return Boolean(
+    biz.hasPendingUpdate === true ||
+      (biz.pendingUpdate != null && typeof biz.pendingUpdate === 'object')
+  );
 }
 
 function buildModeratorPendingCacheKey(
@@ -423,6 +468,7 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
   serverSignups,
   dismissedBusinessKeys = [],
   onServerDashboardUpdated,
+  onBusinessResolved,
   onBusinessDeleted,
   onBackToVisitor,
   onLockLogout,
@@ -445,6 +491,8 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
   const [ambassadorsSnapshotOk, setAmbassadorsSnapshotOk] = useState(false);
   const [firestoreMakers, setFirestoreMakers] = useState<FamilyBusiness[]>([]);
   const [localDeletedKeys, setLocalDeletedKeys] = useState<string[]>([]);
+  const [supersededSheetKeys, setSupersededSheetKeys] = useState<string[]>([]);
+  const [supersededSheetSubIds, setSupersededSheetSubIds] = useState<string[]>([]);
   const [registeredCountMetric, setRegisteredCountMetric] = useState<number | null>(null);
 
   // Action & feedback states
@@ -464,6 +512,31 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
   >({});
   const attemptedTranslationKeysRef = useRef<Set<string>>(new Set());
   const inFlightTranslationKeysRef = useRef<Set<string>>(new Set());
+
+  // Direct moderator "Edit Listing" modal state
+  const [editingEntry, setEditingEntry] = useState<MergedModeratorBusiness | null>(null);
+  const [editBusinessName, setEditBusinessName] = useState('');
+  const [editArabicName, setEditArabicName] = useState('');
+  const [editFamilyOwner, setEditFamilyOwner] = useState('');
+  const [editTown, setEditTown] = useState<string>(AL_DHAFRA_TOWNS[0]);
+  const [editCategory, setEditCategory] = useState<BusinessCategory>(BUSINESS_CATEGORIES[0]);
+  const [editOfferings, setEditOfferings] = useState('');
+  const [editSelectedChannels, setEditSelectedChannels] = useState<{
+    phone: boolean;
+    whatsapp: boolean;
+    website: boolean;
+  }>({ phone: false, whatsapp: false, website: false });
+  const [editPhoneInput, setEditPhoneInput] = useState('');
+  const [editWhatsappInput, setEditWhatsappInput] = useState('');
+  const [editWebsiteInput, setEditWebsiteInput] = useState('');
+  const [editProductRows, setEditProductRows] = useState<ProductRowDraft[]>([
+    { name: '', price: '' },
+  ]);
+  const [editPhotos, setEditPhotos] = useState<string[]>([]);
+  const [editHasPhotosField, setEditHasPhotosField] = useState(false);
+  const [editCompressingRowIdx, setEditCompressingRowIdx] = useState<number | null>(null);
+  const [editSaving, setEditSaving] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!actionBanner) return;
@@ -701,10 +774,33 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
     const byKey = new Map<string, MergedModeratorBusiness>();
     const bySubId = new Map<string, MergedModeratorBusiness>();
     const deletedSet = new Set([...dismissedBusinessKeys, ...localDeletedKeys]);
+    const sheetSuppressKeys = new Set(supersededSheetKeys);
+    const sheetSuppressSubIds = new Set(supersededSheetSubIds);
+
+    const getBizRecencyMs = (biz: FamilyBusiness) =>
+      Math.max(
+        biz.updatedAt ? new Date(biz.updatedAt).getTime() || 0 : 0,
+        biz.moderatedAt ? new Date(biz.moderatedAt).getTime() || 0 : 0,
+        new Date(biz.createdAt).getTime() || 0
+      );
 
     for (const biz of firestoreMakers) {
+      const rawBiz = biz as unknown as Record<string, unknown>;
+      if (
+        rawBiz.status === 'archived' ||
+        rawBiz.verificationStatus === 'archived' ||
+        rawBiz.archived === true ||
+        rawBiz.deleted === true ||
+        rawBiz.isDeleted === true
+      ) {
+        continue;
+      }
       const key = `${biz.businessName.trim().toLowerCase()}|${biz.contact.trim().toLowerCase()}`;
       if (deletedSet.has(key)) continue;
+      if (biz.previousApprovedData) {
+        const prevKey = `${biz.previousApprovedData.businessName.trim().toLowerCase()}|${biz.previousApprovedData.contact.trim().toLowerCase()}`;
+        if (prevKey !== '|') sheetSuppressKeys.add(prevKey);
+      }
       const entry: MergedModeratorBusiness = {
         key,
         business: biz,
@@ -714,13 +810,30 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
       };
       byKey.set(key, entry);
       const subId = biz.submissionId?.trim().toUpperCase();
-      if (subId) bySubId.set(subId, entry);
+      if (subId) {
+        bySubId.set(subId, entry);
+        sheetSuppressSubIds.add(subId);
+      }
     }
 
     for (const biz of serverBusinesses) {
       if (biz.id.startsWith('biz-') === false && biz.id.startsWith('fs-maker-')) continue;
+      const rawBiz = biz as unknown as Record<string, unknown>;
+      if (
+        rawBiz.status === 'archived' ||
+        rawBiz.verificationStatus === 'archived' ||
+        rawBiz.archived === true ||
+        rawBiz.deleted === true ||
+        rawBiz.isDeleted === true
+      ) {
+        continue;
+      }
       const key = `${biz.businessName.trim().toLowerCase()}|${biz.contact.trim().toLowerCase()}`;
       if (deletedSet.has(key)) continue;
+      if (biz.previousApprovedData) {
+        const prevKey = `${biz.previousApprovedData.businessName.trim().toLowerCase()}|${biz.previousApprovedData.contact.trim().toLowerCase()}`;
+        if (prevKey !== '|') sheetSuppressKeys.add(prevKey);
+      }
       const subId = biz.submissionId?.trim().toUpperCase();
       const existing = (subId ? bySubId.get(subId) : undefined) || byKey.get(key);
       if (existing) {
@@ -729,10 +842,43 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
           existing.business = { ...existing.business, submissionId: biz.submissionId };
           if (subId) bySubId.set(subId, existing);
         }
-        if (!existing.business.hasPendingUpdate && biz.hasPendingUpdate && biz.pendingUpdate) {
+
+        // If the server store holds a strictly newer record (e.g. a recent edit/resolve), prefer its fields
+        if (getBizRecencyMs(biz) > getBizRecencyMs(existing.business)) {
           existing.business = {
             ...existing.business,
-            hasPendingUpdate: biz.hasPendingUpdate,
+            ...biz,
+            id: existing.business.id,
+            submissionId: biz.submissionId || existing.business.submissionId,
+          };
+          existing.effectiveStatus = normalizeCheckStatusBucket(
+            existing.business.verificationStatus,
+            existing.business.verified
+          );
+        }
+
+        if (
+          !existing.business.previousApprovedData &&
+          biz.previousApprovedData &&
+          existing.effectiveStatus === 'pending'
+        ) {
+          existing.business = {
+            ...existing.business,
+            previousApprovedData: biz.previousApprovedData,
+          };
+        }
+        const serverHasPending = hasBusinessPendingEdit(biz);
+        const existingHasPending = hasBusinessPendingEdit(existing.business);
+        const existingModMs = existing.business.moderatedAt
+          ? new Date(existing.business.moderatedAt).getTime() || 0
+          : 0;
+        const serverPendMs = biz.pendingUpdate?.submittedAt
+          ? new Date(biz.pendingUpdate.submittedAt).getTime() || 0
+          : 0;
+        if (!existingHasPending && serverHasPending && serverPendMs >= existingModMs) {
+          existing.business = {
+            ...existing.business,
+            hasPendingUpdate: true,
             pendingUpdate: biz.pendingUpdate,
           };
         }
@@ -745,14 +891,28 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
           effectiveStatus: normalizeCheckStatusBucket(biz.verificationStatus, biz.verified),
         };
         byKey.set(key, entry);
-        if (subId) bySubId.set(subId, entry);
+        if (subId) {
+          bySubId.set(subId, entry);
+          sheetSuppressSubIds.add(subId);
+        }
       }
     }
 
     for (const biz of sheetBusinesses) {
+      const rawBiz = biz as unknown as Record<string, unknown>;
+      if (
+        rawBiz.status === 'archived' ||
+        rawBiz.verificationStatus === 'archived' ||
+        rawBiz.archived === true ||
+        rawBiz.deleted === true ||
+        rawBiz.isDeleted === true
+      ) {
+        continue;
+      }
       const key = `${biz.businessName.trim().toLowerCase()}|${biz.contact.trim().toLowerCase()}`;
-      if (deletedSet.has(key)) continue;
+      if (deletedSet.has(key) || sheetSuppressKeys.has(key)) continue;
       const subId = biz.submissionId?.trim().toUpperCase();
+      if (subId && sheetSuppressSubIds.has(subId)) continue;
       if (!(subId && bySubId.has(subId)) && !byKey.has(key)) {
         const entry: MergedModeratorBusiness = {
           key,
@@ -765,12 +925,35 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
       }
     }
 
-    return Array.from(byKey.values()).sort(
-      (a, b) =>
-        (new Date(b.business.createdAt).getTime() || 0) -
-        (new Date(a.business.createdAt).getTime() || 0)
-    );
-  }, [firestoreMakers, serverBusinesses, sheetBusinesses, dismissedBusinessKeys, localDeletedKeys]);
+    return Array.from(byKey.values()).sort((a, b) => {
+      const aNeedsReview = a.effectiveStatus === 'pending' || hasBusinessPendingEdit(a.business);
+      const bNeedsReview = b.effectiveStatus === 'pending' || hasBusinessPendingEdit(b.business);
+      if (aNeedsReview !== bNeedsReview) {
+        return aNeedsReview ? -1 : 1;
+      }
+      const aTime =
+        (hasBusinessPendingEdit(a.business) && a.business.pendingUpdate?.submittedAt
+          ? new Date(a.business.pendingUpdate.submittedAt).getTime()
+          : 0) ||
+        new Date(a.business.createdAt).getTime() ||
+        0;
+      const bTime =
+        (hasBusinessPendingEdit(b.business) && b.business.pendingUpdate?.submittedAt
+          ? new Date(b.business.pendingUpdate.submittedAt).getTime()
+          : 0) ||
+        new Date(b.business.createdAt).getTime() ||
+        0;
+      return bTime - aTime;
+    });
+  }, [
+    firestoreMakers,
+    serverBusinesses,
+    sheetBusinesses,
+    dismissedBusinessKeys,
+    localDeletedKeys,
+    supersededSheetKeys,
+    supersededSheetSubIds,
+  ]);
 
   useEffect(() => {
     if (!isOnline || isNetworkOffline()) return;
@@ -849,7 +1032,7 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
         }
       }
 
-      if (entry.effectiveStatus === 'verified' && biz.hasPendingUpdate && biz.pendingUpdate) {
+      if (hasBusinessPendingEdit(biz) && biz.pendingUpdate) {
         const upd = biz.pendingUpdate;
         const updCacheKey = buildModeratorPendingCacheKey(biz.id, upd, lang);
 
@@ -985,14 +1168,13 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
     let verified = 0;
     let declined = 0;
     for (const entry of mergedBusinesses) {
-      const hasLivePendingUpdate =
-        entry.effectiveStatus === 'verified' &&
-        Boolean(entry.business.hasPendingUpdate && entry.business.pendingUpdate);
+      const hasPendingEdit = hasBusinessPendingEdit(entry.business);
       if (entry.effectiveStatus === 'verified') {
         verified += 1;
-        if (hasLivePendingUpdate) pending += 1;
+        if (hasPendingEdit) pending += 1;
       } else if (entry.effectiveStatus === 'declined') {
         declined += 1;
+        if (hasPendingEdit) pending += 1;
       } else {
         pending += 1;
       }
@@ -1010,17 +1192,16 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
   const filteredBusinesses = useMemo(() => {
     const q = businessSearch.trim().toLowerCase();
     return mergedBusinesses.filter((entry) => {
-      const hasLivePendingUpdate =
-        entry.effectiveStatus === 'verified' &&
-        Boolean(entry.business.hasPendingUpdate && entry.business.pendingUpdate);
+      const hasPendingEdit = hasBusinessPendingEdit(entry.business);
 
       if (businessFilter === 'pending') {
-        if (entry.effectiveStatus !== 'pending' && !hasLivePendingUpdate) return false;
+        if (entry.effectiveStatus !== 'pending' && !hasPendingEdit) return false;
       } else if (businessFilter !== 'all' && entry.effectiveStatus !== businessFilter) {
         return false;
       }
       if (!q) return true;
       const b = entry.business;
+      const u = b.pendingUpdate;
       return (
         b.businessName.toLowerCase().includes(q) ||
         (b.arabicName || '').toLowerCase().includes(q) ||
@@ -1028,8 +1209,15 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
         b.familyOwner.toLowerCase().includes(q) ||
         b.town.toLowerCase().includes(q) ||
         b.category.toLowerCase().includes(q) ||
+        b.offerings.toLowerCase().includes(q) ||
         b.contact.toLowerCase().includes(q) ||
-        (b.pendingUpdate?.businessName || '').toLowerCase().includes(q)
+        (u?.businessName || '').toLowerCase().includes(q) ||
+        (u?.arabicName || '').toLowerCase().includes(q) ||
+        (u?.familyOwner || '').toLowerCase().includes(q) ||
+        (u?.town || '').toLowerCase().includes(q) ||
+        (u?.category || '').toLowerCase().includes(q) ||
+        (u?.offerings || '').toLowerCase().includes(q) ||
+        (u?.contact || '').toLowerCase().includes(q)
       );
     });
   }, [mergedBusinesses, businessFilter, businessSearch]);
@@ -1245,38 +1433,108 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
 
     try {
       let anySuccess = false;
-      if (entry.firestoreDocId) {
+      if (entry.firestoreDocId || entry.business.submissionId) {
         const ok = await setMakerVerificationStatusInFirestore(
-          entry.firestoreDocId,
+          entry.firestoreDocId || '',
           nextStatus,
-          { declineNote: noteText }
+          { declineNote: noteText, submissionId: entry.business.submissionId }
         );
         if (ok) anySuccess = true;
       }
-      if (entry.serverBizId) {
-        const resp = await fetch(
-          `/api/businesses/${encodeURIComponent(entry.serverBizId)}/verification`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              verificationStatus: nextStatus,
-              ...(noteText ? { declineNote: noteText } : {}),
-            }),
+      if (entry.serverBizId || entry.business.submissionId) {
+        const targetServerId = entry.serverBizId || entry.business.id;
+        try {
+          const resp = await fetch(
+            `/api/businesses/${encodeURIComponent(targetServerId)}/verification`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                verificationStatus: nextStatus,
+                ...(entry.business.submissionId
+                  ? { submissionId: entry.business.submissionId }
+                  : {}),
+                ...(noteText ? { declineNote: noteText } : {}),
+              }),
+            }
+          );
+          if (resp.ok) {
+            const data = (await resp.json().catch(() => null)) as {
+              dashboard?: DashboardState;
+            } | null;
+            if (data?.dashboard) {
+              onServerDashboardUpdated(data.dashboard);
+            }
+            anySuccess = true;
           }
-        );
-        if (resp.ok) {
-          const data = (await resp.json().catch(() => null)) as {
-            dashboard?: DashboardState;
-          } | null;
-          if (data?.dashboard) {
-            onServerDashboardUpdated(data.dashboard);
-          }
-          anySuccess = true;
+        } catch {
+          // Non-blocking if Firestore succeeded
         }
       }
 
       if (anySuccess) {
+        const nowIso = new Date().toISOString();
+        const prevApproved =
+          actionKind === 'decline' ? entry.business.previousApprovedData : undefined;
+        const restoredFromBackup = Boolean(prevApproved);
+
+        const updatedBusiness: FamilyBusiness = prevApproved
+          ? {
+              ...entry.business,
+              businessName: prevApproved.businessName,
+              arabicName: prevApproved.arabicName,
+              businessNameEn: prevApproved.businessNameEn,
+              familyOwner: prevApproved.familyOwner,
+              familyOwnerAr: prevApproved.familyOwnerAr,
+              familyOwnerEn: prevApproved.familyOwnerEn,
+              town: prevApproved.town,
+              category: prevApproved.category,
+              offerings: prevApproved.offerings,
+              offeringsAr: prevApproved.offeringsAr,
+              offeringsEn: prevApproved.offeringsEn,
+              products: prevApproved.products,
+              photos: prevApproved.photos ?? entry.business.photos,
+              contact: prevApproved.contact,
+              contactChannels: prevApproved.contactChannels,
+              language: prevApproved.language || entry.business.language,
+              verificationStatus: 'verified',
+              verified: true,
+              hasPendingUpdate: false,
+              pendingUpdate: undefined,
+              previousApprovedData: undefined,
+              declineNote: noteText || undefined,
+              moderatedAt: nowIso,
+              updatedAt: nowIso,
+            }
+          : {
+              ...entry.business,
+              verificationStatus: nextStatus,
+              verified: nextStatus === 'verified',
+              hasPendingUpdate: false,
+              pendingUpdate: undefined,
+              previousApprovedData: undefined,
+              declineNote: nextStatus === 'verified' ? undefined : noteText || undefined,
+              moderatedAt: nowIso,
+              updatedAt: nowIso,
+            };
+
+        if (entry.firestoreDocId || updatedBusiness.submissionId) {
+          const targetSubId = updatedBusiness.submissionId?.trim().toUpperCase();
+          setFirestoreMakers((prev) =>
+            prev.map((m) => {
+              if (entry.firestoreDocId && m.id === entry.firestoreDocId) return updatedBusiness;
+              if (
+                targetSubId &&
+                m.submissionId &&
+                m.submissionId.trim().toUpperCase() === targetSubId
+              ) {
+                return updatedBusiness;
+              }
+              return m;
+            })
+          );
+        }
+        onBusinessResolved?.(updatedBusiness, entry.business);
         onPlayConfirm();
         if (actionKind === 'decline') {
           setDeclineNotesByKey((prev) => {
@@ -1290,15 +1548,19 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
           text:
             actionKind === 'approve'
               ? isAr
-                ? `تم اعتماد وتوثيق «${entry.business.businessName}» ونشره في دليل سوق الظفرة.`
-                : `Verified "${entry.business.businessName}" — now live in the public Al Dhafra Souq directory.`
-              : actionKind === 'revoke'
+                ? `تم اعتماد وتوثيق «${updatedBusiness.businessName}» ونشره في دليل سوق الظفرة.`
+                : `Verified "${updatedBusiness.businessName}" — now live in the public Al Dhafra Souq directory.`
+              : restoredFromBackup
                 ? isAr
-                  ? `تم إلغاء توثيق «${entry.business.businessName}» وإخفاؤه من الدليل العام.`
-                  : `Revoked verification for "${entry.business.businessName}" and hidden from the public directory.`
-                : isAr
-                  ? `تم رفض طلب «${entry.business.businessName}» وإبقاؤه مخفيًا عن الدليل العام.`
-                  : `Declined "${entry.business.businessName}".`,
+                  ? `تم رفض التعديلات وإعادة نشر النسخة المعتمدة السابقة لمشروع «${updatedBusiness.businessName}» في سوق الظفرة.`
+                  : `Declined edits — restored previous approved listing for "${updatedBusiness.businessName}" in Al Dhafra Souq.`
+                : actionKind === 'revoke'
+                  ? isAr
+                    ? `تم إلغاء توثيق «${entry.business.businessName}» وإخفاؤه من الدليل العام.`
+                    : `Revoked verification for "${entry.business.businessName}" and hidden from the public directory.`
+                  : isAr
+                    ? `تم رفض طلب «${entry.business.businessName}» وإبقاؤه مخفيًا عن الدليل العام.`
+                    : `Declined "${entry.business.businessName}".`,
         });
       } else {
         setActionBanner({
@@ -1317,7 +1579,7 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
     entry: MergedModeratorBusiness,
     decision: 'approve' | 'decline'
   ) => {
-    if (entry.sheetOnly || busyItemId || !entry.business.pendingUpdate) return;
+    if (entry.sheetOnly || busyItemId || !hasBusinessPendingEdit(entry.business)) return;
     onPlayClick();
     if (isNetworkOffline() || !isOnline) {
       setActionBanner({
@@ -1331,46 +1593,142 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
     setBusyItemId(entry.key);
     setActionBanner(null);
 
+    const noteText =
+      decision === 'decline'
+        ? (declineNotesByKey[entry.key] || '').trim().slice(0, 280)
+        : '';
+
     try {
       let anySuccess = false;
       if (entry.firestoreDocId || entry.business.submissionId) {
         const ok = await resolveMakerPendingUpdateInFirestore(
           entry.firestoreDocId || '',
           decision,
-          undefined,
+          noteText || undefined,
           entry.business.submissionId
         );
         if (ok) anySuccess = true;
       }
-      if (entry.serverBizId) {
-        const resp = await fetch(
-          `/api/businesses/${encodeURIComponent(entry.serverBizId)}/resolve-update`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ action: decision, decision }),
+      if (entry.serverBizId || entry.business.submissionId) {
+        const targetServerId = entry.serverBizId || entry.business.id;
+        try {
+          const resp = await fetch(
+            `/api/businesses/${encodeURIComponent(targetServerId)}/resolve-update`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                action: decision,
+                decision,
+                ...(entry.business.submissionId
+                  ? { submissionId: entry.business.submissionId }
+                  : {}),
+                ...(noteText ? { declineNote: noteText } : {}),
+              }),
+            }
+          );
+          if (resp.ok) {
+            const data = (await resp.json().catch(() => null)) as {
+              dashboard?: DashboardState;
+            } | null;
+            if (data?.dashboard) {
+              onServerDashboardUpdated(data.dashboard);
+            }
+            anySuccess = true;
           }
-        );
-        if (resp.ok) {
-          const data = (await resp.json().catch(() => null)) as {
-            dashboard?: DashboardState;
-          } | null;
-          if (data?.dashboard) {
-            onServerDashboardUpdated(data.dashboard);
-          }
-          anySuccess = true;
+        } catch {
+          // Non-blocking if Firestore already succeeded
         }
       }
 
       if (anySuccess) {
+        const nowIso = new Date().toISOString();
+        const upd = entry.business.pendingUpdate;
+        const resolvedBusiness: FamilyBusiness =
+          decision === 'approve' && upd
+            ? {
+                ...entry.business,
+                businessName: upd.businessName,
+                arabicName: upd.arabicName || undefined,
+                familyOwner: upd.familyOwner,
+                town: upd.town,
+                category: upd.category,
+                offerings: upd.offerings,
+                products: Array.isArray(upd.products) ? upd.products : entry.business.products,
+                photos: Array.isArray(upd.photos) ? upd.photos : entry.business.photos,
+                contact: upd.contact,
+                contactChannels: upd.contactChannels ?? entry.business.contactChannels,
+                language: upd.language || entry.business.language,
+                businessNameEn: undefined,
+                familyOwnerAr: undefined,
+                familyOwnerEn: undefined,
+                offeringsAr: undefined,
+                offeringsEn: undefined,
+                verificationStatus: 'verified',
+                verified: true,
+                hasPendingUpdate: false,
+                pendingUpdate: undefined,
+                declineNote: undefined,
+                moderatedAt: nowIso,
+                updatedAt: nowIso,
+              }
+            : decision === 'approve'
+              ? {
+                  ...entry.business,
+                  verificationStatus: 'verified',
+                  verified: true,
+                  hasPendingUpdate: false,
+                  pendingUpdate: undefined,
+                  declineNote: undefined,
+                  moderatedAt: nowIso,
+                  updatedAt: nowIso,
+                }
+              : {
+                  ...entry.business,
+                  verificationStatus: 'verified',
+                  verified: true,
+                  hasPendingUpdate: false,
+                  pendingUpdate: undefined,
+                  declineNote: noteText || undefined,
+                  moderatedAt: nowIso,
+                  updatedAt: nowIso,
+                };
+
+        if (entry.firestoreDocId || resolvedBusiness.submissionId) {
+          const targetSubId = resolvedBusiness.submissionId?.trim().toUpperCase();
+          setFirestoreMakers((prev) =>
+            prev.map((m) => {
+              if (entry.firestoreDocId && m.id === entry.firestoreDocId) return resolvedBusiness;
+              if (
+                targetSubId &&
+                m.submissionId &&
+                m.submissionId.trim().toUpperCase() === targetSubId
+              ) {
+                return resolvedBusiness;
+              }
+              return m;
+            })
+          );
+        }
+        onBusinessResolved?.(resolvedBusiness, entry.business);
+
+        if (decision === 'decline') {
+          setDeclineNotesByKey((prev) => {
+            const next = { ...prev };
+            delete next[entry.key];
+            return next;
+          });
+        }
+
+        const approvedName = upd?.businessName || entry.business.businessName;
         onPlayConfirm();
         setActionBanner({
           tone: 'success',
           text:
             decision === 'approve'
               ? isAr
-                ? `تم اعتماد ونشر التعديلات الجديدة لمشروع «${entry.business.pendingUpdate.businessName}» في سوق الظفرة.`
-                : `Approved and published updates for "${entry.business.pendingUpdate.businessName}" in Al Dhafra Souq.`
+                ? `تم اعتماد ونشر التعديلات الجديدة لمشروع «${approvedName}» في سوق الظفرة.`
+                : `Approved and published updates for "${approvedName}" in Al Dhafra Souq.`
               : isAr
                 ? `تم رفض التعديل المقترح مع الإبقاء على بيانات «${entry.business.businessName}» منشورة كما هي.`
                 : `Declined proposed update; existing live listing for "${entry.business.businessName}" remains intact.`,
@@ -1384,6 +1742,550 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
         });
       }
     } finally {
+      setBusyItemId(null);
+    }
+  };
+
+  useEffect(() => {
+    if (!editingEntry) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !editSaving) {
+        setEditingEntry(null);
+        setEditError(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [editingEntry, editSaving]);
+
+  const openEditListingModal = (entry: MergedModeratorBusiness) => {
+    if (busyItemId || deletingBusinessKey || editSaving) return;
+    onPlayClick();
+    const biz = entry.business;
+    setEditingEntry(entry);
+    setEditBusinessName(biz.businessName || '');
+    setEditArabicName(biz.arabicName || '');
+    setEditFamilyOwner(biz.familyOwner || '');
+    setEditTown(biz.town?.trim() || AL_DHAFRA_TOWNS[0]);
+    setEditCategory(biz.category || BUSINESS_CATEGORIES[0]);
+    setEditOfferings(biz.offerings || '');
+
+    const resolvedChannels =
+      biz.contactChannels && Object.keys(biz.contactChannels).length > 0
+        ? biz.contactChannels
+        : parseContactChannelsFromLegacyContact(biz.contact || '');
+
+    setEditSelectedChannels({
+      phone: Boolean(resolvedChannels.phone),
+      whatsapp: Boolean(resolvedChannels.whatsapp),
+      website: Boolean(resolvedChannels.website),
+    });
+    setEditPhoneInput(resolvedChannels.phone || '');
+    setEditWhatsappInput(resolvedChannels.whatsapp || '');
+    setEditWebsiteInput(resolvedChannels.website || '');
+
+    const loadedProducts: ProductRowDraft[] =
+      Array.isArray(biz.products) && biz.products.length > 0
+        ? biz.products.map((p) => ({
+            name: p.name,
+            nameEn: p.nameEn,
+            nameAr: p.nameAr,
+            price: cleanNumericPriceInput(p.price).replace(/\.$/, ''),
+            image: p.image,
+          }))
+        : [{ name: '', price: '' }];
+    setEditProductRows(loadedProducts);
+
+    const existingPhotos = Array.isArray(biz.photos) ? biz.photos.filter(Boolean) : [];
+    setEditPhotos(existingPhotos);
+    setEditHasPhotosField(Array.isArray(biz.photos));
+    setEditError(null);
+  };
+
+  const handleToggleEditChannel = (channel: 'phone' | 'whatsapp' | 'website') => {
+    onPlayClick();
+    setEditSelectedChannels((prev) => ({
+      ...prev,
+      [channel]: !prev[channel],
+    }));
+    setEditError(null);
+  };
+
+  const handleAddEditProductRow = () => {
+    onPlayClick();
+    setEditProductRows((prev) => [...prev, { name: '', price: '' }]);
+  };
+
+  const handleUpdateEditProductRow = (
+    idx: number,
+    field: 'name' | 'price',
+    value: string
+  ) => {
+    const sanitizedValue = field === 'price' ? cleanNumericPriceInput(value) : value;
+    setEditProductRows((prev) =>
+      prev.map((row, rowIdx) => {
+        if (rowIdx !== idx) return row;
+        if (field === 'name' && row.name !== sanitizedValue) {
+          return { ...row, name: sanitizedValue, nameEn: undefined, nameAr: undefined };
+        }
+        return { ...row, [field]: sanitizedValue };
+      })
+    );
+  };
+
+  const handleRemoveEditProductRow = (idx: number) => {
+    onPlayClick();
+    setEditProductRows((prev) => {
+      if (prev.length <= 1) return [{ name: '', price: '' }];
+      return prev.filter((_, rowIdx) => rowIdx !== idx);
+    });
+  };
+
+  const handleEditProductPhotoSelected = async (
+    idx: number,
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !file.type.startsWith('image/')) return;
+
+    setEditCompressingRowIdx(idx);
+    setEditError(null);
+    try {
+      const compressed = await compressImageForSouq(file, 700, 0.72);
+      setEditProductRows((prev) =>
+        prev.map((row, rowIdx) =>
+          rowIdx === idx
+            ? { ...row, image: compressed.dataUrl, pendingPhoto: compressed }
+            : row
+        )
+      );
+    } catch {
+      setEditError(
+        isAr
+          ? 'تعذر تجهيز صورة المنتج المحددة. يرجى اختيار صورة بصيغة JPG أو PNG أو WebP.'
+          : 'Unable to process the selected product photo. Please try a JPG, PNG, or WebP file.'
+      );
+    } finally {
+      setEditCompressingRowIdx(null);
+    }
+  };
+
+  const handleRemoveEditProductPhoto = (idx: number) => {
+    onPlayClick();
+    setEditProductRows((prev) =>
+      prev.map((row, rowIdx) =>
+        rowIdx === idx ? { ...row, image: undefined, pendingPhoto: undefined } : row
+      )
+    );
+  };
+
+  const handleSaveModeratorBusinessEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingEntry || editSaving) return;
+    onPlayClick();
+    setEditError(null);
+
+    if (isNetworkOffline() || !isOnline) {
+      setEditError(
+        isAr
+          ? 'أنت غير متصل بالإنترنت حاليًا — يرجى الاتصال لحفظ تعديلات المشروع.'
+          : 'You are currently offline — please reconnect to save business listing changes.'
+      );
+      return;
+    }
+
+    const cleanName = editBusinessName.trim();
+    const cleanArabicName = editArabicName.trim();
+    const cleanOwner = editFamilyOwner.trim();
+    const cleanTown = editTown.trim();
+    const cleanOfferings = editOfferings.trim();
+
+    if (!cleanName || !cleanTown || !cleanOfferings) {
+      setEditError(
+        isAr
+          ? 'يرجى تعبئة جميع الحقول المطلوبة: اسم المشروع، المدينة/الواحة، ووصف ما يقدمه المشروع.'
+          : 'Please complete all required fields: Business/Workshop Name, Al Dhafra Town/Oasis, and What Your Business Offers.'
+      );
+      return;
+    }
+
+    const activeChannelKeys = (['phone', 'whatsapp', 'website'] as const).filter(
+      (k) => editSelectedChannels[k]
+    );
+    if (activeChannelKeys.length === 0) {
+      setEditError(
+        isAr
+          ? 'يرجى اختيار وسيلة تواصل واحدة على الأقل (الهاتف أو واتساب أو الموقع الإلكتروني) وإدخال بياناتها.'
+          : 'Please select at least one contact channel (Phone, WhatsApp, or Website) and fill in its details.'
+      );
+      return;
+    }
+
+    if (editSelectedChannels.phone && extractWhatsappDigits(editPhoneInput).length < 7) {
+      setEditError(
+        isAr
+          ? 'يرجى إدخال رقم هاتف صحيح للتواصل (7 أرقام على الأقل).'
+          : 'Please enter a valid Phone number (at least 7 digits).'
+      );
+      return;
+    }
+
+    if (editSelectedChannels.whatsapp && extractWhatsappDigits(editWhatsappInput).length < 7) {
+      setEditError(
+        isAr
+          ? 'يرجى إدخال رقم واتساب صحيح (7 أرقام على الأقل).'
+          : 'Please enter a valid WhatsApp number (at least 7 digits).'
+      );
+      return;
+    }
+
+    if (editSelectedChannels.website && !normalizeWebsiteUrl(editWebsiteInput)) {
+      setEditError(
+        isAr
+          ? 'يرجى إدخال رابط موقع إلكتروني صحيح (مثال: https://liwadates.com).'
+          : 'Please enter a valid Website URL (e.g. https://liwadates.com).'
+      );
+      return;
+    }
+
+    const contactChannels = sanitizeContactChannels({
+      ...(editSelectedChannels.phone ? { phone: editPhoneInput.trim() } : {}),
+      ...(editSelectedChannels.whatsapp ? { whatsapp: editWhatsappInput.trim() } : {}),
+      ...(editSelectedChannels.website
+        ? { website: normalizeWebsiteUrl(editWebsiteInput) || editWebsiteInput.trim() }
+        : {}),
+    });
+    const combinedContact = contactChannels ? buildCombinedContactString(contactChannels) : '';
+    if (!contactChannels || !combinedContact) {
+      setEditError(
+        isAr
+          ? 'يرجى اختيار وسيلة تواصل واحدة على الأقل وتعبئة بياناتها.'
+          : 'Please select at least one contact channel and complete its field.'
+      );
+      return;
+    }
+
+    const incompleteRow = editProductRows.some((row) => {
+      const hasName = row.name.trim().length > 0;
+      const cleanPrice = cleanNumericPriceInput(row.price).replace(/\.$/, '');
+      const hasPrice = cleanPrice.length > 0;
+      const hasPhoto = Boolean(row.pendingPhoto || row.image);
+      return (hasName && !hasPrice) || (!hasName && (hasPrice || hasPhoto));
+    });
+    if (incompleteRow) {
+      setEditError(
+        isAr
+          ? 'يرجى إكمال اسم المنتج والسعر بالدرهم لكل صف منتج مضاف (أو إزالة الصف غير المكتمل).'
+          : 'Please enter both Product Name and numeric Price (AED) for every product row, or remove unused rows.'
+      );
+      return;
+    }
+
+    const sanitizedProductRows = editProductRows.map((row) => ({
+      ...row,
+      price: cleanNumericPriceInput(row.price).replace(/\.$/, ''),
+    }));
+    const validProductDrafts = sanitizedProductRows.filter(
+      (row) => row.name.trim().length > 0 && row.price.length > 0
+    );
+    const cleanPreProducts = sanitizeBusinessProducts(validProductDrafts);
+    if (cleanPreProducts.length === 0) {
+      setEditError(
+        isAr
+          ? 'يرجى إضافة منتج واحد على الأقل مع اسمه وسعره بالدرهم.'
+          : 'Please add at least one product with both its Name and numeric Price in AED.'
+      );
+      return;
+    }
+
+    setEditSaving(true);
+    setBusyItemId(editingEntry.key);
+    setActionBanner(null);
+
+    const prevBiz = editingEntry.business;
+    const oldKey = `${prevBiz.businessName.trim().toLowerCase()}|${prevBiz.contact.trim().toLowerCase()}`;
+    const targetSubIdOrDoc = prevBiz.submissionId || prevBiz.id || `mod-${Date.now()}`;
+
+    try {
+      const resolvedProducts = await resolveProductDraftsWithImages(
+        validProductDrafts,
+        targetSubIdOrDoc
+      );
+
+      // Best-effort bilingual enrichment matching maker submission behavior
+      const requestTranslation = async (targetLang: 'en' | 'ar') => {
+        try {
+          const controller = new AbortController();
+          const timer = window.setTimeout(() => controller.abort(), 6500);
+          try {
+            const resp = await fetch('/api/translate-makers', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              signal: controller.signal,
+              body: JSON.stringify({
+                targetLang,
+                items: [
+                  {
+                    id: targetSubIdOrDoc,
+                    businessName: cleanName,
+                    familyOwner: cleanOwner,
+                    offerings: cleanOfferings,
+                    town: cleanTown,
+                    products: resolvedProducts.map((p) => p.name.trim()),
+                  },
+                ],
+              }),
+            });
+            if (!resp.ok) return null;
+            const json = (await resp.json().catch(() => null)) as {
+              translations?: Record<
+                string,
+                {
+                  businessName?: string;
+                  familyOwner?: string;
+                  offerings?: string;
+                  town?: string;
+                  products?: string[];
+                }
+              >;
+            } | null;
+            return json?.translations?.[targetSubIdOrDoc] || null;
+          } finally {
+            window.clearTimeout(timer);
+          }
+        } catch {
+          return null;
+        }
+      };
+
+      const needsEn =
+        hasArabicScript(cleanName) ||
+        hasArabicScript(cleanOwner) ||
+        hasArabicScript(cleanOfferings) ||
+        resolvedProducts.some((p) => hasArabicScript(p.name) && !p.nameEn);
+      const needsAr =
+        !hasArabicScript(cleanName) ||
+        (cleanOwner.length > 0 && !hasArabicScript(cleanOwner)) ||
+        !hasArabicScript(cleanOfferings) ||
+        resolvedProducts.some((p) => !hasArabicScript(p.name) && !p.nameAr);
+
+      const [enTrans, arTrans] = await Promise.all([
+        needsEn ? requestTranslation('en') : Promise.resolve(null),
+        needsAr ? requestTranslation('ar') : Promise.resolve(null),
+      ]);
+
+      const enrichedProducts: BusinessProduct[] = resolvedProducts.map((prod, idx) => {
+        const origName = prod.name.trim();
+        const origIsAr = hasArabicScript(origName);
+        const candidateEn = origIsAr
+          ? prod.nameEn?.trim() ||
+            enTrans?.products?.[idx]?.trim() ||
+            translateOrTransliterateText(origName, 'en')
+          : prod.nameEn?.trim() || origName;
+        const cleanEn =
+          candidateEn && !hasArabicScript(candidateEn)
+            ? normalizeProductUnitTranslation(candidateEn, 'en')
+            : undefined;
+
+        const candidateAr = !origIsAr
+          ? prod.nameAr?.trim() ||
+            arTrans?.products?.[idx]?.trim() ||
+            translateOrTransliterateText(origName, 'ar')
+          : prod.nameAr?.trim() || origName;
+        const cleanAr =
+          candidateAr && hasArabicScript(candidateAr) ? candidateAr : undefined;
+
+        return {
+          ...prod,
+          ...(cleanEn ? { nameEn: cleanEn } : {}),
+          ...(cleanAr ? { nameAr: cleanAr } : {}),
+        };
+      });
+
+      const resolvedBizNameEn = (() => {
+        if (!hasArabicScript(cleanName)) return cleanName;
+        const cand = enTrans?.businessName?.trim() || translateOrTransliterateText(cleanName, 'en');
+        return cand && !hasArabicScript(cand) ? cand : undefined;
+      })();
+      const resolvedArabicName = (() => {
+        if (cleanArabicName) return cleanArabicName;
+        if (hasArabicScript(cleanName)) return cleanName;
+        const cand = arTrans?.businessName?.trim() || translateOrTransliterateText(cleanName, 'ar');
+        return cand && hasArabicScript(cand) ? cand : undefined;
+      })();
+      const resolvedOwnerEn = (() => {
+        if (!cleanOwner) return undefined;
+        if (!hasArabicScript(cleanOwner)) return cleanOwner;
+        const cand = enTrans?.familyOwner?.trim() || translateOrTransliterateText(cleanOwner, 'en');
+        return cand && !hasArabicScript(cand) ? cand : undefined;
+      })();
+      const resolvedOwnerAr = (() => {
+        if (!cleanOwner) return undefined;
+        if (hasArabicScript(cleanOwner)) return cleanOwner;
+        const cand = arTrans?.familyOwner?.trim() || translateOrTransliterateText(cleanOwner, 'ar');
+        return cand && hasArabicScript(cand) ? cand : undefined;
+      })();
+      const resolvedOfferingsEn = (() => {
+        if (!hasArabicScript(cleanOfferings)) return cleanOfferings;
+        const cand = enTrans?.offerings?.trim() || translateOrTransliterateText(cleanOfferings, 'en');
+        return cand && !hasArabicScript(cand) ? cand : undefined;
+      })();
+      const resolvedOfferingsAr = (() => {
+        if (hasArabicScript(cleanOfferings)) return cleanOfferings;
+        const cand = arTrans?.offerings?.trim() || translateOrTransliterateText(cleanOfferings, 'ar');
+        return cand && hasArabicScript(cand) ? cand : undefined;
+      })();
+
+      const photosPayload = editHasPhotosField || editPhotos.length > 0 ? editPhotos : undefined;
+      const targetServerId = editingEntry.serverBizId || prevBiz.id || 'sheet-edit';
+
+      const [fsRes, serverJson] = await Promise.all([
+        updateMakerDirectlyByModeratorInFirestore({
+          docId: editingEntry.firestoreDocId || prevBiz.id,
+          submissionId: prevBiz.submissionId,
+          oldBusinessName: prevBiz.businessName,
+          oldContact: prevBiz.contact,
+          businessName: cleanName,
+          arabicName: resolvedArabicName,
+          businessNameEn: resolvedBizNameEn,
+          familyOwner: cleanOwner,
+          familyOwnerAr: resolvedOwnerAr,
+          familyOwnerEn: resolvedOwnerEn,
+          town: cleanTown,
+          category: editCategory,
+          offerings: cleanOfferings,
+          offeringsAr: resolvedOfferingsAr,
+          offeringsEn: resolvedOfferingsEn,
+          products: enrichedProducts,
+          ...(photosPayload !== undefined ? { photos: photosPayload } : {}),
+          contact: combinedContact,
+          contactChannels,
+          language: prevBiz.language || lang,
+          fallbackVerificationStatus: editingEntry.effectiveStatus,
+        }),
+        fetch(`/api/businesses/${encodeURIComponent(targetServerId)}/moderator-edit`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            submissionId: prevBiz.submissionId,
+            oldBusinessName: prevBiz.businessName,
+            oldContact: prevBiz.contact,
+            businessName: cleanName,
+            arabicName: resolvedArabicName,
+            businessNameEn: resolvedBizNameEn,
+            familyOwner: cleanOwner,
+            familyOwnerAr: resolvedOwnerAr,
+            familyOwnerEn: resolvedOwnerEn,
+            town: cleanTown,
+            category: editCategory,
+            offerings: cleanOfferings,
+            offeringsAr: resolvedOfferingsAr,
+            offeringsEn: resolvedOfferingsEn,
+            products: enrichedProducts,
+            ...(photosPayload !== undefined ? { photos: photosPayload } : {}),
+            contact: combinedContact,
+            contactChannels,
+            language: prevBiz.language || lang,
+            verificationStatus: editingEntry.effectiveStatus,
+          }),
+        })
+          .then(async (resp) => {
+            if (!resp.ok) return null;
+            return (await resp.json().catch(() => null)) as {
+              ok?: boolean;
+              business?: FamilyBusiness;
+              dashboard?: DashboardState;
+            } | null;
+          })
+          .catch(() => null),
+      ]);
+
+      if (!fsRes.ok) {
+        setEditError(
+          isAr
+            ? 'تعذر حفظ التعديلات في قاعدة البيانات حاليًا. يرجى المحاولة مرة أخرى.'
+            : 'Unable to save listing changes to Firestore right now. Please try again.'
+        );
+        return;
+      }
+
+      const savedBusiness: FamilyBusiness = fsRes.business ||
+        serverJson?.business || {
+          ...prevBiz,
+          businessName: cleanName,
+          arabicName: resolvedArabicName,
+          businessNameEn: resolvedBizNameEn,
+          familyOwner: cleanOwner,
+          familyOwnerAr: resolvedOwnerAr,
+          familyOwnerEn: resolvedOwnerEn,
+          town: cleanTown,
+          category: editCategory,
+          offerings: cleanOfferings,
+          offeringsAr: resolvedOfferingsAr,
+          offeringsEn: resolvedOfferingsEn,
+          products: enrichedProducts,
+          ...(photosPayload !== undefined ? { photos: photosPayload } : {}),
+          contact: combinedContact,
+          contactChannels,
+          hasPendingUpdate: false,
+          pendingUpdate: undefined,
+          previousApprovedData: undefined,
+          moderatedAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        };
+
+      const savedSubId = savedBusiness.submissionId?.trim().toUpperCase();
+      const oldSubId = prevBiz.submissionId?.trim().toUpperCase();
+      if (oldKey && oldKey !== '|') {
+        setSupersededSheetKeys((prev) =>
+          prev.includes(oldKey) ? prev : [oldKey, ...prev]
+        );
+      }
+      if (savedSubId || oldSubId) {
+        const ids = [savedSubId, oldSubId].filter(Boolean) as string[];
+        setSupersededSheetSubIds((prev) => Array.from(new Set([...ids, ...prev])));
+      }
+
+      setFirestoreMakers((prev) => {
+        const matchesExisting = (m: FamilyBusiness) => {
+          if (m.id === savedBusiness.id) return true;
+          if (editingEntry.firestoreDocId && m.id === editingEntry.firestoreDocId) return true;
+          if (m.id === prevBiz.id) return true;
+          const mSub = m.submissionId?.trim().toUpperCase();
+          if (savedSubId && mSub && mSub === savedSubId) return true;
+          if (oldSubId && mSub && mSub === oldSubId) return true;
+          return false;
+        };
+        const found = prev.some(matchesExisting);
+        return found
+          ? prev.map((m) => (matchesExisting(m) ? savedBusiness : m))
+          : [savedBusiness, ...prev];
+      });
+
+      if (serverJson?.dashboard) {
+        onServerDashboardUpdated(serverJson.dashboard);
+      }
+      onBusinessResolved?.(savedBusiness, prevBiz);
+      onPlayConfirm();
+      setEditingEntry(null);
+      setEditError(null);
+      setActionBanner({
+        tone: 'success',
+        text: isAr
+          ? `تم حفظ تعديلات مشروع «${savedBusiness.businessName}» وتحديث القائمة المباشرة بنجاح.`
+          : `Saved changes to "${savedBusiness.businessName}" and updated the live listing.`,
+      });
+    } catch (err) {
+      setEditError(
+        err instanceof Error
+          ? err.message
+          : isAr
+            ? 'تعذر حفظ تعديلات المشروع حاليًا.'
+            : 'Unable to save listing changes right now.'
+      );
+    } finally {
+      setEditSaving(false);
       setBusyItemId(null);
     }
   };
@@ -1406,6 +2308,12 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
       if (entry.firestoreDocId) {
         const fsResult = await deleteMakerFromFirestore(entry.firestoreDocId);
         if (!fsResult.ok) {
+          console.error('[Moderator Portal Delete Business Error]', {
+            code: fsResult.errorCode,
+            message: fsResult.errorMessage,
+            docId: entry.firestoreDocId,
+            businessName: entry.business.businessName,
+          });
           setActionBanner({
             tone: 'error',
             text: isAr
@@ -1459,6 +2367,21 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
         text: isAr
           ? `تم حذف مشروع «${entry.business.businessName}» نهائيًا وإزالته من الدليل العام والبحث.`
           : `Permanently deleted "${entry.business.businessName}" from the database and all public views.`,
+      });
+    } catch (err: unknown) {
+      const errCode = (err as { code?: string })?.code;
+      const errMsg = (err as { message?: string })?.message;
+      console.error('[Moderator Portal Delete Business Unexpected Error]', {
+        code: errCode,
+        message: errMsg,
+        entryKey: entry.key,
+        error: err,
+      });
+      setActionBanner({
+        tone: 'error',
+        text: isAr
+          ? 'تعذر حذف المشروع من قاعدة البيانات بسبب خطأ في الاتصال أو الصلاحيات.'
+          : 'Unable to delete business from Firestore due to a network or permission error.',
       });
     } finally {
       setDeletingBusinessKey(null);
@@ -1693,12 +2616,27 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
               {isAr ? '٣. توثيق المشاريع والحرفيين' : '3. Verify Businesses & Makers'}
             </span>
           </span>
-          <span
-            className={`text-xs font-bold tabular-nums ${
-              activeTab === 'businesses' ? 'text-white/90' : 'text-[#9C6631] dark:text-[#D4A36A]'
-            }`}
-          >
-            {mergedBusinesses.length}
+          <span className="inline-flex items-center gap-2 shrink-0">
+            {businessCounts.pending > 0 && (
+              <span
+                className={`text-[11px] font-bold px-2 py-0.5 rounded-full tabular-nums ${
+                  activeTab === 'businesses'
+                    ? 'bg-white/20 text-white'
+                    : 'bg-[#D97706]/15 dark:bg-[#F59E0B]/20 text-[#B45309] dark:text-[#FBBF24]'
+                }`}
+              >
+                {isAr
+                  ? `${businessCounts.pending} بانتظار المراجعة`
+                  : `${businessCounts.pending} pending`}
+              </span>
+            )}
+            <span
+              className={`text-xs font-bold tabular-nums ${
+                activeTab === 'businesses' ? 'text-white/90' : 'text-[#9C6631] dark:text-[#D4A36A]'
+              }`}
+            >
+              {mergedBusinesses.length}
+            </span>
           </span>
         </button>
       </div>
@@ -2297,12 +3235,18 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
                   const bizProducts = Array.isArray(biz.products)
                     ? biz.products.filter((p) => p && p.name.trim().length > 0)
                     : [];
+                  const hasPendingEdit = hasBusinessPendingEdit(biz);
+                  const isEditedExistingPending = isPending && Boolean(biz.previousApprovedData);
                   const declineNoteVal = declineNotesByKey[entry.key] ?? '';
 
                   return (
                     <article
                       key={entry.key}
-                      className="rounded-xl bg-[#FAF9F6] dark:bg-[#0d0b09] border border-[#E6E2DC] dark:border-[#26211c] p-5 flex flex-col justify-between gap-4"
+                      className={`rounded-xl bg-[#FAF9F6] dark:bg-[#0d0b09] border p-5 flex flex-col justify-between gap-4 ${
+                        hasPendingEdit || isEditedExistingPending
+                          ? 'border-[#D97706]/55 dark:border-[#F59E0B]/55'
+                          : 'border-[#E6E2DC] dark:border-[#26211c]'
+                      }`}
                     >
                       <div className="space-y-2.5">
                         <div className="flex items-start justify-between gap-3">
@@ -2363,13 +3307,13 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
                               </span>
                             </span>
 
-                            {isVerified && biz.hasPendingUpdate && biz.pendingUpdate && (
-                              <span className="text-[11px] font-bold inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border border-[#D97706]/40 dark:border-[#F59E0B]/40 bg-[#D97706]/12 dark:bg-[#F59E0B]/15 text-[#B45309] dark:text-[#FBBF24]">
+                            {(hasPendingEdit || isEditedExistingPending) && (
+                              <span className="text-[11px] font-bold inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border border-[#D97706]/45 dark:border-[#F59E0B]/45 bg-[#D97706]/12 dark:bg-[#F59E0B]/15 text-[#B45309] dark:text-[#FBBF24]">
                                 <AlertTriangle className="w-3 h-3 shrink-0" />
                                 <span>
                                   {isAr
-                                    ? 'منشور · تعديل قيد المراجعة'
-                                    : 'Live · Update Under Review'}
+                                    ? 'تعديل على مشروع قائم'
+                                    : 'Edited Existing Business'}
                                 </span>
                               </span>
                             )}
@@ -2459,7 +3403,69 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
                           <span>{renderTextWithLtrPhones(biz.contact)}</span>
                         </div>
 
-                        {isVerified && biz.hasPendingUpdate && biz.pendingUpdate && (() => {
+                        {isEditedExistingPending && biz.previousApprovedData && (() => {
+                          const prev = biz.previousApprovedData!;
+                          const changedFields: string[] = [];
+                          if (biz.businessName.trim() !== prev.businessName.trim()) {
+                            changedFields.push(isAr ? 'اسم المشروع' : 'Business Name');
+                          }
+                          if ((biz.arabicName || '').trim() !== (prev.arabicName || '').trim()) {
+                            changedFields.push(isAr ? 'الاسم بالعربية' : 'Arabic Name');
+                          }
+                          if (biz.familyOwner.trim() !== prev.familyOwner.trim()) {
+                            changedFields.push(isAr ? 'الأسرة / الحرفي' : 'Family / Maker');
+                          }
+                          if (biz.category !== prev.category) {
+                            changedFields.push(isAr ? 'التخصص' : 'Specialty');
+                          }
+                          if (biz.town.trim() !== prev.town.trim()) {
+                            changedFields.push(isAr ? 'المدينة' : 'Town');
+                          }
+                          if (biz.contact.trim() !== prev.contact.trim()) {
+                            changedFields.push(isAr ? 'بيانات التواصل' : 'Contact');
+                          }
+                          if (biz.offerings.trim() !== prev.offerings.trim()) {
+                            changedFields.push(isAr ? 'الوصف' : 'Offerings');
+                          }
+                          if (JSON.stringify(biz.products || []) !== JSON.stringify(prev.products || [])) {
+                            changedFields.push(isAr ? 'المنتجات / الأسعار' : 'Products & Prices');
+                          }
+                          if (JSON.stringify(biz.photos || []) !== JSON.stringify(prev.photos || [])) {
+                            changedFields.push(isAr ? 'الصور' : 'Photos');
+                          }
+
+                          return (
+                            <div className="rounded-xl border border-[#D97706]/40 dark:border-[#F59E0B]/40 bg-[#D97706]/8 dark:bg-[#F59E0B]/10 p-3.5 space-y-2 text-xs">
+                              <p className="font-bold text-[#B45309] dark:text-[#FBBF24]">
+                                {isAr
+                                  ? 'موقوف مؤقتًا في سوق الظفرة حتى مراجعة التعديلات'
+                                  : 'Paused in Al Dhafra Souq Pending Edit Verification'}
+                              </p>
+                              {changedFields.length > 0 && (
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="text-[11px] font-semibold text-[#57534E] dark:text-[#b8aea4]">
+                                    {isAr ? 'الحقول المعدلة:' : 'Edited fields:'}
+                                  </span>
+                                  {changedFields.map((label) => (
+                                    <span
+                                      key={label}
+                                      className="text-[10px] font-bold px-2 py-0.5 rounded bg-[#FFFFFF] dark:bg-[#15120f] border border-[#D97706]/35 dark:border-[#F59E0B]/35 text-[#B45309] dark:text-[#FBBF24]"
+                                    >
+                                      {label}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                              <p className="text-[11px] text-[#57534E] dark:text-[#b8aea4] leading-relaxed">
+                                {isAr
+                                  ? 'الاعتماد ينشر البيانات المعدّلة أعلاه فورًا، والرفض يعيد النسخة المعتمدة السابقة مع حفظ أي ملاحظة.'
+                                  : 'Approve / Verify keeps these edits live; Decline restores the previous approved snapshot with any note recorded.'}
+                              </p>
+                            </div>
+                          );
+                        })()}
+
+                        {hasPendingEdit && biz.pendingUpdate && (() => {
                           const upd = biz.pendingUpdate!;
                           const pendingDyn =
                             dynamicTranslations[buildModeratorPendingCacheKey(biz.id, upd, lang)];
@@ -2473,13 +3479,6 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
                               ? upd.businessName
                               : pendingDyn?.businessName ||
                                 translateOrTransliterateText(upd.businessName || upd.arabicName || '', 'en');
-                          const updSecondaryName = isAr
-                            ? !hasArabicScript(upd.businessName) && upd.businessName.trim() !== updDisplayName
-                              ? upd.businessName.trim()
-                              : ''
-                            : upd.arabicName?.trim() && upd.arabicName.trim() !== updDisplayName
-                              ? upd.arabicName.trim()
-                              : '';
                           const updDisplayOwner = upd.familyOwner.trim()
                             ? isAr
                               ? hasArabicScript(upd.familyOwner)
@@ -2517,138 +3516,315 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
                             ? upd.products.filter((p) => p && p.name.trim().length > 0)
                             : [];
 
+                          const nameChanged = upd.businessName.trim() !== biz.businessName.trim();
+                          const arabicNameChanged =
+                            (upd.arabicName || '').trim() !== (biz.arabicName || '').trim();
+                          const ownerChanged = upd.familyOwner.trim() !== biz.familyOwner.trim();
+                          const townChanged = upd.town.trim() !== biz.town.trim();
+                          const categoryChanged = upd.category !== biz.category;
+                          const offeringsChanged = upd.offerings.trim() !== biz.offerings.trim();
+                          const contactChanged = upd.contact.trim() !== biz.contact.trim();
+
+                          const editedTag = (changed: boolean) =>
+                            changed ? (
+                              <span className="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-[#D97706]/15 dark:bg-[#F59E0B]/20 text-[#B45309] dark:text-[#FBBF24]">
+                                {isAr ? 'معدّل' : 'Edited'}
+                              </span>
+                            ) : null;
+
                           return (
-                          <div className="rounded-xl border border-[#D97706]/40 dark:border-[#F59E0B]/40 bg-[#D97706]/8 dark:bg-[#F59E0B]/10 p-3.5 space-y-2.5">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <span className="text-[11px] font-bold uppercase tracking-wider text-[#B45309] dark:text-[#FBBF24]">
-                                {isAr
-                                  ? 'التعديلات المقترحة (القائمة المنشورة تبقى ظاهرة حتى الاعتماد)'
-                                  : 'Proposed Update (Live Listing Remains Intact Until Approved)'}
-                              </span>
-                              <span className="text-[11px] text-[#57534E] dark:text-[#b8aea4] tabular-nums">
-                                {formatShortDate(upd.submittedAt, isAr)}
-                              </span>
-                            </div>
+                            <div className="rounded-xl border border-[#D97706]/45 dark:border-[#F59E0B]/45 bg-[#D97706]/8 dark:bg-[#F59E0B]/10 p-4 space-y-3">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="text-[11px] font-bold uppercase tracking-wider text-[#B45309] dark:text-[#FBBF24]">
+                                  {isAr
+                                    ? 'تفاصيل التعديل المقترح (تبقى القائمة الحالية منشورة حتى الاعتماد)'
+                                    : 'Proposed Edit Details (Live Listing Remains Intact Until Approved)'}
+                                </span>
+                                <span className="text-[11px] text-[#57534E] dark:text-[#b8aea4] tabular-nums">
+                                  {formatShortDate(upd.submittedAt, isAr)}
+                                </span>
+                              </div>
 
-                            <div className="text-xs text-[#1C1917] dark:text-[#f5efe6] space-y-1">
-                              <p dir="auto" className="font-semibold leading-relaxed">
-                                {updDisplayName}
-                                {updSecondaryName ? ` · ${updSecondaryName}` : ''}
-                              </p>
-                              <p dir="auto" className="text-[#57534E] dark:text-[#b8aea4] leading-relaxed">
-                                {updDisplayOwner
-                                  ? `${updDisplayOwner} · ${updDisplayCategory} · ${updDisplayTown}`
-                                  : `${updDisplayCategory} · ${updDisplayTown}`}
-                              </p>
-                              <p dir="auto" className="leading-relaxed">
-                                {updDisplayOfferings}
-                              </p>
-                              <p className="text-[11px] text-[#57534E] dark:text-[#b8aea4]">
-                                {renderTextWithLtrPhones(upd.contact)}
-                              </p>
-                            </div>
+                              <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2 text-xs">
+                                <div className="space-y-0.5">
+                                  <dt className="text-[11px] font-semibold text-[#57534E] dark:text-[#b8aea4] flex items-center gap-1.5">
+                                    <span>{isAr ? 'اسم المشروع' : 'Business Name'}</span>
+                                    {editedTag(nameChanged)}
+                                  </dt>
+                                  <dd dir="auto" className="font-semibold text-[#1C1917] dark:text-[#f5efe6] break-words">
+                                    {upd.businessName}
+                                    {updDisplayName && updDisplayName.trim() !== upd.businessName.trim()
+                                      ? ` (${updDisplayName})`
+                                      : ''}
+                                  </dd>
+                                </div>
 
-                            {Array.isArray(upd.photos) &&
-                              upd.photos.length > 0 && (
-                                <div className="flex flex-wrap gap-2">
-                                  {upd.photos.map((photoUrl, pIdx) => (
-                                    <img
-                                      key={`${entry.key}-upd-photo-${pIdx}`}
-                                      src={photoUrl}
-                                      alt={`${updDisplayName} ${pIdx + 1}`}
-                                      referrerPolicy="no-referrer"
-                                      className="w-12 h-12 rounded-lg object-cover border border-[#E6E2DC] dark:border-[#26211c]"
-                                    />
-                                  ))}
+                                {(upd.arabicName?.trim() || biz.arabicName?.trim()) && (
+                                  <div className="space-y-0.5">
+                                    <dt className="text-[11px] font-semibold text-[#57534E] dark:text-[#b8aea4] flex items-center gap-1.5">
+                                      <span>{isAr ? 'الاسم بالعربية' : 'Arabic Name'}</span>
+                                      {editedTag(arabicNameChanged)}
+                                    </dt>
+                                    <dd dir="rtl" className="font-semibold text-[#1C1917] dark:text-[#f5efe6] break-words">
+                                      {upd.arabicName?.trim() ||
+                                        (isAr ? '— (تمت إزالته)' : '— (Cleared)')}
+                                    </dd>
+                                  </div>
+                                )}
+
+                                {(updDisplayOwner || biz.familyOwner) && (
+                                  <div className="space-y-0.5">
+                                    <dt className="text-[11px] font-semibold text-[#57534E] dark:text-[#b8aea4] flex items-center gap-1.5">
+                                      <span>{isAr ? 'الأسرة / الحرفي' : 'Family / Maker'}</span>
+                                      {editedTag(ownerChanged)}
+                                    </dt>
+                                    <dd dir="auto" className="text-[#1C1917] dark:text-[#f5efe6] break-words">
+                                      {updDisplayOwner || '—'}
+                                    </dd>
+                                  </div>
+                                )}
+
+                                <div className="space-y-0.5">
+                                  <dt className="text-[11px] font-semibold text-[#57534E] dark:text-[#b8aea4] flex items-center gap-1.5">
+                                    <span>{isAr ? 'التخصص الحرفي' : 'Specialty'}</span>
+                                    {editedTag(categoryChanged)}
+                                  </dt>
+                                  <dd dir="auto" className="text-[#1C1917] dark:text-[#f5efe6]">
+                                    {updDisplayCategory}
+                                  </dd>
+                                </div>
+
+                                <div className="space-y-0.5">
+                                  <dt className="text-[11px] font-semibold text-[#57534E] dark:text-[#b8aea4] flex items-center gap-1.5">
+                                    <span>{isAr ? 'المدينة / الواحة' : 'Town / Oasis'}</span>
+                                    {editedTag(townChanged)}
+                                  </dt>
+                                  <dd dir="auto" className="text-[#1C1917] dark:text-[#f5efe6]">
+                                    {updDisplayTown}
+                                  </dd>
+                                </div>
+
+                                <div className="space-y-0.5">
+                                  <dt className="text-[11px] font-semibold text-[#57534E] dark:text-[#b8aea4] flex items-center gap-1.5">
+                                    <span>{isAr ? 'بيانات التواصل' : 'Contact Details'}</span>
+                                    {editedTag(contactChanged)}
+                                  </dt>
+                                  <dd className="text-[#1C1917] dark:text-[#f5efe6] break-words space-y-0.5">
+                                    <div>{renderTextWithLtrPhones(upd.contact)}</div>
+                                    {upd.contactChannels && (
+                                      <div className="text-[11px] text-[#57534E] dark:text-[#b8aea4] flex flex-wrap gap-x-2.5 gap-y-0.5">
+                                        {upd.contactChannels.phone && (
+                                          <span>
+                                            {isAr ? 'هاتف:' : 'Phone:'}{' '}
+                                            {renderTextWithLtrPhones(upd.contactChannels.phone)}
+                                          </span>
+                                        )}
+                                        {upd.contactChannels.whatsapp && (
+                                          <span>
+                                            {isAr ? 'واتساب:' : 'WhatsApp:'}{' '}
+                                            {renderTextWithLtrPhones(upd.contactChannels.whatsapp)}
+                                          </span>
+                                        )}
+                                        {upd.contactChannels.website && (
+                                          <span dir="ltr" className="break-all">
+                                            {upd.contactChannels.website}
+                                          </span>
+                                        )}
+                                      </div>
+                                    )}
+                                  </dd>
+                                </div>
+
+                                <div className="sm:col-span-2 space-y-0.5">
+                                  <dt className="text-[11px] font-semibold text-[#57534E] dark:text-[#b8aea4] flex items-center gap-1.5">
+                                    <span>{isAr ? 'الوصف وما يقدمه المشروع' : 'Description / Offerings'}</span>
+                                    {editedTag(offeringsChanged)}
+                                  </dt>
+                                  <dd dir="auto" className="text-[#1C1917] dark:text-[#f5efe6] leading-relaxed break-words">
+                                    {updDisplayOfferings}
+                                  </dd>
+                                </div>
+                              </dl>
+
+                              {Array.isArray(upd.photos) && upd.photos.length > 0 && (
+                                <div className="space-y-1">
+                                  <p className="text-[11px] font-semibold text-[#57534E] dark:text-[#b8aea4]">
+                                    {isAr ? 'الصور المقترحة' : 'Proposed Photos'}
+                                  </p>
+                                  <div className="flex flex-wrap gap-2">
+                                    {upd.photos.map((photoUrl, pIdx) => (
+                                      <img
+                                        key={`${entry.key}-upd-photo-${pIdx}`}
+                                        src={photoUrl}
+                                        alt={`${updDisplayName} ${pIdx + 1}`}
+                                        referrerPolicy="no-referrer"
+                                        className="w-12 h-12 rounded-lg object-cover border border-[#E6E2DC] dark:border-[#26211c]"
+                                      />
+                                    ))}
+                                  </div>
                                 </div>
                               )}
 
-                            {updProducts.length > 0 && (
-                                <div className="rounded-lg border border-[#E6E2DC] dark:border-[#26211c] bg-[#FFFFFF] dark:bg-[#15120f] divide-y divide-[#E6E2DC]/70 dark:divide-[#26211c]/70 max-h-40 overflow-y-auto">
-                                  {updProducts.map((prod, uIdx) => {
-                                    const rawUpdProdName = isAr
-                                      ? prod.nameAr?.trim() ||
-                                        (hasArabicScript(prod.name)
-                                          ? prod.name
-                                          : pendingDyn?.products?.[uIdx] ||
-                                            translateOrTransliterateText(prod.nameEn || prod.name, 'ar'))
-                                      : prod.nameEn?.trim() ||
-                                        (!hasArabicScript(prod.name)
-                                          ? prod.name
-                                          : pendingDyn?.products?.[uIdx] ||
-                                            translateOrTransliterateText(prod.name, 'en'));
-                                    const updProdName = normalizeProductUnitTranslation(
-                                      rawUpdProdName,
-                                      isAr ? 'ar' : 'en'
-                                    );
-                                    return (
-                                      <div
-                                        key={`${entry.key}-upd-prod-${uIdx}`}
-                                        className="flex items-center justify-between gap-2.5 px-2.5 py-1.5 text-xs"
-                                      >
-                                        <div className="flex items-center gap-2 min-w-0 flex-1">
-                                          {prod.image && (
-                                            <img
-                                              src={prod.image}
-                                              alt={updProdName}
-                                              referrerPolicy="no-referrer"
-                                              className="w-8 h-8 rounded-md object-cover border border-[#E6E2DC] dark:border-[#26211c] shrink-0"
-                                            />
-                                          )}
-                                          <span
-                                            dir="auto"
-                                            className="text-[#1C1917] dark:text-[#f5efe6] leading-relaxed break-words"
-                                          >
-                                            {updProdName}
+                              {updProducts.length > 0 && (
+                                <div className="space-y-1">
+                                  <p className="text-[11px] font-semibold text-[#57534E] dark:text-[#b8aea4]">
+                                    {isAr
+                                      ? `المنتجات والأسعار المقترحة (${updProducts.length})`
+                                      : `Proposed Products & Prices (${updProducts.length})`}
+                                  </p>
+                                  <div className="rounded-lg border border-[#E6E2DC] dark:border-[#26211c] bg-[#FFFFFF] dark:bg-[#15120f] divide-y divide-[#E6E2DC]/70 dark:divide-[#26211c]/70 max-h-44 overflow-y-auto">
+                                    {updProducts.map((prod, uIdx) => {
+                                      const rawUpdProdName = isAr
+                                        ? prod.nameAr?.trim() ||
+                                          (hasArabicScript(prod.name)
+                                            ? prod.name
+                                            : pendingDyn?.products?.[uIdx] ||
+                                              translateOrTransliterateText(prod.nameEn || prod.name, 'ar'))
+                                        : prod.nameEn?.trim() ||
+                                          (!hasArabicScript(prod.name)
+                                            ? prod.name
+                                            : pendingDyn?.products?.[uIdx] ||
+                                              translateOrTransliterateText(prod.name, 'en'));
+                                      const updProdName = normalizeProductUnitTranslation(
+                                        rawUpdProdName,
+                                        isAr ? 'ar' : 'en'
+                                      );
+                                      return (
+                                        <div
+                                          key={`${entry.key}-upd-prod-${uIdx}`}
+                                          className="flex items-center justify-between gap-2.5 px-2.5 py-1.5 text-xs"
+                                        >
+                                          <div className="flex items-center gap-2 min-w-0 flex-1">
+                                            {prod.image && (
+                                              <img
+                                                src={prod.image}
+                                                alt={updProdName}
+                                                referrerPolicy="no-referrer"
+                                                className="w-8 h-8 rounded-md object-cover border border-[#E6E2DC] dark:border-[#26211c] shrink-0"
+                                              />
+                                            )}
+                                            <span
+                                              dir="auto"
+                                              className="text-[#1C1917] dark:text-[#f5efe6] leading-relaxed break-words"
+                                            >
+                                              {updProdName}
+                                            </span>
+                                          </div>
+                                          <span className="shrink-0 font-bold tabular-nums text-[#1E4632] dark:text-[#7CD4A6]">
+                                            {formatAedPriceDisplay(prod.price, isAr)}
                                           </span>
                                         </div>
-                                        <span className="shrink-0 font-bold tabular-nums text-[#1E4632] dark:text-[#7CD4A6]">
-                                          {formatAedPriceDisplay(prod.price, isAr)}
-                                        </span>
-                                      </div>
-                                    );
-                                  })}
+                                      );
+                                    })}
+                                  </div>
                                 </div>
                               )}
 
-                            {!entry.sheetOnly && (
-                              <div className="flex flex-wrap items-center gap-2 pt-1">
-                                <button
-                                  type="button"
-                                  disabled={busy || Boolean(deletingBusinessKey)}
-                                  onClick={() => handleResolvePendingUpdate(entry, 'approve')}
-                                  className="ramsa-btn-tactile min-h-[36px] px-3.5 py-1.5 rounded-lg bg-[#1E4632] dark:bg-[#266346] text-white text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-95 disabled:opacity-50 cursor-pointer"
-                                >
-                                  {busy ? (
-                                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                                  ) : (
-                                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                                  )}
-                                  <span>
-                                    {isAr ? 'اعتماد ونشر التعديل' : 'Approve Update'}
-                                  </span>
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={busy || Boolean(deletingBusinessKey)}
-                                  onClick={() => handleResolvePendingUpdate(entry, 'decline')}
-                                  className="ramsa-btn-tactile min-h-[36px] px-3.5 py-1.5 rounded-lg border border-[#7A1C24]/40 dark:border-[#FCA5A5]/40 bg-[#FFFFFF] dark:bg-[#15120f] text-[#7A1C24] dark:text-[#FCA5A5] text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-[#7A1C24]/10 disabled:opacity-50 cursor-pointer"
-                                >
-                                  <XCircle className="w-3.5 h-3.5 shrink-0" />
-                                  <span>
-                                    {isAr ? 'رفض التعديل وإبقاء القديم' : 'Decline Update'}
-                                  </span>
-                                </button>
-                              </div>
-                            )}
+                              {!entry.sheetOnly && (
+                                <div className="space-y-2 pt-1">
+                                  <div>
+                                    <label
+                                      htmlFor={`decline-edit-note-${entry.key}`}
+                                      className="sr-only"
+                                    >
+                                      {isAr
+                                        ? 'ملاحظة اختيارية عند رفض التعديل'
+                                        : 'Optional decline note for proposed edit'}
+                                    </label>
+                                    <input
+                                      id={`decline-edit-note-${entry.key}`}
+                                      type="text"
+                                      maxLength={200}
+                                      value={declineNoteVal}
+                                      onChange={(e) =>
+                                        setDeclineNotesByKey((prev) => ({
+                                          ...prev,
+                                          [entry.key]: e.target.value,
+                                        }))
+                                      }
+                                      placeholder={
+                                        isAr
+                                          ? 'ملاحظة قصيرة اختيارية عند رفض التعديل (تُحفظ دون حذف المشروع القائم)...'
+                                          : 'Optional short decline note (saved without affecting the live listing)...'
+                                      }
+                                      className="w-full min-h-[36px] px-3 py-1.5 rounded-lg border border-[#E6E2DC] dark:border-[#26211c] bg-[#FFFFFF] dark:bg-[#15120f] text-xs text-[#1C1917] dark:text-[#f5efe6] focus:outline-none focus:border-[#7A1C24]"
+                                    />
+                                  </div>
+
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <button
+                                      type="button"
+                                      disabled={busy || Boolean(deletingBusinessKey)}
+                                      onClick={() => handleResolvePendingUpdate(entry, 'approve')}
+                                      className="ramsa-btn-tactile min-h-[36px] px-3.5 py-1.5 rounded-lg bg-[#1E4632] dark:bg-[#266346] text-white text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-95 disabled:opacity-50 cursor-pointer"
+                                    >
+                                      {busy ? (
+                                        <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                                      ) : (
+                                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                                      )}
+                                      <span>
+                                        {isAr ? 'اعتماد ونشر التعديل' : 'Approve Update'}
+                                      </span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={busy || Boolean(deletingBusinessKey)}
+                                      onClick={() => handleResolvePendingUpdate(entry, 'decline')}
+                                      className="ramsa-btn-tactile min-h-[36px] px-3.5 py-1.5 rounded-lg border border-[#7A1C24]/40 dark:border-[#FCA5A5]/40 bg-[#FFFFFF] dark:bg-[#15120f] text-[#7A1C24] dark:text-[#FCA5A5] text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-[#7A1C24]/10 disabled:opacity-50 cursor-pointer"
+                                    >
+                                      <XCircle className="w-3.5 h-3.5 shrink-0" />
+                                      <span>
+                                        {isAr ? 'رفض التعديل وإبقاء القديم' : 'Decline Update'}
+                                      </span>
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
                             </div>
                           );
                         })()}
 
-                        {isDeclined && biz.declineNote && (
+                        {hasPendingEdit && !biz.pendingUpdate && !entry.sheetOnly && (
+                          <div className="rounded-xl border border-[#D97706]/45 dark:border-[#F59E0B]/45 bg-[#D97706]/8 dark:bg-[#F59E0B]/10 p-3.5 space-y-2.5">
+                            <p className="text-xs font-semibold text-[#B45309] dark:text-[#FBBF24]">
+                              {isAr
+                                ? 'يوجد وسم تعديل قيد المراجعة لهذا المشروع دون تفاصيل إضافية.'
+                                : 'This listing has a pending edit flag awaiting moderator confirmation.'}
+                            </p>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                disabled={busy || Boolean(deletingBusinessKey)}
+                                onClick={() => handleResolvePendingUpdate(entry, 'approve')}
+                                className="ramsa-btn-tactile min-h-[36px] px-3.5 py-1.5 rounded-lg bg-[#1E4632] dark:bg-[#266346] text-white text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-95 disabled:opacity-50 cursor-pointer"
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                                <span>{isAr ? 'اعتماد وإبقاء النشر' : 'Approve & Clear Flag'}</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy || Boolean(deletingBusinessKey)}
+                                onClick={() => handleResolvePendingUpdate(entry, 'decline')}
+                                className="ramsa-btn-tactile min-h-[36px] px-3.5 py-1.5 rounded-lg border border-[#7A1C24]/40 dark:border-[#FCA5A5]/40 bg-[#FFFFFF] dark:bg-[#15120f] text-[#7A1C24] dark:text-[#FCA5A5] text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-[#7A1C24]/10 disabled:opacity-50 cursor-pointer"
+                              >
+                                <XCircle className="w-3.5 h-3.5 shrink-0" />
+                                <span>{isAr ? 'رفض وإبقاء القديم' : 'Decline Edit'}</span>
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        {(isDeclined || (isVerified && !hasPendingEdit)) && biz.declineNote && (
                           <div className="rounded-lg bg-[#7A1C24]/6 dark:bg-[#450A0A]/35 border border-[#7A1C24]/25 dark:border-[#7F1D1D] px-3 py-2 text-xs text-[#1C1917] dark:text-[#f5efe6]">
                             <span className="font-bold text-[#7A1C24] dark:text-[#FCA5A5]">
-                              {isAr ? 'ملاحظة الرفض: ' : 'Decline Note: '}
+                              {isVerified
+                                ? isAr
+                                  ? 'ملاحظة رفض التعديل الأخير: '
+                                  : 'Last Edit Decline Note: '
+                                : isAr
+                                  ? 'ملاحظة الرفض: '
+                                  : 'Decline Note: '}
                             </span>
                             <span>{biz.declineNote}</span>
                           </div>
@@ -2808,7 +3984,17 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
 
                               <button
                                 type="button"
-                                disabled={busy || Boolean(deletingBusinessKey)}
+                                disabled={busy || Boolean(deletingBusinessKey) || editSaving}
+                                onClick={() => openEditListingModal(entry)}
+                                className="ramsa-btn-tactile min-h-[40px] px-3.5 py-1.5 rounded-xl border border-[#9C6631]/45 dark:border-[#D4A36A]/45 bg-[#FFFFFF] dark:bg-[#15120f] text-xs font-semibold text-[#9C6631] dark:text-[#D4A36A] hover:bg-[#9C6631]/10 dark:hover:bg-[#D4A36A]/10 transition-colors inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                              >
+                                <Pencil className="w-3.5 h-3.5 shrink-0" />
+                                <span>{isAr ? 'تعديل المشروع' : 'Edit Listing'}</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                disabled={busy || Boolean(deletingBusinessKey) || editSaving}
                                 onClick={() => {
                                   onPlayClick();
                                   setConfirmDeleteBusinessKey(entry.key);
@@ -2831,6 +4017,509 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
           <SaduTrimDivider compact animate={false} />
         </section>
       )}
+
+      {/* Direct Moderator Edit Listing Modal */}
+      {editingEntry &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="presentation"
+            dir={isAr ? 'rtl' : 'ltr'}
+            lang={lang}
+            onClick={(e) => {
+              if (e.target === e.currentTarget && !editSaving) {
+                setEditingEntry(null);
+                setEditError(null);
+              }
+            }}
+            className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/55 backdrop-blur-xs overflow-y-auto"
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="moderator-edit-listing-title"
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-2xl max-h-[92vh] flex flex-col rounded-2xl bg-[#FFFFFF] dark:bg-[#15120f] border border-[#E6E2DC] dark:border-[#26211c] shadow-2xl overflow-hidden text-[#1C1917] dark:text-[#f5efe6]"
+            >
+              <SaduTrimDivider compact animate={false} />
+
+              <div className="p-4 sm:p-6 bg-[#FAF9F6] dark:bg-[#0d0b09] border-b border-[#E6E2DC] dark:border-[#26211c] flex items-start justify-between gap-3 shrink-0">
+                <div className="min-w-0">
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#9C6631] dark:text-[#D4A36A]">
+                    {isAr ? 'تعديل مباشر من المشرف' : 'MODERATOR DIRECT LISTING EDIT'}
+                  </p>
+                  <h2
+                    id="moderator-edit-listing-title"
+                    className="font-editorial text-xl sm:text-2xl font-bold text-[#7A1C24] dark:text-[#f5efe6] mt-0.5 truncate"
+                  >
+                    {isAr
+                      ? `تعديل: ${editingEntry.business.businessName}`
+                      : `Edit Listing: ${editingEntry.business.businessName}`}
+                  </h2>
+                  {editingEntry.business.submissionId && (
+                    <span
+                      dir="ltr"
+                      className="inline-block mt-1 font-mono text-[11px] font-bold px-2 py-0.5 rounded-md bg-[#FFFFFF] dark:bg-[#15120f] border border-[#E6E2DC] dark:border-[#26211c] text-[#9C6631] dark:text-[#D4A36A]"
+                    >
+                      {editingEntry.business.submissionId}
+                    </span>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  disabled={editSaving}
+                  onClick={() => {
+                    onPlayClick();
+                    setEditingEntry(null);
+                    setEditError(null);
+                  }}
+                  aria-label={isAr ? 'إغلاق' : 'Close dialog'}
+                  className="min-h-[36px] min-w-[36px] rounded-lg border border-[#E6E2DC] dark:border-[#26211c] bg-[#FFFFFF] dark:bg-[#15120f] text-[#57534E] dark:text-[#b8aea4] hover:border-[#7A1C24] flex items-center justify-center cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <form
+                onSubmit={handleSaveModeratorBusinessEdit}
+                noValidate
+                className="p-4 sm:p-6 space-y-4 overflow-y-auto"
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="mod-edit-business-name"
+                      className="block text-xs font-semibold text-[#1C1917] dark:text-[#f5efe6]"
+                    >
+                      {isAr ? 'اسم المشروع / الورشة *' : 'Business / Workshop Name *'}
+                    </label>
+                    <input
+                      id="mod-edit-business-name"
+                      type="text"
+                      required
+                      maxLength={120}
+                      value={editBusinessName}
+                      onChange={(e) => setEditBusinessName(e.target.value)}
+                      className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-[#E6E2DC] dark:border-[#26211c] bg-[#FAF9F6] dark:bg-[#0d0b09] text-sm text-[#1C1917] dark:text-[#f5efe6] focus:outline-none focus:border-[#7A1C24]"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="mod-edit-arabic-name"
+                      className="block text-xs font-semibold text-[#1C1917] dark:text-[#f5efe6]"
+                    >
+                      {isAr ? 'الاسم بالعربية (اختياري)' : 'Arabic Name (Optional)'}
+                    </label>
+                    <input
+                      id="mod-edit-arabic-name"
+                      type="text"
+                      dir="rtl"
+                      maxLength={120}
+                      value={editArabicName}
+                      onChange={(e) => setEditArabicName(e.target.value)}
+                      className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-[#E6E2DC] dark:border-[#26211c] bg-[#FAF9F6] dark:bg-[#0d0b09] text-sm text-[#1C1917] dark:text-[#f5efe6] focus:outline-none focus:border-[#7A1C24]"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="mod-edit-family-owner"
+                      className="block text-xs font-semibold text-[#1C1917] dark:text-[#f5efe6]"
+                    >
+                      {isAr ? 'اسم الأسرة / الحرفي (اختياري)' : 'Family / Maker Name (Optional)'}
+                    </label>
+                    <input
+                      id="mod-edit-family-owner"
+                      type="text"
+                      maxLength={100}
+                      value={editFamilyOwner}
+                      onChange={(e) => setEditFamilyOwner(e.target.value)}
+                      className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-[#E6E2DC] dark:border-[#26211c] bg-[#FAF9F6] dark:bg-[#0d0b09] text-sm text-[#1C1917] dark:text-[#f5efe6] focus:outline-none focus:border-[#7A1C24]"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="mod-edit-town"
+                      className="block text-xs font-semibold text-[#1C1917] dark:text-[#f5efe6]"
+                    >
+                      {isAr ? 'المدينة / الواحة في الظفرة *' : 'Al Dhafra Town / Oasis *'}
+                    </label>
+                    <select
+                      id="mod-edit-town"
+                      value={editTown}
+                      onChange={(e) => setEditTown(e.target.value)}
+                      className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-[#E6E2DC] dark:border-[#26211c] bg-[#FAF9F6] dark:bg-[#0d0b09] text-sm text-[#1C1917] dark:text-[#f5efe6] focus:outline-none focus:border-[#7A1C24]"
+                    >
+                      {!(AL_DHAFRA_TOWNS as readonly string[]).includes(editTown) &&
+                        editTown.trim().length > 0 && (
+                          <option value={editTown}>{editTown}</option>
+                        )}
+                      {AL_DHAFRA_TOWNS.map((t) => (
+                        <option key={t} value={t}>
+                          {isAr ? AL_DHAFRA_TOWN_AR[t] || t : t}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="sm:col-span-2 space-y-1">
+                    <label
+                      htmlFor="mod-edit-category"
+                      className="block text-xs font-semibold text-[#1C1917] dark:text-[#f5efe6]"
+                    >
+                      {isAr ? 'التخصص الحرفي أو الإنتاجي *' : 'Craft or Harvest Specialty *'}
+                    </label>
+                    <select
+                      id="mod-edit-category"
+                      value={editCategory}
+                      onChange={(e) => setEditCategory(e.target.value as BusinessCategory)}
+                      className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-[#E6E2DC] dark:border-[#26211c] bg-[#FAF9F6] dark:bg-[#0d0b09] text-sm text-[#1C1917] dark:text-[#f5efe6] focus:outline-none focus:border-[#7A1C24]"
+                    >
+                      {BUSINESS_CATEGORIES.map((c) => (
+                        <option key={c} value={c}>
+                          {isAr ? BUSINESS_CATEGORY_AR[c] || c : c}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="sm:col-span-2 space-y-1">
+                    <label
+                      htmlFor="mod-edit-offerings"
+                      className="block text-xs font-semibold text-[#1C1917] dark:text-[#f5efe6]"
+                    >
+                      {isAr ? 'ما الذي يقدمه هذا المشروع؟ *' : 'What This Business Offers *'}
+                    </label>
+                    <textarea
+                      id="mod-edit-offerings"
+                      required
+                      rows={3}
+                      maxLength={600}
+                      value={editOfferings}
+                      onChange={(e) => setEditOfferings(e.target.value)}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#E6E2DC] dark:border-[#26211c] bg-[#FAF9F6] dark:bg-[#0d0b09] text-sm text-[#1C1917] dark:text-[#f5efe6] focus:outline-none focus:border-[#7A1C24] resize-y"
+                    />
+                  </div>
+                </div>
+
+                {/* Contact Channels */}
+                <div className="rounded-xl border border-[#E6E2DC] dark:border-[#26211c] bg-[#FAF9F6] dark:bg-[#0d0b09] p-3.5 space-y-3">
+                  <p className="text-xs font-bold text-[#1C1917] dark:text-[#f5efe6]">
+                    {isAr
+                      ? 'قنوات التواصل المفعّلة (اختر قناة واحدة على الأقل) *'
+                      : 'Active Contact Channels (Select at least one) *'}
+                  </p>
+
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleToggleEditChannel('phone')}
+                      aria-pressed={editSelectedChannels.phone}
+                      className={`min-h-[38px] px-3 py-1.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                        editSelectedChannels.phone
+                          ? 'bg-[#7A1C24] dark:bg-[#9C323D] border-[#7A1C24] text-white'
+                          : 'bg-[#FFFFFF] dark:bg-[#15120f] border-[#E6E2DC] dark:border-[#26211c] text-[#57534E] dark:text-[#b8aea4]'
+                      }`}
+                    >
+                      <PhoneCall className="w-3.5 h-3.5 shrink-0" />
+                      <span>{isAr ? 'الهاتف' : 'Phone'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleToggleEditChannel('whatsapp')}
+                      aria-pressed={editSelectedChannels.whatsapp}
+                      className={`min-h-[38px] px-3 py-1.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                        editSelectedChannels.whatsapp
+                          ? 'bg-[#1E4632] dark:bg-[#266346] border-[#1E4632] text-white'
+                          : 'bg-[#FFFFFF] dark:bg-[#15120f] border-[#E6E2DC] dark:border-[#26211c] text-[#57534E] dark:text-[#b8aea4]'
+                      }`}
+                    >
+                      <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                      <span>{isAr ? 'واتساب' : 'WhatsApp'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleToggleEditChannel('website')}
+                      aria-pressed={editSelectedChannels.website}
+                      className={`min-h-[38px] px-3 py-1.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                        editSelectedChannels.website
+                          ? 'bg-[#9C6631] dark:bg-[#D4A36A] border-[#9C6631] text-white dark:text-[#0d0b09]'
+                          : 'bg-[#FFFFFF] dark:bg-[#15120f] border-[#E6E2DC] dark:border-[#26211c] text-[#57534E] dark:text-[#b8aea4]'
+                      }`}
+                    >
+                      <Globe className="w-3.5 h-3.5 shrink-0" />
+                      <span>{isAr ? 'الموقع الإلكتروني' : 'Website'}</span>
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {editSelectedChannels.phone && (
+                      <div className="space-y-1">
+                        <label
+                          htmlFor="mod-edit-phone"
+                          className="block text-[11px] font-semibold text-[#57534E] dark:text-[#b8aea4]"
+                        >
+                          {isAr ? 'رقم الهاتف *' : 'Phone Number *'}
+                        </label>
+                        <input
+                          id="mod-edit-phone"
+                          type="tel"
+                          dir="ltr"
+                          value={editPhoneInput}
+                          onChange={(e) => setEditPhoneInput(e.target.value)}
+                          placeholder="+971 50 555 0192"
+                          className="w-full min-h-[40px] px-3 py-1.5 rounded-xl border border-[#E6E2DC] dark:border-[#26211c] bg-[#FFFFFF] dark:bg-[#15120f] text-sm text-[#1C1917] dark:text-[#f5efe6] focus:outline-none focus:border-[#7A1C24]"
+                        />
+                      </div>
+                    )}
+
+                    {editSelectedChannels.whatsapp && (
+                      <div className="space-y-1">
+                        <label
+                          htmlFor="mod-edit-whatsapp"
+                          className="block text-[11px] font-semibold text-[#57534E] dark:text-[#b8aea4]"
+                        >
+                          {isAr ? 'رقم واتساب *' : 'WhatsApp Number *'}
+                        </label>
+                        <input
+                          id="mod-edit-whatsapp"
+                          type="tel"
+                          dir="ltr"
+                          value={editWhatsappInput}
+                          onChange={(e) => setEditWhatsappInput(e.target.value)}
+                          placeholder="+971 50 555 0192"
+                          className="w-full min-h-[40px] px-3 py-1.5 rounded-xl border border-[#E6E2DC] dark:border-[#26211c] bg-[#FFFFFF] dark:bg-[#15120f] text-sm text-[#1C1917] dark:text-[#f5efe6] focus:outline-none focus:border-[#1E4632]"
+                        />
+                      </div>
+                    )}
+
+                    {editSelectedChannels.website && (
+                      <div className="sm:col-span-2 space-y-1">
+                        <label
+                          htmlFor="mod-edit-website"
+                          className="block text-[11px] font-semibold text-[#57534E] dark:text-[#b8aea4]"
+                        >
+                          {isAr ? 'رابط الموقع الإلكتروني *' : 'Website URL *'}
+                        </label>
+                        <div className="relative">
+                          <ExternalLink className="w-3.5 h-3.5 text-[#9C6631] dark:text-[#D4A36A] absolute top-1/2 -translate-y-1/2 start-3 pointer-events-none" />
+                          <input
+                            id="mod-edit-website"
+                            type="url"
+                            dir="ltr"
+                            value={editWebsiteInput}
+                            onChange={(e) => setEditWebsiteInput(e.target.value)}
+                            placeholder="https://example.ae"
+                            className="w-full min-h-[40px] ps-9 pe-3 py-1.5 rounded-xl border border-[#E6E2DC] dark:border-[#26211c] bg-[#FFFFFF] dark:bg-[#15120f] text-sm text-[#1C1917] dark:text-[#f5efe6] focus:outline-none focus:border-[#9C6631]"
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Products & Numeric-Only AED Pricing */}
+                <div className="rounded-xl border border-[#E6E2DC] dark:border-[#26211c] bg-[#FAF9F6] dark:bg-[#0d0b09] p-3.5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs font-bold text-[#1C1917] dark:text-[#f5efe6]">
+                      {isAr
+                        ? 'المنتجات والأسعار (بالدرهم الإماراتي — أرقام فقط) *'
+                        : 'Products & Prices (Numeric AED Only) *'}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={handleAddEditProductRow}
+                      className="min-h-[34px] px-3 py-1 rounded-xl border border-[#1E4632]/40 dark:border-[#7CD4A6]/40 bg-[#FFFFFF] dark:bg-[#15120f] text-[#1E4632] dark:text-[#7CD4A6] text-xs font-semibold inline-flex items-center gap-1 hover:bg-[#1E4632]/10 cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5 shrink-0" />
+                      <span>{isAr ? 'إضافة منتج' : 'Add Product'}</span>
+                    </button>
+                  </div>
+
+                  <div className="space-y-2.5">
+                    {editProductRows.map((row, idx) => (
+                      <div
+                        key={`mod-edit-prod-${idx}`}
+                        className="rounded-xl border border-[#E6E2DC] dark:border-[#26211c] bg-[#FFFFFF] dark:bg-[#15120f] p-2.5 space-y-2"
+                      >
+                        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                          <div className="sm:col-span-7">
+                            <input
+                              type="text"
+                              maxLength={140}
+                              value={row.name}
+                              onChange={(e) =>
+                                handleUpdateEditProductRow(idx, 'name', e.target.value)
+                              }
+                              aria-label={isAr ? `اسم المنتج ${idx + 1}` : `Product ${idx + 1} name`}
+                              placeholder={
+                                isAr ? 'مثال: تمر خلاص ليوا (1 كجم)' : 'e.g. Liwa Khalas Dates (1 kg)'
+                              }
+                              className="w-full min-h-[38px] px-3 py-1.5 rounded-lg border border-[#E6E2DC] dark:border-[#26211c] bg-[#FAF9F6] dark:bg-[#0d0b09] text-xs text-[#1C1917] dark:text-[#f5efe6] focus:outline-none focus:border-[#7A1C24]"
+                            />
+                          </div>
+
+                          <div className="sm:col-span-4 relative flex items-center">
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              dir="ltr"
+                              maxLength={18}
+                              value={row.price}
+                              onChange={(e) =>
+                                handleUpdateEditProductRow(idx, 'price', e.target.value)
+                              }
+                              aria-label={
+                                isAr
+                                  ? `سعر المنتج ${idx + 1} بالدرهم`
+                                  : `Product ${idx + 1} price in AED`
+                              }
+                              placeholder="0"
+                              className="w-full min-h-[38px] ps-3 pe-14 py-1.5 rounded-lg border border-[#E6E2DC] dark:border-[#26211c] bg-[#FAF9F6] dark:bg-[#0d0b09] text-xs font-semibold tabular-nums text-[#1C1917] dark:text-[#f5efe6] focus:outline-none focus:border-[#1E4632]"
+                            />
+                            <span className="absolute end-2.5 text-[11px] font-bold text-[#1E4632] dark:text-[#7CD4A6] pointer-events-none">
+                              {isAr ? 'درهم' : 'AED'}
+                            </span>
+                          </div>
+
+                          <div className="sm:col-span-1 flex justify-end">
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveEditProductRow(idx)}
+                              aria-label={isAr ? `حذف المنتج ${idx + 1}` : `Remove product ${idx + 1}`}
+                              className="min-h-[36px] min-w-[36px] rounded-lg border border-[#E6E2DC] dark:border-[#26211c] text-[#7A1C24] dark:text-[#FCA5A5] hover:bg-[#7A1C24]/10 flex items-center justify-center cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                          {row.image ? (
+                            <div className="inline-flex items-center gap-2 rounded-lg border border-[#E6E2DC] dark:border-[#26211c] bg-[#FAF9F6] dark:bg-[#0d0b09] px-2 py-1">
+                              <img
+                                src={row.image}
+                                alt={row.name || `Product ${idx + 1}`}
+                                referrerPolicy="no-referrer"
+                                className="w-8 h-8 rounded object-cover"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveEditProductPhoto(idx)}
+                                className="text-[11px] font-semibold text-[#7A1C24] dark:text-[#FCA5A5] hover:underline cursor-pointer"
+                              >
+                                {isAr ? 'إزالة الصورة' : 'Remove photo'}
+                              </button>
+                            </div>
+                          ) : (
+                            <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#9C6631] dark:text-[#D4A36A] hover:underline cursor-pointer">
+                              {editCompressingRowIdx === idx ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                              ) : (
+                                <ImagePlus className="w-3.5 h-3.5 shrink-0" />
+                              )}
+                              <span>
+                                {isAr ? 'إرفاق صورة للمنتج (اختياري)' : 'Attach product photo (optional)'}
+                              </span>
+                              <input
+                                type="file"
+                                accept="image/*"
+                                className="sr-only"
+                                disabled={editCompressingRowIdx !== null}
+                                onChange={(e) => handleEditProductPhotoSelected(idx, e)}
+                              />
+                            </label>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Existing Gallery Photos (Preserve or remove) */}
+                {editPhotos.length > 0 && (
+                  <div className="rounded-xl border border-[#E6E2DC] dark:border-[#26211c] bg-[#FAF9F6] dark:bg-[#0d0b09] p-3.5 space-y-2">
+                    <p className="text-xs font-bold text-[#1C1917] dark:text-[#f5efe6]">
+                      {isAr ? 'صور المعرض الحالية' : 'Current Gallery Photos'}
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      {editPhotos.map((photoUrl, pIdx) => (
+                        <div
+                          key={`mod-edit-gallery-${pIdx}`}
+                          className="relative rounded-lg border border-[#E6E2DC] dark:border-[#26211c] overflow-hidden"
+                        >
+                          <img
+                            src={photoUrl}
+                            alt={`Gallery ${pIdx + 1}`}
+                            referrerPolicy="no-referrer"
+                            className="w-16 h-12 object-cover"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onPlayClick();
+                              setEditPhotos((prev) => prev.filter((_, i) => i !== pIdx));
+                            }}
+                            aria-label={isAr ? 'حذف الصورة' : 'Remove gallery photo'}
+                            className="absolute top-0.5 end-0.5 w-5 h-5 rounded-full bg-[#1C1917]/80 text-white flex items-center justify-center cursor-pointer"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {editError && (
+                  <div
+                    role="alert"
+                    className="flex items-start gap-2 rounded-xl border border-[#7A1C24]/40 dark:border-[#FCA5A5]/40 bg-[#7A1C24]/10 dark:bg-[#450A0A]/60 px-3.5 py-2.5 text-xs font-medium text-[#7A1C24] dark:text-[#FCA5A5]"
+                  >
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{editError}</span>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2 border-t border-[#E6E2DC] dark:border-[#26211c]">
+                  <button
+                    type="button"
+                    disabled={editSaving}
+                    onClick={() => {
+                      onPlayClick();
+                      setEditingEntry(null);
+                      setEditError(null);
+                    }}
+                    className="min-h-[42px] px-4 py-2 rounded-xl border border-[#E6E2DC] dark:border-[#26211c] bg-transparent text-xs sm:text-sm font-semibold text-[#57534E] dark:text-[#b8aea4] hover:border-[#9C6631] disabled:opacity-50 cursor-pointer"
+                  >
+                    {isAr ? 'إلغاء' : 'Cancel'}
+                  </button>
+
+                  <button
+                    type="submit"
+                    disabled={editSaving || editCompressingRowIdx !== null}
+                    className="ramsa-btn-tactile min-h-[42px] px-5 py-2 rounded-xl bg-[#1E4632] dark:bg-[#266346] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 hover:opacity-95 disabled:opacity-60 cursor-pointer"
+                  >
+                    {editSaving ? (
+                      <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                    ) : (
+                      <Check className="w-4 h-4 shrink-0" />
+                    )}
+                    <span>{isAr ? 'حفظ التعديلات' : 'Save Changes'}</span>
+                  </button>
+                </div>
+              </form>
+
+              <SaduTrimDivider compact animate={false} />
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

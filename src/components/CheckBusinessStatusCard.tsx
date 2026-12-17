@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
@@ -92,12 +92,23 @@ function formatSubmissionTimestamp(iso: string, isAr: boolean): string {
   }
 }
 
+function getLookupResultRecencyMs(
+  res: Pick<BusinessStatusLookupResult, 'updatedAt' | 'moderatedAt' | 'createdAt'>
+): number {
+  const updMs = res.updatedAt ? new Date(res.updatedAt).getTime() || 0 : 0;
+  const modMs = res.moderatedAt ? new Date(res.moderatedAt).getTime() || 0 : 0;
+  const crtMs = new Date(res.createdAt).getTime() || 0;
+  return Math.max(updMs, modMs, crtMs);
+}
+
 function pickMostAuthoritativeResult(
   candidates: BusinessStatusLookupResult[]
 ): BusinessStatusLookupResult | null {
   if (candidates.length === 0) return null;
   if (candidates.length === 1) return candidates[0];
   return [...candidates].sort((a, b) => {
+    const recencyDiff = getLookupResultRecencyMs(b) - getLookupResultRecencyMs(a);
+    if (recencyDiff !== 0) return recencyDiff;
     const modA = a.moderatedAt ? new Date(a.moderatedAt).getTime() || 0 : 0;
     const modB = b.moderatedAt ? new Date(b.moderatedAt).getTime() || 0 : 0;
     if (modB !== modA) return modB - modA;
@@ -165,7 +176,90 @@ export const CheckBusinessStatusCard: React.FC<CheckBusinessStatusCardProps> = (
     return () => window.removeEventListener('storage', handleStorage);
   }, [cachedSubmissions]);
 
-  const effectiveCachedSubmissions = cachedSubmissions ?? localCachedSubmissions;
+  const rawCachedSubmissions: CachedBusinessSubmission[] = cachedSubmissions ?? localCachedSubmissions;
+  const effectiveCachedSubmissions = useMemo<CachedBusinessSubmission[]>(() => {
+    const archivedSubIds = new Set<string>();
+    for (const b of businesses) {
+      const raw = b as unknown as Record<string, unknown>;
+      if (
+        raw.status === 'archived' ||
+        raw.verificationStatus === 'archived' ||
+        raw.archived === true ||
+        raw.deleted === true ||
+        raw.isDeleted === true
+      ) {
+        if (b.submissionId) archivedSubIds.add(b.submissionId.trim().toUpperCase());
+      }
+    }
+    return rawCachedSubmissions.filter(
+      (item: CachedBusinessSubmission) => !archivedSubIds.has((item.submissionId || '').trim().toUpperCase())
+    );
+  }, [rawCachedSubmissions, businesses]);
+
+  // Keep displayed Check Status result synchronized with live business edits & verification updates
+  useEffect(() => {
+    if (!result) return;
+    const lookupKey = (result.submissionId || result.contact || '').trim();
+    if (!lookupKey) return;
+
+    const matchingLive = businesses.find((biz) => doesBusinessMatchLookupQuery(biz, lookupKey));
+    if (!matchingLive) return;
+
+    const liveBucket = normalizeCheckStatusBucket(
+      matchingLive.verificationStatus,
+      matchingLive.verified
+    );
+    const liveRecency = Math.max(
+      matchingLive.updatedAt ? new Date(matchingLive.updatedAt).getTime() || 0 : 0,
+      matchingLive.moderatedAt ? new Date(matchingLive.moderatedAt).getTime() || 0 : 0,
+      new Date(matchingLive.createdAt).getTime() || 0
+    );
+    const currentRecency = getLookupResultRecencyMs(result);
+
+    const statusChanged =
+      liveBucket !== result.verificationStatus ||
+      Boolean(matchingLive.verified) !== Boolean(result.verified) ||
+      matchingLive.businessName !== result.businessName ||
+      matchingLive.arabicName !== result.arabicName ||
+      matchingLive.familyOwner !== result.familyOwner ||
+      matchingLive.town !== result.town ||
+      matchingLive.category !== result.category ||
+      matchingLive.offerings !== result.offerings ||
+      matchingLive.contact !== result.contact ||
+      Boolean(matchingLive.hasPendingUpdate && matchingLive.pendingUpdate) !==
+        Boolean(result.hasPendingUpdate);
+
+    if (liveRecency > currentRecency || (liveRecency === currentRecency && statusChanged)) {
+      setResult((prev) =>
+        prev
+          ? {
+              ...prev,
+              businessName: matchingLive.businessName,
+              arabicName: matchingLive.arabicName,
+              familyOwner: matchingLive.familyOwner,
+              town: matchingLive.town,
+              category: matchingLive.category,
+              offerings: matchingLive.offerings,
+              products: matchingLive.products,
+              contact: matchingLive.contact,
+              contactChannels: matchingLive.contactChannels,
+              submissionId: matchingLive.submissionId || prev.submissionId,
+              verificationStatus: liveBucket,
+              verified: liveBucket === 'verified',
+              hasPendingUpdate: Boolean(
+                matchingLive.hasPendingUpdate && matchingLive.pendingUpdate
+              ),
+              pendingUpdate: matchingLive.pendingUpdate,
+              hasPreviousApprovedData: Boolean(matchingLive.previousApprovedData),
+              declineNote: matchingLive.declineNote,
+              createdAt: matchingLive.createdAt,
+              moderatedAt: matchingLive.moderatedAt,
+              updatedAt: matchingLive.updatedAt,
+            }
+          : prev
+      );
+    }
+  }, [businesses, result]);
 
   const runLookup = async (raw: string) => {
     const cleaned = raw.trim();
@@ -211,9 +305,19 @@ export const CheckBusinessStatusCard: React.FC<CheckBusinessStatusCardProps> = (
           (a, b) =>
             (new Date(b.createdAt).getTime() || 0) - (new Date(a.createdAt).getTime() || 0)
         );
-        const localMatch = localSorted.find((biz) =>
-          doesBusinessMatchLookupQuery(biz, cleaned)
-        );
+        const localMatch = localSorted.find((biz) => {
+          const raw = biz as unknown as Record<string, unknown>;
+          if (
+            raw.status === 'archived' ||
+            raw.verificationStatus === 'archived' ||
+            raw.archived === true ||
+            raw.deleted === true ||
+            raw.isDeleted === true
+          ) {
+            return false;
+          }
+          return doesBusinessMatchLookupQuery(biz, cleaned);
+        });
         if (localMatch) {
           const bucket = normalizeCheckStatusBucket(
             localMatch.verificationStatus,
@@ -293,7 +397,16 @@ export const CheckBusinessStatusCard: React.FC<CheckBusinessStatusCardProps> = (
 
       const localMatch = businesses.find((b) => doesBusinessMatchLookupQuery(b, cleanedId));
 
-      if (fsRecord) {
+      const fsRecency = fsRecord
+        ? Math.max(
+            fsRecord.updatedAt ? new Date(fsRecord.updatedAt).getTime() || 0 : 0,
+            fsRecord.moderatedAt ? new Date(fsRecord.moderatedAt).getTime() || 0 : 0,
+            new Date(fsRecord.createdAt).getTime() || 0
+          )
+        : -1;
+      const apiRecency = apiRes ? getLookupResultRecencyMs(apiRes) : -1;
+
+      if (fsRecord && fsRecency >= apiRecency) {
         onEditSubmission({
           submissionId: fsRecord.submissionId || cleanedId,
           businessName: fsRecord.businessName,
@@ -417,7 +530,15 @@ export const CheckBusinessStatusCard: React.FC<CheckBusinessStatusCardProps> = (
           ? `تم حذف «${confirmDeleteTarget.businessName}» وجميع سجلاته نهائيًا.`
           : `Permanently deleted "${confirmDeleteTarget.businessName}" and removed all records of it.`
       );
-    } catch (err) {
+    } catch (err: unknown) {
+      const errCode = (err as { code?: string })?.code;
+      const errMsg = (err as { message?: string })?.message;
+      console.error('[Seller Modal Delete Business Error]', {
+        code: errCode,
+        message: errMsg,
+        submissionId: cleanSubId,
+        error: err,
+      });
       setDeleteModalError(
         err instanceof Error
           ? err.message
@@ -472,14 +593,24 @@ export const CheckBusinessStatusCard: React.FC<CheckBusinessStatusCardProps> = (
               : 'Your submission was declined — feel free to update your details and submit again.',
           }
         : {
-            badgeLabel: isAr ? 'قيد المراجعة والتحقق' : 'Pending Verification',
+            badgeLabel: result.hasPreviousApprovedData
+              ? isAr
+                ? 'تعديل قيد المراجعة'
+                : 'Edits Pending Verification'
+              : isAr
+                ? 'قيد المراجعة والتحقق'
+                : 'Pending Verification',
             badgeClass:
               'bg-[#D97706]/12 dark:bg-[#F59E0B]/15 border-[#D97706]/35 dark:border-[#F59E0B]/40 text-[#B45309] dark:text-[#FBBF24]',
             cardBorder: 'border-[#D97706]/35 dark:border-[#F59E0B]/35',
             icon: <Clock className="w-4 h-4 shrink-0" />,
-            message: isAr
-              ? 'طلبكم قيد المراجعة حاليًا من قِبل فريق رمسة.'
-              : 'Your submission is currently under review by our team.',
+            message: result.hasPreviousApprovedData
+              ? isAr
+                ? 'تعديلات مشروعكم قيد المراجعة حاليًا، وتم إيقاف ظهوره مؤقتًا في سوق الظفرة حتى اعتماد التحديثات.'
+                : 'Your updated listing is currently under review by our team and is temporarily paused in Al Dhafra Souq until verified.'
+              : isAr
+                ? 'طلبكم قيد المراجعة حاليًا من قِبل فريق رمسة.'
+                : 'Your submission is currently under review by our team.',
           }
     : null;
 
@@ -876,14 +1007,22 @@ export const CheckBusinessStatusCard: React.FC<CheckBusinessStatusCardProps> = (
               {statusMeta.message}
             </p>
 
-            {result.verificationStatus === 'declined' && result.declineNote && (
-              <div className="rounded-lg bg-[#7A1C24]/6 dark:bg-[#450A0A]/35 border border-[#7A1C24]/25 dark:border-[#7F1D1D] px-3.5 py-2.5 text-xs text-[#1C1917] dark:text-[#EDEAE4] space-y-0.5">
-                <p className="font-bold uppercase tracking-wider text-[10px] text-[#7A1C24] dark:text-[#FCA5A5]">
-                  {isAr ? 'ملاحظة المراجع' : 'MODERATOR NOTE'}
-                </p>
-                <p className="leading-relaxed">{result.declineNote}</p>
-              </div>
-            )}
+            {(result.verificationStatus === 'declined' ||
+              (result.verificationStatus === 'verified' && !result.hasPendingUpdate)) &&
+              result.declineNote && (
+                <div className="rounded-lg bg-[#7A1C24]/6 dark:bg-[#450A0A]/35 border border-[#7A1C24]/25 dark:border-[#7F1D1D] px-3.5 py-2.5 text-xs text-[#1C1917] dark:text-[#EDEAE4] space-y-0.5">
+                  <p className="font-bold uppercase tracking-wider text-[10px] text-[#7A1C24] dark:text-[#FCA5A5]">
+                    {result.verificationStatus === 'verified'
+                      ? isAr
+                        ? 'ملاحظة على التعديل الأخير'
+                        : 'LAST EDIT NOTE'
+                      : isAr
+                        ? 'ملاحظة المراجع'
+                        : 'MODERATOR NOTE'}
+                  </p>
+                  <p className="leading-relaxed">{result.declineNote}</p>
+                </div>
+              )}
 
             {result.submissionId && (onEditSubmission || onDeleteBusiness || onRequestSellerSignIn) && (
               <div className="pt-1 flex flex-wrap items-center justify-end gap-2">

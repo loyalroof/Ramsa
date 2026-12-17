@@ -8,10 +8,12 @@ import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import type {
   BusinessCategory,
   BusinessContactChannels,
+  BusinessVerificationStatus,
   CraftId,
   DashboardState,
   FamilyBusiness,
   MemoryCraftTag,
+  PreviousApprovedBusinessData,
   ScanLog,
   VisitorSignup,
 } from './src/types';
@@ -758,103 +760,152 @@ async function startServer() {
       },
     };
 
-    const callTranslateModel = async (model: 'gemini-4-hydrogen' | 'gemini-3.5-flash-lite') => {
+    let clientAborted = false;
+    const activeControllers = new Set<AbortController>();
+    res.on('close', () => {
+      if (!res.writableEnded) {
+        clientAborted = true;
+        for (const ctrl of activeControllers) {
+          ctrl.abort();
+        }
+      }
+    });
+
+    const callTranslateModel = async (
+      model: 'gemini-4-hydrogen' | 'gemini-3.5-flash-lite',
+      batch: typeof misses
+    ) => {
+      if (clientAborted) {
+        const abortErr = new Error('Client closed connection');
+        abortErr.name = 'AbortError';
+        throw abortErr;
+      }
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 12000);
+      activeControllers.add(controller);
+      const timer = setTimeout(() => controller.abort(), 25000);
       try {
         return await ai.models.generateContent({
           model,
           contents: [
             {
-              text: `${promptInstruction}\n\nRecords JSON:\n${JSON.stringify(misses)}`,
+              text: `${promptInstruction}\n\nRecords JSON:\n${JSON.stringify(batch)}`,
             },
           ],
           config: {
             ...schemaConfig,
             abortSignal: controller.signal,
             thinkingConfig: {
-              thinkingLevel:
-                model === 'gemini-4-hydrogen' ? ThinkingLevel.LOW : ThinkingLevel.MINIMAL,
+              thinkingLevel: ThinkingLevel.MINIMAL,
             },
           },
         });
       } finally {
         clearTimeout(timer);
+        activeControllers.delete(controller);
       }
     };
 
     try {
-      let response;
-      try {
-        response = await callTranslateModel('gemini-4-hydrogen');
-      } catch {
-        response = await callTranslateModel('gemini-3.5-flash-lite');
+      const CHUNK_SIZE = 8;
+      const chunks: Array<typeof misses> = [];
+      for (let i = 0; i < misses.length; i += CHUNK_SIZE) {
+        chunks.push(misses.slice(i, i + CHUNK_SIZE));
       }
 
-      const rawJson = (response.text ?? '{}')
-        .trim()
-        .replace(/^```(?:json)?\s*/i, '')
-        .replace(/```$/i, '')
-        .trim();
+      let usedFallback = false;
+      await Promise.all(
+        chunks.map(async (batch) => {
+          try {
+            let response;
+            try {
+              response = await callTranslateModel('gemini-4-hydrogen', batch);
+            } catch (primaryErr) {
+              if (clientAborted || res.writableEnded) throw primaryErr;
+              response = await callTranslateModel('gemini-3.5-flash-lite', batch);
+            }
 
-      const parsed = JSON.parse(rawJson || '{}') as {
-        translations?: Array<{
-          id?: string;
-          businessName?: string;
-          familyOwner?: string;
-          offerings?: string;
-          town?: string;
-          products?: string[];
-        }>;
-      };
+            if (clientAborted || res.writableEnded) return;
 
-      const missById = new Map(misses.map((m) => [m.id, m]));
-      if (Array.isArray(parsed.translations)) {
-        for (const entry of parsed.translations) {
-          if (!entry || typeof entry.id !== 'string') continue;
-          const orig = missById.get(entry.id);
-          if (!orig) continue;
+            const rawJson = (response.text ?? '{}')
+              .trim()
+              .replace(/^```(?:json)?\s*/i, '')
+              .replace(/```$/i, '')
+              .trim();
 
-          const translatedProducts = orig.products.map((origName, idx) => {
-            const candidate = Array.isArray(entry.products) ? entry.products[idx] : '';
-            const cleaned = typeof candidate === 'string' ? candidate.trim() : '';
-            const resolved = cleaned || translateOrTransliterateText(origName, targetLang);
-            return normalizeProductUnitTranslation(resolved, targetLang);
-          });
+            const parsed = JSON.parse(rawJson || '{}') as {
+              translations?: Array<{
+                id?: string;
+                businessName?: string;
+                familyOwner?: string;
+                offerings?: string;
+                town?: string;
+                products?: string[];
+              }>;
+            };
 
-          const translated: MakerTranslationResult = {
-            businessName:
-              (entry.businessName || '').trim() ||
-              translateOrTransliterateText(orig.businessName, targetLang),
-            familyOwner: orig.familyOwner
-              ? (entry.familyOwner || '').trim() ||
-                translateOrTransliterateText(orig.familyOwner, targetLang)
-              : '',
-            offerings:
-              (entry.offerings || '').trim() ||
-              translateOrTransliterateText(orig.offerings, targetLang),
-            town:
-              (entry.town || '').trim() ||
-              translateOrTransliterateText(orig.town, targetLang),
-            products: translatedProducts,
-          };
+            const missById = new Map(batch.map((m) => [m.id, m]));
+            if (Array.isArray(parsed.translations)) {
+              for (const entry of parsed.translations) {
+                if (!entry || typeof entry.id !== 'string') continue;
+                const orig = missById.get(entry.id);
+                if (!orig) continue;
 
-          makerTranslationCache.set(makeCacheKey(orig), translated);
-          resolvedMap[orig.id] = translated;
-        }
+                const translatedProducts = orig.products.map((origName, idx) => {
+                  const candidate = Array.isArray(entry.products) ? entry.products[idx] : '';
+                  const cleaned = typeof candidate === 'string' ? candidate.trim() : '';
+                  const resolved = cleaned || translateOrTransliterateText(origName, targetLang);
+                  return normalizeProductUnitTranslation(resolved, targetLang);
+                });
+
+                const translated: MakerTranslationResult = {
+                  businessName:
+                    (entry.businessName || '').trim() ||
+                    translateOrTransliterateText(orig.businessName, targetLang),
+                  familyOwner: orig.familyOwner
+                    ? (entry.familyOwner || '').trim() ||
+                      translateOrTransliterateText(orig.familyOwner, targetLang)
+                    : '',
+                  offerings:
+                    (entry.offerings || '').trim() ||
+                    translateOrTransliterateText(orig.offerings, targetLang),
+                  town:
+                    (entry.town || '').trim() ||
+                    translateOrTransliterateText(orig.town, targetLang),
+                  products: translatedProducts,
+                };
+
+                makerTranslationCache.set(makeCacheKey(orig), translated);
+                resolvedMap[orig.id] = translated;
+              }
+            }
+
+            for (const item of batch) {
+              if (!resolvedMap[item.id]) {
+                resolvedMap[item.id] = buildFallbackTranslation(item, targetLang);
+              }
+            }
+          } catch {
+            usedFallback = true;
+            for (const item of batch) {
+              resolvedMap[item.id] = buildFallbackTranslation(item, targetLang);
+            }
+          }
+        })
+      );
+
+      if (clientAborted || res.writableEnded) {
+        return;
       }
 
+      res.json({ translations: resolvedMap, fallback: usedFallback });
+    } catch {
+      if (clientAborted || res.writableEnded) {
+        return;
+      }
       for (const item of misses) {
         if (!resolvedMap[item.id]) {
           resolvedMap[item.id] = buildFallbackTranslation(item, targetLang);
         }
-      }
-
-      res.json({ translations: resolvedMap, fallback: false });
-    } catch (err) {
-      console.warn('Maker dynamic translation fallback activated:', err);
-      for (const item of misses) {
-        resolvedMap[item.id] = buildFallbackTranslation(item, targetLang);
       }
       res.json({ translations: resolvedMap, fallback: true });
     }
@@ -1274,9 +1325,11 @@ async function startServer() {
         verified: bucket === 'verified',
         hasPendingUpdate: Boolean(match.hasPendingUpdate && match.pendingUpdate),
         pendingUpdate: match.pendingUpdate,
+        hasPreviousApprovedData: Boolean(match.previousApprovedData),
         declineNote: match.declineNote,
         createdAt: match.createdAt,
         moderatedAt: match.moderatedAt,
+        ...(match.updatedAt ? { updatedAt: match.updatedAt } : {}),
         hasSellerPasscode: Boolean(normalizeSellerPasscode(match.sellerPasscode)),
       },
     });
@@ -1325,9 +1378,11 @@ async function startServer() {
       verified: bucket === 'verified',
       hasPendingUpdate: Boolean(match.hasPendingUpdate && match.pendingUpdate),
       pendingUpdate: match.pendingUpdate,
+      hasPreviousApprovedData: Boolean(match.previousApprovedData),
       declineNote: match.declineNote,
       createdAt: match.createdAt,
       moderatedAt: match.moderatedAt,
+      ...(match.updatedAt ? { updatedAt: match.updatedAt } : {}),
       hasSellerPasscode: Boolean(storedPasscode),
     };
 
@@ -1427,9 +1482,11 @@ async function startServer() {
         verified: bucket === 'verified',
         hasPendingUpdate: Boolean(updated.hasPendingUpdate && updated.pendingUpdate),
         pendingUpdate: updated.pendingUpdate,
+        hasPreviousApprovedData: Boolean(updated.previousApprovedData),
         declineNote: updated.declineNote,
         createdAt: updated.createdAt,
         moderatedAt: updated.moderatedAt,
+        ...(updated.updatedAt ? { updatedAt: updated.updatedAt } : {}),
         hasSellerPasscode: true,
       },
     });
@@ -1625,6 +1682,9 @@ async function startServer() {
           ...biz,
           verificationStatus: 'verified',
           verified: true,
+          hasPendingUpdate: false,
+          pendingUpdate: undefined,
+          previousApprovedData: undefined,
           declineNote: undefined,
           moderatedAt: nowIso,
         };
@@ -1648,6 +1708,7 @@ async function startServer() {
       undefined,
       'verified'
     );
+    const fallbackSubId = normalizeSellerSubmissionId(req.body?.submissionId);
     const declineNote =
       typeof req.body?.declineNote === 'string'
         ? req.body.declineNote.trim().slice(0, 280)
@@ -1657,17 +1718,55 @@ async function startServer() {
     let found = false;
 
     state.familyBusinesses = state.familyBusinesses.map((biz) => {
-      if (biz.id === id) {
-        found = true;
+      const matchesId = biz.id === id;
+      const matchesSubId =
+        Boolean(fallbackSubId) &&
+        normalizeSellerSubmissionId(biz.submissionId) === fallbackSubId;
+      if (!matchesId && !matchesSubId) return biz;
+      found = true;
+
+      if (nextStatus === 'declined' && biz.previousApprovedData) {
+        const prev = biz.previousApprovedData;
         return {
           ...biz,
-          verificationStatus: nextStatus,
-          verified: nextStatus === 'verified',
-          declineNote: nextStatus === 'verified' ? undefined : declineNote || undefined,
+          businessName: prev.businessName,
+          arabicName: prev.arabicName,
+          businessNameEn: prev.businessNameEn,
+          familyOwner: prev.familyOwner,
+          familyOwnerAr: prev.familyOwnerAr,
+          familyOwnerEn: prev.familyOwnerEn,
+          town: prev.town,
+          category: prev.category,
+          offerings: prev.offerings,
+          offeringsAr: prev.offeringsAr,
+          offeringsEn: prev.offeringsEn,
+          products: prev.products,
+          photos: prev.photos ?? biz.photos,
+          contact: prev.contact,
+          contactChannels: prev.contactChannels,
+          language: prev.language || biz.language,
+          verificationStatus: 'verified',
+          verified: true,
+          hasPendingUpdate: false,
+          pendingUpdate: undefined,
+          previousApprovedData: undefined,
+          declineNote: declineNote || undefined,
           moderatedAt: nowIso,
+          updatedAt: nowIso,
         };
       }
-      return biz;
+
+      return {
+        ...biz,
+        verificationStatus: nextStatus,
+        verified: nextStatus === 'verified',
+        hasPendingUpdate: false,
+        pendingUpdate: undefined,
+        previousApprovedData: undefined,
+        declineNote: nextStatus === 'verified' ? undefined : declineNote || undefined,
+        moderatedAt: nowIso,
+        updatedAt: nowIso,
+      };
     });
 
     if (!found) {
@@ -1684,10 +1783,15 @@ async function startServer() {
       submissionId,
       businessName,
       arabicName,
+      businessNameEn,
       familyOwner,
+      familyOwnerAr,
+      familyOwnerEn,
       town,
       category,
       offerings,
+      offeringsAr,
+      offeringsEn,
       products: incomingProducts,
       photos: incomingPhotos,
       contact,
@@ -1697,10 +1801,15 @@ async function startServer() {
       submissionId?: string;
       businessName?: string;
       arabicName?: string;
+      businessNameEn?: string;
       familyOwner?: string;
+      familyOwnerAr?: string;
+      familyOwnerEn?: string;
       town?: string;
       category?: BusinessCategory;
       offerings?: string;
+      offeringsAr?: string;
+      offeringsEn?: string;
       products?: Array<{ name?: string; nameEn?: string; nameAr?: string; price?: string; image?: string }>;
       photos?: string[];
       contact?: string;
@@ -1767,10 +1876,10 @@ async function startServer() {
       return;
     }
 
-    const state = readStore();
     const nowIso = new Date().toISOString();
+    const state = readStore();
     let matched = false;
-    let isPendingUpdateMode = false;
+    let movedFromApproved = false;
 
     state.familyBusinesses = state.familyBusinesses.map((biz) => {
       if ((biz.submissionId || '').trim().toUpperCase() !== cleanSubId) {
@@ -1778,60 +1887,306 @@ async function startServer() {
       }
       matched = true;
       const currentBucket = normalizeCheckStatusBucket(biz.verificationStatus, biz.verified);
-      if (currentBucket === 'verified') {
-        isPendingUpdateMode = true;
-        return {
-          ...biz,
-          verificationStatus: 'verified',
-          verified: true,
-          hasPendingUpdate: true,
-          pendingUpdate: {
-            businessName: cleanBiz,
-            arabicName: (arabicName ?? '').trim() || undefined,
-            familyOwner: cleanOwner,
-            town: cleanTown,
-            category: cleanCategory,
-            offerings: cleanOfferings,
-            products: cleanProducts.length > 0 ? cleanProducts : undefined,
-            ...(cleanPhotos && cleanPhotos.length > 0 ? { photos: cleanPhotos } : {}),
-            contact: cleanContact,
-            ...(cleanChannels ? { contactChannels: cleanChannels } : {}),
-            submittedAt: nowIso,
-            language: language === 'ar' ? 'ar' : 'en',
-          },
-        };
+      const previousApprovedData: PreviousApprovedBusinessData | undefined =
+        currentBucket === 'verified'
+          ? {
+              businessName: biz.businessName,
+              arabicName: biz.arabicName,
+              businessNameEn: biz.businessNameEn,
+              familyOwner: biz.familyOwner,
+              familyOwnerAr: biz.familyOwnerAr,
+              familyOwnerEn: biz.familyOwnerEn,
+              town: biz.town,
+              category: biz.category,
+              offerings: biz.offerings,
+              offeringsAr: biz.offeringsAr,
+              offeringsEn: biz.offeringsEn,
+              products: biz.products,
+              photos: biz.photos,
+              contact: biz.contact,
+              contactChannels: biz.contactChannels,
+              language: biz.language,
+              moderatedAt: biz.moderatedAt,
+            }
+          : currentBucket === 'pending' && biz.previousApprovedData
+            ? biz.previousApprovedData
+            : undefined;
+
+      if (previousApprovedData) {
+        movedFromApproved = true;
       }
 
       return {
         ...biz,
         businessName: cleanBiz,
         arabicName: (arabicName ?? '').trim() || undefined,
+        businessNameEn: (businessNameEn ?? '').trim() || undefined,
         familyOwner: cleanOwner,
+        familyOwnerAr: (familyOwnerAr ?? '').trim() || undefined,
+        familyOwnerEn: (familyOwnerEn ?? '').trim() || undefined,
         town: cleanTown,
         category: cleanCategory,
         offerings: cleanOfferings,
+        offeringsAr: (offeringsAr ?? '').trim() || undefined,
+        offeringsEn: (offeringsEn ?? '').trim() || undefined,
         products: cleanProducts.length > 0 ? cleanProducts : undefined,
         ...(cleanPhotos && cleanPhotos.length > 0 ? { photos: cleanPhotos } : {}),
         contact: cleanContact,
         contactChannels: cleanChannels,
+        language: language === 'ar' ? 'ar' : 'en',
         verificationStatus: 'pending',
         verified: false,
         hasPendingUpdate: false,
         pendingUpdate: undefined,
+        previousApprovedData,
+        moderatedAt: undefined,
+        updatedAt: nowIso,
         declineNote: undefined,
       };
     });
 
-    if (matched) {
-      writeStore(state);
+    if (!matched) {
+      const upsertedBusiness: FamilyBusiness = {
+        id: `biz-${Date.now()}`,
+        submissionId: cleanSubId,
+        businessName: cleanBiz,
+        arabicName: (arabicName ?? '').trim() || undefined,
+        businessNameEn: (businessNameEn ?? '').trim() || undefined,
+        familyOwner: cleanOwner,
+        familyOwnerAr: (familyOwnerAr ?? '').trim() || undefined,
+        familyOwnerEn: (familyOwnerEn ?? '').trim() || undefined,
+        town: cleanTown,
+        category: cleanCategory,
+        offerings: cleanOfferings,
+        offeringsAr: (offeringsAr ?? '').trim() || undefined,
+        offeringsEn: (offeringsEn ?? '').trim() || undefined,
+        products: cleanProducts.length > 0 ? cleanProducts : undefined,
+        photos: cleanPhotos && cleanPhotos.length > 0 ? cleanPhotos : undefined,
+        contact: cleanContact,
+        ...(cleanChannels ? { contactChannels: cleanChannels } : {}),
+        language: language === 'ar' ? 'ar' : 'en',
+        verificationStatus: 'pending',
+        verified: false,
+        hasPendingUpdate: false,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      state.familyBusinesses = [upsertedBusiness, ...state.familyBusinesses].slice(0, 60);
     }
+
+    writeStore(state);
 
     res.json({
       ok: true,
-      matched,
-      hasPendingUpdate: isPendingUpdateMode,
+      matched: true,
+      hasPendingUpdate: false,
+      movedFromApproved,
       submissionId: cleanSubId,
       businessName: cleanBiz,
+      dashboard: sanitizeDashboardForClient(state),
+    });
+  });
+
+  app.post('/api/businesses/:id/moderator-edit', (req, res) => {
+    const { id } = req.params;
+    const {
+      submissionId,
+      oldBusinessName,
+      oldContact,
+      businessName,
+      arabicName,
+      businessNameEn,
+      familyOwner,
+      familyOwnerAr,
+      familyOwnerEn,
+      town,
+      category,
+      offerings,
+      offeringsAr,
+      offeringsEn,
+      products: incomingProducts,
+      photos: incomingPhotos,
+      contact,
+      contactChannels: incomingContactChannels,
+      language,
+      verificationStatus: fallbackStatusRaw,
+    } = req.body as {
+      submissionId?: string;
+      oldBusinessName?: string;
+      oldContact?: string;
+      businessName?: string;
+      arabicName?: string;
+      businessNameEn?: string;
+      familyOwner?: string;
+      familyOwnerAr?: string;
+      familyOwnerEn?: string;
+      town?: string;
+      category?: BusinessCategory;
+      offerings?: string;
+      offeringsAr?: string;
+      offeringsEn?: string;
+      products?: Array<{ name?: string; nameEn?: string; nameAr?: string; price?: string; image?: string }>;
+      photos?: string[];
+      contact?: string;
+      contactChannels?: BusinessContactChannels;
+      language?: 'en' | 'ar';
+      verificationStatus?: BusinessVerificationStatus;
+    };
+
+    const cleanSubId = normalizeSellerSubmissionId(submissionId);
+    const cleanOldKey =
+      oldBusinessName && oldContact
+        ? `${oldBusinessName.trim().toLowerCase()}|${oldContact.trim().toLowerCase()}`
+        : '';
+    const cleanBiz = (businessName ?? '').trim();
+    const cleanOwner = (familyOwner ?? '').trim();
+    const cleanTown = (town ?? '').trim();
+    const cleanChannels = sanitizeContactChannels(incomingContactChannels);
+    const cleanContact =
+      (contact ?? '').trim() || (cleanChannels ? buildCombinedContactString(cleanChannels) : '');
+    const cleanCategory = VALID_BUSINESS_CATEGORIES.includes(category as BusinessCategory)
+      ? (category as BusinessCategory)
+      : 'Al-Sadu & Textiles';
+
+    const cleanProducts = Array.isArray(incomingProducts)
+      ? incomingProducts
+          .filter((item) => item && typeof item === 'object')
+          .map((item) => {
+            const name = typeof item.name === 'string' ? item.name.trim().slice(0, 140) : '';
+            const nameEn = typeof item.nameEn === 'string' ? item.nameEn.trim().slice(0, 140) : '';
+            const nameAr = typeof item.nameAr === 'string' ? item.nameAr.trim().slice(0, 140) : '';
+            const price = typeof item.price === 'string' ? item.price.trim().slice(0, 60) : '';
+            const rawImg = typeof item.image === 'string' ? item.image.trim() : '';
+            const validImg =
+              rawImg.startsWith('https://') ||
+              rawImg.startsWith('http://') ||
+              rawImg.startsWith('data:image/')
+                ? rawImg
+                : undefined;
+            return {
+              name,
+              ...(nameEn ? { nameEn } : {}),
+              ...(nameAr ? { nameAr } : {}),
+              price,
+              ...(validImg ? { image: validImg } : {}),
+            };
+          })
+          .filter((item) => item.name.length > 0)
+      : [];
+
+    const hasExplicitPhotos = Array.isArray(incomingPhotos);
+    const cleanPhotos = hasExplicitPhotos
+      ? incomingPhotos
+          .filter((url): url is string => typeof url === 'string')
+          .map((url) => url.trim())
+          .filter(
+            (url) =>
+              url.startsWith('https://') ||
+              url.startsWith('http://') ||
+              url.startsWith('data:image/')
+          )
+      : undefined;
+
+    const cleanOfferings = (offerings ?? '').trim();
+    const hasCompleteProduct = cleanProducts.some((p) => p.name.length > 0 && p.price.length > 0);
+
+    if (!cleanBiz || !cleanTown || !cleanOfferings || !cleanContact || !hasCompleteProduct) {
+      res.status(400).json({
+        error: 'Please fill in all required listing fields before saving changes.',
+      });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const state = readStore();
+    let updatedRecord: FamilyBusiness | null = null;
+
+    state.familyBusinesses = state.familyBusinesses.map((biz) => {
+      const matchesId = biz.id === id;
+      const matchesSubId =
+        Boolean(cleanSubId) && normalizeSellerSubmissionId(biz.submissionId) === cleanSubId;
+      const bizKey = `${biz.businessName.trim().toLowerCase()}|${biz.contact.trim().toLowerCase()}`;
+      const matchesOldKey = Boolean(cleanOldKey) && bizKey === cleanOldKey;
+      if (!matchesId && !matchesSubId && !matchesOldKey) {
+        return biz;
+      }
+
+      const preservedBucket = normalizeCheckStatusBucket(biz.verificationStatus, biz.verified);
+      const isVerified = preservedBucket === 'verified';
+      const nextPhotos =
+        cleanPhotos !== undefined
+          ? cleanPhotos.length > 0
+            ? cleanPhotos
+            : undefined
+          : biz.photos;
+
+      updatedRecord = {
+        ...biz,
+        ...(cleanSubId && !biz.submissionId ? { submissionId: cleanSubId } : {}),
+        businessName: cleanBiz,
+        arabicName: (arabicName ?? '').trim() || undefined,
+        businessNameEn: (businessNameEn ?? '').trim() || undefined,
+        familyOwner: cleanOwner,
+        familyOwnerAr: (familyOwnerAr ?? '').trim() || undefined,
+        familyOwnerEn: (familyOwnerEn ?? '').trim() || undefined,
+        town: cleanTown,
+        category: cleanCategory,
+        offerings: cleanOfferings,
+        offeringsAr: (offeringsAr ?? '').trim() || undefined,
+        offeringsEn: (offeringsEn ?? '').trim() || undefined,
+        products: cleanProducts.length > 0 ? cleanProducts : undefined,
+        photos: nextPhotos,
+        contact: cleanContact,
+        contactChannels: cleanChannels,
+        language: language === 'ar' ? 'ar' : 'en',
+        verificationStatus: preservedBucket,
+        verified: isVerified,
+        hasPendingUpdate: false,
+        pendingUpdate: undefined,
+        previousApprovedData: undefined,
+        ...(isVerified ? { declineNote: undefined } : {}),
+        moderatedAt: nowIso,
+        updatedAt: nowIso,
+      };
+      return updatedRecord;
+    });
+
+    if (!updatedRecord) {
+      const fallbackBucket = normalizeCheckStatusBucket(fallbackStatusRaw, fallbackStatusRaw === 'verified');
+      const createdRecord: FamilyBusiness = {
+        id: id && id.startsWith('biz-') ? id : `biz-${Date.now()}`,
+        ...(cleanSubId ? { submissionId: cleanSubId } : {}),
+        businessName: cleanBiz,
+        arabicName: (arabicName ?? '').trim() || undefined,
+        businessNameEn: (businessNameEn ?? '').trim() || undefined,
+        familyOwner: cleanOwner,
+        familyOwnerAr: (familyOwnerAr ?? '').trim() || undefined,
+        familyOwnerEn: (familyOwnerEn ?? '').trim() || undefined,
+        town: cleanTown,
+        category: cleanCategory,
+        offerings: cleanOfferings,
+        offeringsAr: (offeringsAr ?? '').trim() || undefined,
+        offeringsEn: (offeringsEn ?? '').trim() || undefined,
+        products: cleanProducts.length > 0 ? cleanProducts : undefined,
+        photos: cleanPhotos && cleanPhotos.length > 0 ? cleanPhotos : undefined,
+        contact: cleanContact,
+        ...(cleanChannels ? { contactChannels: cleanChannels } : {}),
+        language: language === 'ar' ? 'ar' : 'en',
+        verificationStatus: fallbackBucket,
+        verified: fallbackBucket === 'verified',
+        hasPendingUpdate: false,
+        createdAt: nowIso,
+        moderatedAt: nowIso,
+        updatedAt: nowIso,
+      };
+      updatedRecord = createdRecord;
+      state.familyBusinesses = [createdRecord, ...state.familyBusinesses].slice(0, 60);
+    }
+
+    writeStore(state);
+    res.json({
+      ok: true,
+      business: sanitizeBusinessForClient(updatedRecord),
       dashboard: sanitizeDashboardForClient(state),
     });
   });
@@ -1840,6 +2195,7 @@ async function startServer() {
     const { id } = req.params;
     const rawAction = req.body?.action ?? req.body?.decision;
     const action = rawAction === 'decline' ? 'decline' : 'approve';
+    const fallbackSubId = normalizeSellerSubmissionId(req.body?.submissionId);
     const declineNote =
       typeof req.body?.declineNote === 'string'
         ? req.body.declineNote.trim().slice(0, 280)
@@ -1849,7 +2205,11 @@ async function startServer() {
     let found = false;
 
     state.familyBusinesses = state.familyBusinesses.map((biz) => {
-      if (biz.id !== id) return biz;
+      const matchesId = biz.id === id;
+      const matchesSubId =
+        Boolean(fallbackSubId) &&
+        normalizeSellerSubmissionId(biz.submissionId) === fallbackSubId;
+      if (!matchesId && !matchesSubId) return biz;
       found = true;
       if (action === 'approve' && biz.pendingUpdate) {
         const upd = biz.pendingUpdate;
@@ -1865,6 +2225,7 @@ async function startServer() {
           photos: Array.isArray(upd.photos) ? upd.photos : biz.photos,
           contact: upd.contact,
           contactChannels: upd.contactChannels ?? biz.contactChannels,
+          language: upd.language || biz.language,
           businessNameEn: undefined,
           familyOwnerAr: undefined,
           familyOwnerEn: undefined,
@@ -1876,14 +2237,30 @@ async function startServer() {
           pendingUpdate: undefined,
           declineNote: undefined,
           moderatedAt: nowIso,
+          updatedAt: nowIso,
+        };
+      }
+      if (action === 'approve') {
+        return {
+          ...biz,
+          verificationStatus: 'verified',
+          verified: true,
+          hasPendingUpdate: false,
+          pendingUpdate: undefined,
+          declineNote: undefined,
+          moderatedAt: nowIso,
+          updatedAt: nowIso,
         };
       }
       return {
         ...biz,
+        verificationStatus: 'verified',
+        verified: true,
         hasPendingUpdate: false,
         pendingUpdate: undefined,
-        ...(declineNote ? { declineNote } : {}),
+        declineNote: declineNote || undefined,
         moderatedAt: nowIso,
+        updatedAt: nowIso,
       };
     });
 

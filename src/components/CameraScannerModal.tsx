@@ -85,6 +85,11 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
   const streamRef = useRef<MediaStream | null>(null);
   const analyzeAbortRef = useRef<AbortController | null>(null);
   const flipTimerRef = useRef<number | null>(null);
+  const switchingCameraRef = useRef(false);
+  const activeRequestIdRef = useRef(0);
+  const activeDeviceIdRef = useRef<string | null>(null);
+  const preferredDeviceIdRef = useRef<string | null>(null);
+  const lastDeviceByModeRef = useRef<Partial<Record<'environment' | 'user', string>>>({});
 
   const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
   const [cameraReady, setCameraReady] = useState(false);
@@ -98,38 +103,59 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
 
   const isOpenRef = useRef(isOpen);
   isOpenRef.current = isOpen;
+  const facingModeRef = useRef(facingMode);
+  facingModeRef.current = facingMode;
 
-  const stopCamera = useCallback(() => {
-    if (analyzeAbortRef.current) {
-      analyzeAbortRef.current.abort();
-      analyzeAbortRef.current = null;
-    }
+  const clearFlipCooldown = useCallback(() => {
     if (flipTimerRef.current !== null) {
       window.clearTimeout(flipTimerRef.current);
       flipTimerRef.current = null;
     }
+    switchingCameraRef.current = false;
+    setSwitchingCamera(false);
+  }, []);
+
+  const stopCamera = useCallback(() => {
+    activeRequestIdRef.current += 1;
+    if (analyzeAbortRef.current) {
+      analyzeAbortRef.current.abort();
+      analyzeAbortRef.current = null;
+    }
     if (streamRef.current) {
-      streamRef.current.getTracks().forEach((t) => {
+      streamRef.current.getTracks().forEach((track) => {
         try {
-          t.stop();
+          track.stop();
         } catch {
           // Ignore track stop errors
         }
       });
       streamRef.current = null;
     }
-    if (videoRef.current) {
-      videoRef.current.srcObject = null;
+    const video = videoRef.current;
+    if (video) {
+      const attachedStream = video.srcObject as MediaStream | null;
+      if (attachedStream) {
+        attachedStream.getTracks().forEach((track) => {
+          try {
+            track.stop();
+          } catch {
+            // Ignore track stop errors
+          }
+        });
+      }
+      video.srcObject = null;
     }
     setCameraReady(false);
   }, []);
 
   const startCamera = useCallback(
-    async (mode: 'environment' | 'user') => {
+    async (mode: 'environment' | 'user', preferredDeviceId: string | null = null) => {
       stopCamera();
+      const requestId = ++activeRequestIdRef.current;
       setCameraError(null);
 
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        clearFlipCooldown();
         setCameraError(
           lang === 'ar'
             ? 'الكاميرا المباشرة غير متاحة في هذا المتصفح. يمكنك رفع صورة الحرفة أدناه.'
@@ -138,62 +164,116 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
         return;
       }
 
-      try {
-        let stream: MediaStream;
+      const requestVideoStream = async (): Promise<MediaStream> => {
+        if (preferredDeviceId) {
+          try {
+            return await navigator.mediaDevices.getUserMedia({
+              video: {
+                deviceId: { exact: preferredDeviceId },
+                width: { ideal: 1280 },
+                height: { ideal: 960 },
+              },
+              audio: false,
+            });
+          } catch (err) {
+            const errName = (err as { name?: string })?.name;
+            if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
+              throw err;
+            }
+          }
+        }
+
         try {
-          stream = await navigator.mediaDevices.getUserMedia({
+          return await navigator.mediaDevices.getUserMedia({
             video: {
-              facingMode: { exact: mode },
+              facingMode: { ideal: mode },
               width: { ideal: 1280 },
               height: { ideal: 960 },
             },
             audio: false,
           });
-        } catch {
-          stream = await navigator.mediaDevices.getUserMedia({
+        } catch (err) {
+          const errName = (err as { name?: string })?.name;
+          if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
+            throw err;
+          }
+          return await navigator.mediaDevices.getUserMedia({
             video: {
-              facingMode: mode,
-              width: { ideal: 1280 },
-              height: { ideal: 960 },
+              facingMode: { ideal: mode },
             },
             audio: false,
           });
         }
+      };
 
-        if (!isOpenRef.current) {
-          stream.getTracks().forEach((t) => t.stop());
+      try {
+        const stream = await requestVideoStream();
+
+        if (!isOpenRef.current || requestId !== activeRequestIdRef.current) {
+          stream.getTracks().forEach((track) => {
+            try {
+              track.stop();
+            } catch {
+              // Ignore track stop errors
+            }
+          });
           return;
         }
 
         streamRef.current = stream;
+        const activeTrack = stream.getVideoTracks()[0];
+        const settings = activeTrack?.getSettings?.();
+        const resolvedDeviceId = settings?.deviceId ?? preferredDeviceId ?? null;
+        activeDeviceIdRef.current = resolvedDeviceId;
+        if (resolvedDeviceId) {
+          lastDeviceByModeRef.current[mode] = resolvedDeviceId;
+        }
+
         const video = videoRef.current;
         if (video) {
           video.srcObject = stream;
           await video.play().catch(() => {});
         }
-        if (isOpenRef.current) {
+        if (isOpenRef.current && requestId === activeRequestIdRef.current) {
           setCameraReady(true);
         }
       } catch {
-        if (isOpenRef.current) {
+        if (isOpenRef.current && requestId === activeRequestIdRef.current) {
           setCameraError(
             lang === 'ar'
               ? 'لم يتم تفعيل الكاميرا. استخدم زر «رفع صورة الحرفة» أدناه لمسح أي صورة محفوظة.'
               : 'Camera access was not enabled. Use Upload Craft Photo below to scan any saved picture.'
           );
         }
+      } finally {
+        if (requestId === activeRequestIdRef.current) {
+          if (flipTimerRef.current !== null) {
+            window.clearTimeout(flipTimerRef.current);
+          }
+          flipTimerRef.current = window.setTimeout(() => {
+            flipTimerRef.current = null;
+            switchingCameraRef.current = false;
+            if (isOpenRef.current) {
+              setSwitchingCamera(false);
+            }
+          }, 250);
+        }
       }
     },
-    [lang, stopCamera]
+    [clearFlipCooldown, lang, stopCamera]
   );
 
   useEffect(() => {
     if (isOpen) {
       setScanError(null);
       setPreviewDataUrl(null);
-      void startCamera(facingMode);
+      void startCamera(facingMode, preferredDeviceIdRef.current);
     } else {
       stopCamera();
+      clearFlipCooldown();
+      preferredDeviceIdRef.current = null;
+      activeDeviceIdRef.current = null;
+      lastDeviceByModeRef.current = {};
       setAnalyzing(false);
       setScanError(null);
       setPreviewDataUrl(null);
@@ -201,7 +281,7 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
     return () => {
       stopCamera();
     };
-  }, [isOpen, facingMode, startCamera, stopCamera]);
+  }, [isOpen, facingMode, startCamera, stopCamera, clearFlipCooldown]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -347,19 +427,67 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
     analyzeImageDataUrl(dataUrl, 'image/jpeg');
   };
 
-  const handleFlipCamera = () => {
+  const handleFlipCamera = async () => {
+    if (switchingCameraRef.current || analyzing) return;
     onPlayClick();
+
+    switchingCameraRef.current = true;
     setSwitchingCamera(true);
-    setFacingMode((prev) => (prev === 'environment' ? 'user' : 'environment'));
     if (flipTimerRef.current !== null) {
       window.clearTimeout(flipTimerRef.current);
-    }
-    flipTimerRef.current = window.setTimeout(() => {
       flipTimerRef.current = null;
-      if (isOpenRef.current) {
-        setSwitchingCamera(false);
+    }
+
+    const nextMode: 'environment' | 'user' =
+      facingModeRef.current === 'user' ? 'environment' : 'user';
+
+    let nextDeviceId: string | null = null;
+    try {
+      if (navigator.mediaDevices?.enumerateDevices) {
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        if (!isOpenRef.current) {
+          clearFlipCooldown();
+          return;
+        }
+        const videoInputs = devices.filter(
+          (device) => device.kind === 'videoinput' && Boolean(device.deviceId)
+        );
+
+        if (videoInputs.length > 1) {
+          const currentId = activeDeviceIdRef.current;
+          const rememberedId = lastDeviceByModeRef.current[nextMode];
+          const rememberedMatch =
+            rememberedId && rememberedId !== currentId
+              ? videoInputs.find((d) => d.deviceId === rememberedId)
+              : undefined;
+
+          if (rememberedMatch) {
+            nextDeviceId = rememberedMatch.deviceId;
+          } else {
+            const labelPattern =
+              nextMode === 'user'
+                ? /\b(front|user|selfie)\b/i
+                : /\b(back|rear|environment)\b/i;
+            const labelMatch = videoInputs.find(
+              (d) => d.deviceId !== currentId && labelPattern.test(d.label)
+            );
+            if (labelMatch) {
+              nextDeviceId = labelMatch.deviceId;
+            } else {
+              const currentIdx = videoInputs.findIndex((d) => d.deviceId === currentId);
+              const nextIdx = currentIdx >= 0 ? (currentIdx + 1) % videoInputs.length : 0;
+              nextDeviceId = videoInputs[nextIdx].deviceId;
+            }
+          }
+        }
       }
-    }, 350);
+    } catch {
+      nextDeviceId = null;
+    }
+
+    preferredDeviceIdRef.current = nextDeviceId;
+    facingModeRef.current = nextMode;
+    setFacingMode((prev) => (prev === 'user' ? 'environment' : 'user'));
   };
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -426,7 +554,7 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
                 onClick={handleFlipCamera}
                 disabled={switchingCamera || analyzing}
                 aria-label={lang === 'ar' ? 'تبديل الكاميرا' : 'Flip camera'}
-                className="min-h-[40px] px-2.5 rounded-xl border border-[#E6E2DC] dark:border-[#24313F] bg-[#FAF9F6] dark:bg-[#0B1117] text-xs font-semibold text-[#1C1917] dark:text-[#EDEAE4] inline-flex items-center gap-1.5 hover:border-[#9C6631]"
+                className="min-h-[40px] px-2.5 rounded-xl border border-[#E6E2DC] dark:border-[#24313F] bg-[#FAF9F6] dark:bg-[#0B1117] text-xs font-semibold text-[#1C1917] dark:text-[#EDEAE4] inline-flex items-center gap-1.5 hover:border-[#9C6631] disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <SwitchCamera className="w-4 h-4 text-[#9C6631] dark:text-[#D4A36A] shrink-0" />
                 <span className="hidden sm:inline">
@@ -442,6 +570,7 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
           <div className="relative h-56 sm:h-72 max-w-2xl mx-auto w-full rounded-xl overflow-hidden bg-[#1C1917] dark:bg-[#0B1117] border border-[#E6E2DC] dark:border-[#24313F] flex items-center justify-center">
             <video
               ref={videoRef}
+              autoPlay
               playsInline
               muted
               className={`w-full h-full object-cover ${facingMode === 'user' ? '-scale-x-100' : ''} ${
@@ -453,9 +582,9 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
               <button
                 type="button"
                 onClick={handleFlipCamera}
-                disabled={switchingCamera}
+                disabled={switchingCamera || analyzing}
                 aria-label={lang === 'ar' ? 'تبديل الكاميرا الأمامية والخلفية' : 'Flip camera'}
-                className="absolute bottom-3 end-3 min-h-[38px] px-3 py-1.5 rounded-xl bg-[#0B1117]/75 hover:bg-[#0B1117]/90 border border-[#F4F1EA]/25 text-[#F4F1EA] text-xs font-semibold inline-flex items-center gap-1.5 backdrop-blur-xs transition-colors"
+                className="absolute bottom-3 end-3 min-h-[38px] px-3 py-1.5 rounded-xl bg-[#0B1117]/75 hover:bg-[#0B1117]/90 border border-[#F4F1EA]/25 text-[#F4F1EA] text-xs font-semibold inline-flex items-center gap-1.5 backdrop-blur-xs transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <SwitchCamera className="w-4 h-4 shrink-0 text-[#D4A36A]" />
                 <span>
@@ -484,7 +613,7 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
                     type="button"
                     onClick={() => {
                       onPlayClick();
-                      startCamera(facingMode);
+                      void startCamera(facingMode, preferredDeviceIdRef.current);
                     }}
                     className="mt-3 min-h-[40px] px-4 py-1.5 rounded-lg text-xs font-semibold bg-[#24313F] text-[#F4F1EA] inline-flex items-center gap-2 hover:bg-[#314254]"
                   >

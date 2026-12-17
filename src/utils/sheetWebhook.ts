@@ -130,23 +130,23 @@ function readStringField(row: Record<string, unknown>, keys: string[]): string {
   return '';
 }
 
-export async function fetchVerifiedMakersFromSheet(): Promise<FamilyBusiness[]> {
+export async function fetchVerifiedMakersFromSheet(): Promise<FamilyBusiness[] | null> {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-    return [];
+    return null;
   }
   try {
     const res = await fetch(GOOGLE_SHEET_WEBHOOK_URL, {
       method: 'GET',
       cache: 'no-store',
     });
-    if (!res.ok) return [];
+    if (!res.ok) return null;
 
     const data = (await res.json().catch(() => null)) as {
       makers?: unknown;
     } | null;
 
     if (!data || !Array.isArray(data.makers)) {
-      return [];
+      return null;
     }
 
     const parsed: FamilyBusiness[] = [];
@@ -245,6 +245,12 @@ export async function fetchVerifiedMakersFromSheet(): Promise<FamilyBusiness[]> 
         'WhatsApp',
         'Phone, WhatsApp, or Instagram',
       ]);
+      const submissionId = readStringField(row, [
+        'submissionId',
+        'Submission ID',
+        'submission_id',
+        'refId',
+      ]);
       const createdAt =
         readStringField(row, ['createdAt', 'timestamp', 'Timestamp']) ||
         new Date().toISOString();
@@ -317,6 +323,7 @@ export async function fetchVerifiedMakersFromSheet(): Promise<FamilyBusiness[]> 
 
       parsed.push({
         id: `sheet-maker-${idx}-${businessName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+        ...(submissionId ? { submissionId: submissionId.toUpperCase() } : {}),
         businessName,
         arabicName: arabicName || undefined,
         businessNameEn: businessNameEn || undefined,
@@ -340,7 +347,7 @@ export async function fetchVerifiedMakersFromSheet(): Promise<FamilyBusiness[]> 
     return parsed;
   } catch (err) {
     console.warn('Unable to load verified makers from Google Sheet:', err);
-    return [];
+    return null;
   }
 }
 

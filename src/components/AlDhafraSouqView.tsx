@@ -215,6 +215,7 @@ interface AlDhafraSouqViewProps {
   cachedBusinessSubmissions?: CachedBusinessSubmission[];
   onRemoveCachedBusinessSubmission?: (submissionId: string) => void;
   openFamilyFormSignal?: number;
+  openSellerPanelSignal?: number;
   highlightFamilySection?: boolean;
   onCreateBusiness: (
     payload: {
@@ -257,6 +258,7 @@ export const AlDhafraSouqView: React.FC<AlDhafraSouqViewProps> = ({
   cachedBusinessSubmissions,
   onRemoveCachedBusinessSubmission,
   openFamilyFormSignal = 0,
+  openSellerPanelSignal = 0,
   highlightFamilySection = false,
   onCreateBusiness,
   onExploreCraft,
@@ -288,6 +290,7 @@ export const AlDhafraSouqView: React.FC<AlDhafraSouqViewProps> = ({
     null
   );
   const [openedCraftId, setOpenedCraftId] = useState<CraftId | null>(null);
+  const [localSellerPanelSignal, setLocalSellerPanelSignal] = useState(0);
   const craftExplorerRef = useRef<HTMLElement | null>(null);
 
   const toggleProductSelection = (bizId: string, prodIdx: number) => {
@@ -433,7 +436,20 @@ export const AlDhafraSouqView: React.FC<AlDhafraSouqViewProps> = ({
   const inFlightTranslationKeysRef = useRef<Set<string>>(new Set());
 
   const verifiedBusinesses = useMemo(
-    () => businesses.filter((biz) => isVerifiedFamilyBusiness(biz)),
+    () =>
+      businesses.filter((biz) => {
+        const raw = biz as unknown as Record<string, unknown>;
+        if (
+          raw.status === 'archived' ||
+          raw.verificationStatus === 'archived' ||
+          raw.archived === true ||
+          raw.deleted === true ||
+          raw.isDeleted === true
+        ) {
+          return false;
+        }
+        return isVerifiedFamilyBusiness(biz);
+      }),
     [businesses]
   );
 
@@ -466,13 +482,13 @@ export const AlDhafraSouqView: React.FC<AlDhafraSouqViewProps> = ({
 
       if (lang === 'ar') {
         const hasArName = Boolean(
-          biz.arabicName || ARABIC_SCRIPT_RE.test(biz.businessName)
+          biz.arabicName?.trim() || ARABIC_SCRIPT_RE.test(biz.businessName)
         );
         const hasArOwner =
           !biz.familyOwner.trim() ||
-          Boolean(biz.familyOwnerAr || ARABIC_SCRIPT_RE.test(biz.familyOwner));
+          Boolean(biz.familyOwnerAr?.trim() || ARABIC_SCRIPT_RE.test(biz.familyOwner));
         const hasArOfferings = Boolean(
-          biz.offeringsAr || ARABIC_SCRIPT_RE.test(biz.offerings)
+          biz.offeringsAr?.trim() || ARABIC_SCRIPT_RE.test(biz.offerings)
         );
         const hasArTown = Boolean(
           AL_DHAFRA_TOWN_AR[biz.town] || ARABIC_SCRIPT_RE.test(biz.town)
@@ -480,7 +496,7 @@ export const AlDhafraSouqView: React.FC<AlDhafraSouqViewProps> = ({
         const hasArProducts =
           prodNames.length === 0 ||
           (biz.products || []).every(
-            (p) => Boolean(p.nameAr) || ARABIC_SCRIPT_RE.test(p.name)
+            (p) => Boolean(p.nameAr?.trim()) || ARABIC_SCRIPT_RE.test(p.name)
           );
 
         if (!hasArName || !hasArOwner || !hasArOfferings || !hasArTown || !hasArProducts) {
@@ -496,13 +512,13 @@ export const AlDhafraSouqView: React.FC<AlDhafraSouqViewProps> = ({
         }
       } else {
         const hasEnName = Boolean(
-          biz.businessNameEn || !ARABIC_SCRIPT_RE.test(biz.businessName)
+          biz.businessNameEn?.trim() || !ARABIC_SCRIPT_RE.test(biz.businessName)
         );
         const hasEnOwner =
           !biz.familyOwner.trim() ||
-          Boolean(biz.familyOwnerEn || !ARABIC_SCRIPT_RE.test(biz.familyOwner));
+          Boolean(biz.familyOwnerEn?.trim() || !ARABIC_SCRIPT_RE.test(biz.familyOwner));
         const hasEnOfferings = Boolean(
-          biz.offeringsEn || !ARABIC_SCRIPT_RE.test(biz.offerings)
+          biz.offeringsEn?.trim() || !ARABIC_SCRIPT_RE.test(biz.offerings)
         );
         const hasEnTown = Boolean(
           AL_DHAFRA_TOWN_AR[biz.town] || !ARABIC_SCRIPT_RE.test(biz.town)
@@ -510,7 +526,7 @@ export const AlDhafraSouqView: React.FC<AlDhafraSouqViewProps> = ({
         const hasEnProducts =
           prodNames.length === 0 ||
           (biz.products || []).every(
-            (p) => Boolean(p.nameEn) || !ARABIC_SCRIPT_RE.test(p.name)
+            (p) => Boolean(p.nameEn?.trim()) || !ARABIC_SCRIPT_RE.test(p.name)
           );
 
         if (!hasEnName || !hasEnOwner || !hasEnOfferings || !hasEnTown || !hasEnProducts) {
@@ -728,7 +744,11 @@ export const AlDhafraSouqView: React.FC<AlDhafraSouqViewProps> = ({
               type="button"
               onClick={() => {
                 onPlayClick();
-                onNavigateSellerSignIn?.();
+                if (onNavigateSellerSignIn) {
+                  onNavigateSellerSignIn();
+                } else {
+                  setLocalSellerPanelSignal((prev) => prev + 1);
+                }
               }}
               className="ramsa-btn-tactile min-h-[44px] px-4 py-2.5 rounded-xl border border-[#7A1C24]/45 dark:border-[#E2858D]/45 bg-[#FAF9F6] dark:bg-[#0B1117] text-[#7A1C24] dark:text-[#E2858D] text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 hover:bg-[#7A1C24]/6 dark:hover:bg-[#E2858D]/10 transition-colors cursor-pointer"
             >
@@ -904,45 +924,52 @@ export const AlDhafraSouqView: React.FC<AlDhafraSouqViewProps> = ({
 
               const displayName =
                 lang === 'ar'
-                  ? biz.arabicName ||
+                  ? biz.arabicName?.trim() ||
                     (ARABIC_SCRIPT_RE.test(biz.businessName)
                       ? biz.businessName
-                      : dyn?.businessName || translateOrTransliterateText(biz.businessName, 'ar'))
-                  : biz.businessNameEn ||
+                      : dyn?.businessName ||
+                        translateOrTransliterateText(biz.businessNameEn || biz.businessName, 'ar'))
+                  : biz.businessNameEn?.trim() ||
                     (!ARABIC_SCRIPT_RE.test(biz.businessName)
                       ? biz.businessName
-                      : dyn?.businessName || translateOrTransliterateText(biz.businessName, 'en'));
+                      : dyn?.businessName ||
+                        translateOrTransliterateText(biz.businessName || biz.arabicName || '', 'en'));
 
               const secondaryName =
                 lang === 'ar'
-                  ? biz.businessNameEn ||
+                  ? biz.businessNameEn?.trim() ||
                     (!ARABIC_SCRIPT_RE.test(biz.businessName) ? biz.businessName : null)
-                  : biz.arabicName ||
+                  : biz.arabicName?.trim() ||
                     (ARABIC_SCRIPT_RE.test(biz.businessName) ? biz.businessName : null);
 
-              const rawOwner = biz.familyOwner.trim();
+              const rawOwner =
+                lang === 'ar'
+                  ? (biz.familyOwnerAr || biz.familyOwner).trim()
+                  : (biz.familyOwnerEn || biz.familyOwner).trim();
               const displayOwner = !rawOwner
                 ? ''
                 : lang === 'ar'
-                  ? biz.familyOwnerAr ||
+                  ? biz.familyOwnerAr?.trim() ||
                     (ARABIC_SCRIPT_RE.test(rawOwner)
                       ? rawOwner
                       : dyn?.familyOwner || translateOrTransliterateText(rawOwner, 'ar'))
-                  : biz.familyOwnerEn ||
+                  : biz.familyOwnerEn?.trim() ||
                     (!ARABIC_SCRIPT_RE.test(rawOwner)
                       ? rawOwner
                       : dyn?.familyOwner || translateOrTransliterateText(rawOwner, 'en'));
 
               const displayOfferings =
                 lang === 'ar'
-                  ? biz.offeringsAr ||
+                  ? biz.offeringsAr?.trim() ||
                     (ARABIC_SCRIPT_RE.test(biz.offerings)
                       ? biz.offerings
-                      : dyn?.offerings || translateOrTransliterateText(biz.offerings, 'ar'))
-                  : biz.offeringsEn ||
+                      : dyn?.offerings ||
+                        translateOrTransliterateText(biz.offeringsEn || biz.offerings, 'ar'))
+                  : biz.offeringsEn?.trim() ||
                     (!ARABIC_SCRIPT_RE.test(biz.offerings)
                       ? biz.offerings
-                      : dyn?.offerings || translateOrTransliterateText(biz.offerings, 'en'));
+                      : dyn?.offerings ||
+                        translateOrTransliterateText(biz.offerings || biz.offeringsAr || '', 'en'));
 
               const displayCategory =
                 lang === 'ar' ? BUSINESS_CATEGORY_AR[biz.category] || biz.category : biz.category;
@@ -1981,6 +2008,7 @@ export const AlDhafraSouqView: React.FC<AlDhafraSouqViewProps> = ({
         onSellerSignOut={onSellerSignOut}
         lastSubmittedBusinessId={lastSubmittedBusinessId}
         openFormSignal={openFamilyFormSignal}
+        openSellerPanelSignal={openSellerPanelSignal + localSellerPanelSignal}
         highlighted={highlightFamilySection}
         hideDirectory={true}
         onPlayClick={onPlayClick}

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Bell, Check, Copy, ExternalLink, Mail, MessageCircle, Send, ShieldCheck, Store } from 'lucide-react';
 import { AL_DHAFRA_TOWN_AR, BUSINESS_CATEGORY_AR, INTEREST_OPTIONS } from '../data/heritageData';
 import { UI_COPY, type Lang } from '../i18n/translations';
@@ -13,6 +13,8 @@ import { PrivacyConsentCheckbox } from './PrivacyConsentCheckbox';
 import { PrivacyPolicyModal } from './PrivacyPolicyModal';
 import { ScrollReveal } from './ScrollReveal';
 import { renderTextWithLtrPhones } from '../utils/formatPhoneBidi';
+import { hasArabicScript, translateOrTransliterateText } from '../utils/bilingualText';
+import { isNetworkOffline, useOnlineStatus } from '../hooks/useOnlineStatus';
 
 interface KeepRamsaGoingFormProps {
   lang?: Lang;
@@ -31,8 +33,20 @@ interface KeepRamsaGoingFormProps {
   ) => Promise<void>;
 }
 
+interface DynamicMakerTranslation {
+  businessName: string;
+  familyOwner: string;
+  offerings: string;
+  town: string;
+  products?: string[];
+}
+
 const ARABIC_SCRIPT_RE = /[\u0600-\u06FF]/;
 const RAMSA_TEAM_EMAIL = 'connect.ramsa@gmail.com';
+
+function buildMakerCacheKey(biz: FamilyBusiness, lang: Lang): string {
+  return `${biz.id}:${lang}:${biz.businessName}|${biz.familyOwner}|${biz.offerings}|${biz.town}`;
+}
 
 function matchMakerCategoryForCraft(craft?: CraftStory): BusinessCategory | null {
   if (!craft) return null;
@@ -150,31 +164,214 @@ export const KeepRamsaGoingForm: React.FC<KeepRamsaGoingFormProps> = ({
     }
   };
 
-  const getMakerName = (maker: FamilyBusiness) =>
-    lang === 'ar'
-      ? maker.arabicName || maker.businessName
-      : maker.businessNameEn || maker.businessName;
+  const isOnline = useOnlineStatus();
+  const [dynamicTranslations, setDynamicTranslations] = useState<
+    Record<string, DynamicMakerTranslation>
+  >({});
+  const attemptedTranslationKeysRef = useRef<Set<string>>(new Set());
+  const inFlightTranslationKeysRef = useRef<Set<string>>(new Set());
 
-  const getOwnerName = (maker: FamilyBusiness) =>
-    lang === 'ar'
-      ? maker.familyOwnerAr || maker.familyOwner
-      : maker.familyOwnerEn || maker.familyOwner;
+  useEffect(() => {
+    if (!isOnline || isNetworkOffline() || approvedMakers.length === 0) return;
 
-  const getTownName = (maker: FamilyBusiness) =>
-    lang === 'ar'
-      ? AL_DHAFRA_TOWN_AR[maker.town] || maker.town
-      : maker.town;
+    const itemsToTranslate: Array<{
+      id: string;
+      cacheKey: string;
+      businessName: string;
+      familyOwner: string;
+      offerings: string;
+      town: string;
+      products: string[];
+    }> = [];
+
+    for (const biz of approvedMakers) {
+      const cacheKey = buildMakerCacheKey(biz, lang);
+      if (
+        dynamicTranslations[cacheKey] ||
+        attemptedTranslationKeysRef.current.has(cacheKey) ||
+        inFlightTranslationKeysRef.current.has(cacheKey)
+      ) {
+        continue;
+      }
+
+      if (lang === 'ar') {
+        const hasArName = Boolean(biz.arabicName?.trim() || hasArabicScript(biz.businessName));
+        const hasArOwner =
+          !biz.familyOwner.trim() ||
+          Boolean(biz.familyOwnerAr?.trim() || hasArabicScript(biz.familyOwner));
+        const hasArOfferings = Boolean(biz.offeringsAr?.trim() || hasArabicScript(biz.offerings));
+        const hasArTown = Boolean(AL_DHAFRA_TOWN_AR[biz.town] || hasArabicScript(biz.town));
+
+        if (!hasArName || !hasArOwner || !hasArOfferings || !hasArTown) {
+          itemsToTranslate.push({
+            id: biz.id,
+            cacheKey,
+            businessName: biz.businessName,
+            familyOwner: biz.familyOwner,
+            offerings: biz.offerings,
+            town: biz.town,
+            products: [],
+          });
+        }
+      } else {
+        const hasEnName = Boolean(biz.businessNameEn?.trim() || !hasArabicScript(biz.businessName));
+        const hasEnOwner =
+          !biz.familyOwner.trim() ||
+          Boolean(biz.familyOwnerEn?.trim() || !hasArabicScript(biz.familyOwner));
+        const hasEnOfferings = Boolean(biz.offeringsEn?.trim() || !hasArabicScript(biz.offerings));
+        const hasEnTown = Boolean(AL_DHAFRA_TOWN_AR[biz.town] || !hasArabicScript(biz.town));
+
+        if (!hasEnName || !hasEnOwner || !hasEnOfferings || !hasEnTown) {
+          itemsToTranslate.push({
+            id: biz.id,
+            cacheKey,
+            businessName: biz.businessName,
+            familyOwner: biz.familyOwner,
+            offerings: biz.offerings,
+            town: biz.town,
+            products: [],
+          });
+        }
+      }
+    }
+
+    if (itemsToTranslate.length === 0) return;
+
+    const controller = new AbortController();
+    const requestKeys = itemsToTranslate.map((item) => item.cacheKey);
+    requestKeys.forEach((key) => inFlightTranslationKeysRef.current.add(key));
+
+    const runTranslation = async () => {
+      try {
+        const res = await fetch('/api/translate-makers', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            targetLang: lang,
+            items: itemsToTranslate.map((item) => ({
+              id: item.id,
+              businessName: item.businessName,
+              familyOwner: item.familyOwner,
+              offerings: item.offerings,
+              town: item.town,
+              products: item.products,
+            })),
+          }),
+        });
+
+        if (!res.ok) {
+          requestKeys.forEach((key) => attemptedTranslationKeysRef.current.add(key));
+          return;
+        }
+
+        const data = (await res.json().catch(() => null)) as {
+          translations?: Record<string, DynamicMakerTranslation>;
+          fallback?: boolean;
+        } | null;
+
+        if (data?.translations && Object.keys(data.translations).length > 0) {
+          setDynamicTranslations((prev) => {
+            const next = { ...prev };
+            for (const item of itemsToTranslate) {
+              const translated = data.translations?.[item.id];
+              if (translated) {
+                next[item.cacheKey] = translated;
+                attemptedTranslationKeysRef.current.add(item.cacheKey);
+              }
+            }
+            return next;
+          });
+        }
+
+        if (data?.fallback) {
+          requestKeys.forEach((key) => attemptedTranslationKeysRef.current.add(key));
+        }
+      } catch (err) {
+        if ((err as { name?: string })?.name !== 'AbortError') {
+          requestKeys.forEach((key) => attemptedTranslationKeysRef.current.add(key));
+        }
+      } finally {
+        requestKeys.forEach((key) => inFlightTranslationKeysRef.current.delete(key));
+      }
+    };
+
+    void runTranslation();
+
+    return () => {
+      controller.abort();
+      requestKeys.forEach((key) => inFlightTranslationKeysRef.current.delete(key));
+    };
+  }, [lang, approvedMakers, dynamicTranslations, isOnline]);
+
+  const getMakerName = (maker: FamilyBusiness) => {
+    const dyn = dynamicTranslations[buildMakerCacheKey(maker, lang)];
+    return lang === 'ar'
+      ? maker.arabicName?.trim() ||
+        (hasArabicScript(maker.businessName)
+          ? maker.businessName
+          : dyn?.businessName ||
+            translateOrTransliterateText(maker.businessNameEn || maker.businessName, 'ar'))
+      : maker.businessNameEn?.trim() ||
+        (!hasArabicScript(maker.businessName)
+          ? maker.businessName
+          : dyn?.businessName ||
+            translateOrTransliterateText(maker.businessName || maker.arabicName || '', 'en'));
+  };
+
+  const getOwnerName = (maker: FamilyBusiness) => {
+    const dyn = dynamicTranslations[buildMakerCacheKey(maker, lang)];
+    const rawOwner =
+      lang === 'ar'
+        ? maker.familyOwnerAr || maker.familyOwner
+        : maker.familyOwnerEn || maker.familyOwner;
+    if (!rawOwner.trim()) return '';
+    return lang === 'ar'
+      ? maker.familyOwnerAr?.trim() ||
+        (hasArabicScript(rawOwner)
+          ? rawOwner
+          : dyn?.familyOwner || translateOrTransliterateText(rawOwner, 'ar'))
+      : maker.familyOwnerEn?.trim() ||
+        (!hasArabicScript(rawOwner)
+          ? rawOwner
+          : dyn?.familyOwner || translateOrTransliterateText(rawOwner, 'en'));
+  };
+
+  const getTownName = (maker: FamilyBusiness) => {
+    const dyn = dynamicTranslations[buildMakerCacheKey(maker, lang)];
+    return lang === 'ar'
+      ? AL_DHAFRA_TOWN_AR[maker.town] ||
+        (hasArabicScript(maker.town)
+          ? maker.town
+          : dyn?.town || translateOrTransliterateText(maker.town, 'ar'))
+      : AL_DHAFRA_TOWN_AR[maker.town]
+        ? maker.town
+        : !hasArabicScript(maker.town)
+          ? maker.town
+          : dyn?.town || translateOrTransliterateText(maker.town, 'en');
+  };
+
+  const getMakerOfferings = (maker: FamilyBusiness) => {
+    const dyn = dynamicTranslations[buildMakerCacheKey(maker, lang)];
+    return lang === 'ar'
+      ? maker.offeringsAr?.trim() ||
+        (hasArabicScript(maker.offerings)
+          ? maker.offerings
+          : dyn?.offerings ||
+            translateOrTransliterateText(maker.offeringsEn || maker.offerings, 'ar'))
+      : maker.offeringsEn?.trim() ||
+        (!hasArabicScript(maker.offerings)
+          ? maker.offerings
+          : dyn?.offerings ||
+            translateOrTransliterateText(maker.offerings || maker.offeringsAr || '', 'en'));
+  };
 
   const getCategoryName = (maker: FamilyBusiness) =>
     lang === 'ar' ? BUSINESS_CATEGORY_AR[maker.category] || maker.category : maker.category;
 
   const selectedMakerName = selectedMaker ? getMakerName(selectedMaker) : '';
   const selectedOwnerName = selectedMaker ? getOwnerName(selectedMaker) : '';
-  const selectedOfferings = selectedMaker
-    ? lang === 'ar'
-      ? selectedMaker.offeringsAr || selectedMaker.offerings
-      : selectedMaker.offeringsEn || selectedMaker.offerings
-    : '';
+  const selectedOfferings = selectedMaker ? getMakerOfferings(selectedMaker) : '';
   const selectedTown = selectedMaker ? getTownName(selectedMaker) : '';
   const selectedCategory = selectedMaker ? getCategoryName(selectedMaker) : '';
   const whatsappDigits = selectedMaker ? extractWhatsappDigits(selectedMaker.contact) : '';
@@ -433,7 +630,10 @@ export const KeepRamsaGoingForm: React.FC<KeepRamsaGoingFormProps> = ({
                 </div>
 
                 <div className="pt-2.5 border-t border-[#E6E2DC] dark:border-[#24313F] space-y-3">
-                  <p className="text-xs sm:text-sm leading-relaxed text-[#57534E] dark:text-[#9BA8B5]">
+                  <p
+                    dir={hasArabicScript(selectedOfferings) ? 'rtl' : 'ltr'}
+                    className="text-xs sm:text-sm leading-relaxed text-[#57534E] dark:text-[#9BA8B5]"
+                  >
                     {selectedOfferings}
                   </p>
 

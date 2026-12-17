@@ -167,6 +167,26 @@ export interface PendingBusinessUpdate {
   language?: 'en' | 'ar';
 }
 
+export interface PreviousApprovedBusinessData {
+  businessName: string;
+  arabicName?: string;
+  businessNameEn?: string;
+  familyOwner: string;
+  familyOwnerAr?: string;
+  familyOwnerEn?: string;
+  town: string;
+  category: BusinessCategory;
+  offerings: string;
+  offeringsAr?: string;
+  offeringsEn?: string;
+  products?: BusinessProduct[];
+  photos?: string[];
+  contact: string;
+  contactChannels?: BusinessContactChannels;
+  language?: 'en' | 'ar';
+  moderatedAt?: string;
+}
+
 export interface FamilyBusiness {
   id: string;
   submissionId?: string;
@@ -189,8 +209,10 @@ export interface FamilyBusiness {
   verified?: boolean;
   hasPendingUpdate?: boolean;
   pendingUpdate?: PendingBusinessUpdate;
+  previousApprovedData?: PreviousApprovedBusinessData;
   declineNote?: string;
   moderatedAt?: string;
+  updatedAt?: string;
   createdAt: string;
   privacyConsent?: boolean;
   privacyPolicyVersion?: string;
@@ -215,9 +237,11 @@ export interface BusinessStatusLookupResult {
   verified: boolean;
   hasPendingUpdate?: boolean;
   pendingUpdate?: PendingBusinessUpdate;
+  hasPreviousApprovedData?: boolean;
   declineNote?: string;
   createdAt: string;
   moderatedAt?: string;
+  updatedAt?: string;
   hasSellerPasscode?: boolean;
 }
 

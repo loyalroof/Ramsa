@@ -159,9 +159,18 @@ interface FamilyBusinessesSectionProps {
       contact: string;
       contactChannels?: BusinessContactChannels;
     } & PrivacyConsentMetadata
-  ) => Promise<{ submissionId?: string; businessName?: string; hasPendingUpdate?: boolean } | void>;
+  ) => Promise<
+    | {
+        submissionId?: string;
+        businessName?: string;
+        hasPendingUpdate?: boolean;
+        movedFromApproved?: boolean;
+      }
+    | void
+  >;
   defaultFormOpen?: boolean;
   openFormSignal?: number;
+  openSellerPanelSignal?: number;
   highlighted?: boolean;
   hideDirectory?: boolean;
   showStats?: boolean;
@@ -199,6 +208,7 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
   onCreateBusiness,
   defaultFormOpen = false,
   openFormSignal = 0,
+  openSellerPanelSignal = 0,
   highlighted = false,
   hideDirectory = false,
   showStats = false,
@@ -219,6 +229,19 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
       setSuccessMsg(null);
     }
   }, [openFormSignal]);
+
+  useEffect(() => {
+    if (openSellerPanelSignal > 0) {
+      setSellerAuthError(null);
+      setSellerPanelOpen(true);
+      const timer = window.setTimeout(() => {
+        sellerPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        const subIdInput = document.getElementById('seller-login-id') as HTMLInputElement | null;
+        subIdInput?.focus({ preventScroll: true });
+      }, 90);
+      return () => window.clearTimeout(timer);
+    }
+  }, [openSellerPanelSignal]);
 
   const [businessName, setBusinessName] = useState('');
   const [arabicName, setArabicName] = useState('');
@@ -452,13 +475,13 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
 
       if (lang === 'ar') {
         const hasArName = Boolean(
-          biz.arabicName || ARABIC_SCRIPT_RE.test(biz.businessName)
+          biz.arabicName?.trim() || ARABIC_SCRIPT_RE.test(biz.businessName)
         );
         const hasArOwner =
           !biz.familyOwner.trim() ||
-          Boolean(biz.familyOwnerAr || ARABIC_SCRIPT_RE.test(biz.familyOwner));
+          Boolean(biz.familyOwnerAr?.trim() || ARABIC_SCRIPT_RE.test(biz.familyOwner));
         const hasArOfferings = Boolean(
-          biz.offeringsAr || ARABIC_SCRIPT_RE.test(biz.offerings)
+          biz.offeringsAr?.trim() || ARABIC_SCRIPT_RE.test(biz.offerings)
         );
         const hasArTown = Boolean(
           AL_DHAFRA_TOWN_AR[biz.town] || ARABIC_SCRIPT_RE.test(biz.town)
@@ -466,7 +489,7 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
         const hasArProducts =
           prodNames.length === 0 ||
           (biz.products || []).every(
-            (p) => Boolean(p.nameAr) || ARABIC_SCRIPT_RE.test(p.name)
+            (p) => Boolean(p.nameAr?.trim()) || ARABIC_SCRIPT_RE.test(p.name)
           );
 
         if (!hasArName || !hasArOwner || !hasArOfferings || !hasArTown || !hasArProducts) {
@@ -482,13 +505,13 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
         }
       } else {
         const hasEnName = Boolean(
-          biz.businessNameEn || !ARABIC_SCRIPT_RE.test(biz.businessName)
+          biz.businessNameEn?.trim() || !ARABIC_SCRIPT_RE.test(biz.businessName)
         );
         const hasEnOwner =
           !biz.familyOwner.trim() ||
-          Boolean(biz.familyOwnerEn || !ARABIC_SCRIPT_RE.test(biz.familyOwner));
+          Boolean(biz.familyOwnerEn?.trim() || !ARABIC_SCRIPT_RE.test(biz.familyOwner));
         const hasEnOfferings = Boolean(
-          biz.offeringsEn || !ARABIC_SCRIPT_RE.test(biz.offerings)
+          biz.offeringsEn?.trim() || !ARABIC_SCRIPT_RE.test(biz.offerings)
         );
         const hasEnTown = Boolean(
           AL_DHAFRA_TOWN_AR[biz.town] || !ARABIC_SCRIPT_RE.test(biz.town)
@@ -496,7 +519,7 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
         const hasEnProducts =
           prodNames.length === 0 ||
           (biz.products || []).every(
-            (p) => Boolean(p.nameEn) || !ARABIC_SCRIPT_RE.test(p.name)
+            (p) => Boolean(p.nameEn?.trim()) || !ARABIC_SCRIPT_RE.test(p.name)
           );
 
         if (!hasEnName || !hasEnOwner || !hasEnOfferings || !hasEnTown || !hasEnProducts) {
@@ -974,13 +997,47 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
           .catch(() => null),
       ]);
 
-      const nextStatus = fsStatus || apiRes;
+      const getRecencyMs = (item: {
+        updatedAt?: string;
+        moderatedAt?: string;
+        createdAt: string;
+      }) =>
+        Math.max(
+          item.updatedAt ? new Date(item.updatedAt).getTime() || 0 : 0,
+          item.moderatedAt ? new Date(item.moderatedAt).getTime() || 0 : 0,
+          new Date(item.createdAt).getTime() || 0
+        );
+
+      const nextStatus =
+        fsStatus && apiRes
+          ? getRecencyMs(fsStatus) >= getRecencyMs(apiRes)
+            ? fsStatus
+            : apiRes
+          : fsStatus || apiRes;
       if (nextStatus) {
         setActiveSeller((prev) =>
           prev
             ? {
                 submissionId: prev.submissionId,
-                business: fsFull || prev.business,
+                business:
+                  fsFull && (!apiRes || getRecencyMs(fsFull) >= getRecencyMs(apiRes))
+                    ? fsFull
+                    : {
+                        ...prev.business,
+                        businessName: nextStatus.businessName,
+                        arabicName: nextStatus.arabicName,
+                        familyOwner: nextStatus.familyOwner,
+                        town: nextStatus.town,
+                        category: nextStatus.category,
+                        offerings: nextStatus.offerings || prev.business.offerings,
+                        products: nextStatus.products ?? prev.business.products,
+                        contact: nextStatus.contact || prev.business.contact,
+                        contactChannels: nextStatus.contactChannels,
+                        verificationStatus: nextStatus.verificationStatus,
+                        verified: nextStatus.verified,
+                        moderatedAt: nextStatus.moderatedAt,
+                        updatedAt: nextStatus.updatedAt,
+                      },
                 statusResult: nextStatus,
               }
             : null
@@ -1014,7 +1071,21 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
               .catch(() => null),
           ]);
 
-      if (fsRecord) {
+      const getRecencyMs = (item: {
+        updatedAt?: string;
+        moderatedAt?: string;
+        createdAt: string;
+      }) =>
+        Math.max(
+          item.updatedAt ? new Date(item.updatedAt).getTime() || 0 : 0,
+          item.moderatedAt ? new Date(item.moderatedAt).getTime() || 0 : 0,
+          new Date(item.createdAt).getTime() || 0
+        );
+
+      const useFirestore =
+        Boolean(fsRecord) && (!apiRes || getRecencyMs(fsRecord!) >= getRecencyMs(apiRes));
+
+      if (fsRecord && useFirestore) {
         handleStartEditSubmission({
           submissionId: fsRecord.submissionId || cleanSubId,
           businessName: fsRecord.businessName,
@@ -1112,7 +1183,15 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
           ? `تم حذف «${deletedBizName}» نهائيًا وتسجيل الخروج من هذا الجهاز.`
           : `Permanently deleted "${deletedBizName}" and signed out from this device.`
       );
-    } catch (err) {
+    } catch (err: unknown) {
+      const errCode = (err as { code?: string })?.code;
+      const errMsg = (err as { message?: string })?.message;
+      console.error('[Seller Modal Delete Active Seller Error]', {
+        code: errCode,
+        message: errMsg,
+        submissionId: cleanSubId,
+        error: err,
+      });
       setSellerDeleteError(
         err instanceof Error
           ? err.message
@@ -1317,6 +1396,8 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
       return;
     }
 
+    setErrorMsg(null);
+    setSuccessMsg(null);
     setSubmitting(true);
     try {
       const submittedName = businessName.trim();
@@ -1347,34 +1428,20 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
         created && typeof created === 'object' && typeof created.submissionId === 'string'
           ? created.submissionId
           : wasEditingId || null;
-      const isLiveUpdate = Boolean(
-        created && typeof created === 'object' && created.hasPendingUpdate
+      const movedFromApproved = Boolean(
+        created &&
+          typeof created === 'object' &&
+          (created.movedFromApproved || created.hasPendingUpdate)
       );
 
-      if (!wasEditingId && refId && isValidSellerPasscode(normalizedPasscode)) {
-        saveSellerSession({ submissionId: refId, passcode: normalizedPasscode });
-        const nowIso = new Date().toISOString();
-        const createdBiz: FamilyBusiness = {
-          id: `local-${refId}`,
-          submissionId: refId,
-          businessName: submittedName,
-          arabicName: submittedArabicName,
-          familyOwner: submittedOwner,
-          town,
-          category,
-          offerings: offerings.trim(),
-          products: cleanProducts,
-          contact: combinedContact,
-          contactChannels,
-          verificationStatus: 'pending',
-          verified: false,
-          createdAt: nowIso,
-          hasSellerPasscode: true,
-        };
-        setActiveSeller({
-          submissionId: refId,
-          business: createdBiz,
-          statusResult: {
+      // Isolate secondary post-save steps so any optional UI/session refresh error cannot override the saved confirmation
+      try {
+        if (!wasEditingId && refId && isValidSellerPasscode(normalizedPasscode)) {
+          saveSellerSession({ submissionId: refId, passcode: normalizedPasscode });
+          const nowIso = new Date().toISOString();
+          const createdBiz: FamilyBusiness = {
+            id: `local-${refId}`,
+            submissionId: refId,
             businessName: submittedName,
             arabicName: submittedArabicName,
             familyOwner: submittedOwner,
@@ -1384,40 +1451,106 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
             products: cleanProducts,
             contact: combinedContact,
             contactChannels,
-            submissionId: refId,
             verificationStatus: 'pending',
             verified: false,
-            hasPendingUpdate: false,
             createdAt: nowIso,
             hasSellerPasscode: true,
-          },
-        });
-        setSellerNotice(null);
-      } else if (wasEditingId && refId) {
-        const refreshedStatus = await lookupMakerSubmissionStatusInFirestore(refId).catch(() => null);
-        setActiveSeller((prev) =>
-          prev && prev.submissionId.trim().toUpperCase() === refId.trim().toUpperCase()
-            ? {
-                ...prev,
-                statusResult: refreshedStatus || {
-                  ...prev.statusResult,
-                  hasPendingUpdate: isLiveUpdate,
-                  verificationStatus: isLiveUpdate ? 'verified' : 'pending',
-                  verified: isLiveUpdate,
-                },
-              }
-            : prev
-        );
+          };
+          setActiveSeller({
+            submissionId: refId,
+            business: createdBiz,
+            statusResult: {
+              businessName: submittedName,
+              arabicName: submittedArabicName,
+              familyOwner: submittedOwner,
+              town,
+              category,
+              offerings: offerings.trim(),
+              products: cleanProducts,
+              contact: combinedContact,
+              contactChannels,
+              submissionId: refId,
+              verificationStatus: 'pending',
+              verified: false,
+              hasPendingUpdate: false,
+              createdAt: nowIso,
+              hasSellerPasscode: true,
+            },
+          });
+          setSellerNotice(null);
+        } else if (wasEditingId && refId) {
+          const nowIso = new Date().toISOString();
+          const refreshedStatus = await lookupMakerSubmissionStatusInFirestore(refId).catch(() => null);
+          const isRefreshedPending =
+            refreshedStatus &&
+            refreshedStatus.verificationStatus === 'pending' &&
+            !refreshedStatus.verified;
+
+          setActiveSeller((prev) =>
+            prev && prev.submissionId.trim().toUpperCase() === refId.trim().toUpperCase()
+              ? {
+                  ...prev,
+                  business: {
+                    ...prev.business,
+                    businessName: submittedName,
+                    arabicName: submittedArabicName,
+                    familyOwner: submittedOwner,
+                    town,
+                    category,
+                    offerings: offerings.trim(),
+                    products: cleanProducts,
+                    contact: combinedContact,
+                    contactChannels,
+                    verificationStatus: 'pending',
+                    verified: false,
+                    hasPendingUpdate: false,
+                    pendingUpdate: undefined,
+                    moderatedAt: undefined,
+                    updatedAt: nowIso,
+                  },
+                  statusResult: isRefreshedPending
+                    ? refreshedStatus
+                    : {
+                        ...prev.statusResult,
+                        businessName: submittedName,
+                        arabicName: submittedArabicName,
+                        familyOwner: submittedOwner,
+                        town,
+                        category,
+                        offerings: offerings.trim(),
+                        products: cleanProducts,
+                        contact: combinedContact,
+                        contactChannels,
+                        verificationStatus: 'pending',
+                        verified: false,
+                        hasPendingUpdate: false,
+                        pendingUpdate: undefined,
+                        moderatedAt: undefined,
+                        updatedAt: nowIso,
+                        hasPreviousApprovedData:
+                          movedFromApproved || prev.statusResult.hasPreviousApprovedData,
+                      },
+                }
+              : prev
+          );
+        }
+      } catch (postSaveErr) {
+        console.warn('Non-fatal post-save UI refresh error:', postSaveErr);
       }
 
+      setErrorMsg(null);
       setSubmittedSubmissionId(refId);
-      setSuccessIsLivePendingUpdate(isLiveUpdate);
+      setSuccessIsLivePendingUpdate(false);
       setCopiedSubmissionId(false);
       setSuccessMsg(
-        isLiveUpdate
-          ? lang === 'ar'
-            ? `تم إرسال تعديلات «${submittedName}» للمراجعة! يبقى مشروعكم المعتمد منشوراً ومتاحاً في سوق الظفرة بينما يراجع فريقنا التعديلات الجديدة.`
-            : `Updates for «${submittedName}» have been submitted for review! Your approved listing remains live in Al Dhafra Souq while our team reviews your edits.`
+        wasEditingId
+          ? movedFromApproved
+            ? lang === 'ar'
+              ? `تم حفظ تعديلات «${submittedName}» ونقل المشروع إلى قيد المراجعة! سيتوقف ظهوره مؤقتًا في سوق الظفرة حتى يعتمد الفريق التعديلات.`
+              : `Updates for «${submittedName}» have been saved and moved to Pending! Your listing is temporarily paused in Al Dhafra Souq until our team approves your edits.`
+            : lang === 'ar'
+              ? `تم حفظ تعديلات «${submittedName}» وإعادة إرسالها للمراجعة والتحقق.`
+              : `Updates for «${submittedName}» have been saved and are pending review and verification.`
           : lang === 'ar'
             ? `شكرًا لكم — تم إرسال طلب «${submittedName}» وهو الآن بانتظار المراجعة والتحقق قبل ظهوره في دليل سوق الظفرة.`
             : `Thank you — your application for «${submittedName}» is now pending review and verification before appearing in the public Al Dhafra Souq directory.`
@@ -1538,7 +1671,7 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
       )}
 
       {/* Active Seller Banner / Card OR Cross-Device Seller Sign-In Panel */}
-      <div ref={sellerPanelRef} className="scroll-mt-24">
+      <div ref={sellerPanelRef} id="seller-sign-in-section" className="scroll-mt-24">
         {sessionRestoring ? (
           <div className="rounded-2xl bg-[#FAF9F6] dark:bg-[#0B1117] border border-[#E6E2DC] dark:border-[#24313F] p-5 flex items-center justify-center gap-3 text-xs sm:text-sm text-[#57534E] dark:text-[#9BA8B5]">
             <Loader2 className="w-4 h-4 animate-spin text-[#7A1C24] dark:text-[#E2858D]" />
@@ -1556,13 +1689,14 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
             const hasPendingEdit = Boolean(bucket === 'verified' && sRes.hasPendingUpdate);
             const displaySellerBizName =
               lang === 'ar'
-                ? b.arabicName ||
+                ? b.arabicName?.trim() ||
                   (hasArabicScript(b.businessName)
                     ? b.businessName
-                    : translateOrTransliterateText(b.businessName, 'ar'))
-                : hasArabicScript(b.businessName)
-                  ? translateOrTransliterateText(b.businessName, 'en')
-                  : b.businessName;
+                    : translateOrTransliterateText(b.businessNameEn || b.businessName, 'ar'))
+                : b.businessNameEn?.trim() ||
+                  (!hasArabicScript(b.businessName)
+                    ? b.businessName
+                    : translateOrTransliterateText(b.businessName || b.arabicName || '', 'en'));
 
             const statusBadge =
               bucket === 'verified'
@@ -1586,11 +1720,20 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
                       cls: 'bg-[#7A1C24]/10 dark:bg-[#E2858D]/15 border-[#7A1C24]/35 dark:border-[#E2858D]/40 text-[#7A1C24] dark:text-[#FCA5A5]',
                       icon: <XCircle className="w-3.5 h-3.5 shrink-0" />,
                     }
-                  : {
-                      label: lang === 'ar' ? 'قيد المراجعة والتحقق' : 'Pending Verification',
-                      cls: 'bg-[#D97706]/12 dark:bg-[#F59E0B]/15 border-[#D97706]/35 dark:border-[#F59E0B]/40 text-[#B45309] dark:text-[#FBBF24]',
-                      icon: <Clock className="w-3.5 h-3.5 shrink-0" />,
-                    };
+                  : sRes.hasPreviousApprovedData
+                    ? {
+                        label:
+                          lang === 'ar'
+                            ? 'تعديل قيد المراجعة · متوقف مؤقتًا'
+                            : 'Edits Pending · Paused Until Approved',
+                        cls: 'bg-[#D97706]/12 dark:bg-[#F59E0B]/15 border-[#D97706]/35 dark:border-[#F59E0B]/40 text-[#B45309] dark:text-[#FBBF24]',
+                        icon: <Clock className="w-3.5 h-3.5 shrink-0" />,
+                      }
+                    : {
+                        label: lang === 'ar' ? 'قيد المراجعة والتحقق' : 'Pending Verification',
+                        cls: 'bg-[#D97706]/12 dark:bg-[#F59E0B]/15 border-[#D97706]/35 dark:border-[#F59E0B]/40 text-[#B45309] dark:text-[#FBBF24]',
+                        icon: <Clock className="w-3.5 h-3.5 shrink-0" />,
+                      };
 
             return (
               <div className="rounded-2xl bg-[#FAF9F6] dark:bg-[#0B1117] border border-[#9C6631]/45 dark:border-[#D4A36A]/45 shadow-sm overflow-hidden">
@@ -1713,14 +1856,21 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
                     </div>
                   </div>
 
-                  {bucket === 'declined' && sRes.declineNote && (
-                    <div className="rounded-xl bg-[#7A1C24]/6 dark:bg-[#450A0A]/35 border border-[#7A1C24]/25 dark:border-[#7F1D1D] px-3.5 py-2.5 text-xs text-[#1C1917] dark:text-[#EDEAE4] space-y-0.5">
-                      <p className="font-bold uppercase tracking-wider text-[10px] text-[#7A1C24] dark:text-[#FCA5A5]">
-                        {lang === 'ar' ? 'ملاحظة المراجع' : 'MODERATOR NOTE'}
-                      </p>
-                      <p className="leading-relaxed">{sRes.declineNote}</p>
-                    </div>
-                  )}
+                  {(bucket === 'declined' || (bucket === 'verified' && !hasPendingEdit)) &&
+                    sRes.declineNote && (
+                      <div className="rounded-xl bg-[#7A1C24]/6 dark:bg-[#450A0A]/35 border border-[#7A1C24]/25 dark:border-[#7F1D1D] px-3.5 py-2.5 text-xs text-[#1C1917] dark:text-[#EDEAE4] space-y-0.5">
+                        <p className="font-bold uppercase tracking-wider text-[10px] text-[#7A1C24] dark:text-[#FCA5A5]">
+                          {bucket === 'verified'
+                            ? lang === 'ar'
+                              ? 'ملاحظة على التعديل الأخير'
+                              : 'LAST EDIT NOTE'
+                            : lang === 'ar'
+                              ? 'ملاحظة المراجع'
+                              : 'MODERATOR NOTE'}
+                        </p>
+                        <p className="leading-relaxed">{sRes.declineNote}</p>
+                      </div>
+                    )}
                 </div>
                 <SaduTrimDivider compact animate={false} />
               </div>
@@ -1815,11 +1965,15 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
                       <div className="relative">
                         <input
                           id="seller-legacy-passcode"
-                          type={showLegacyNewPasscode ? 'text' : 'password'}
+                          name="seller-legacy-pin"
+                          type="text"
                           dir="ltr"
                           maxLength={6}
                           required
-                          autoComplete="new-password"
+                          autoComplete="one-time-code"
+                          data-lpignore="true"
+                          data-1p-ignore="true"
+                          style={{ WebkitTextSecurity: showLegacyNewPasscode ? 'none' : 'disc' } as React.CSSProperties}
                           value={legacyNewPasscode}
                           onChange={(e) =>
                             setLegacyNewPasscode(
@@ -1827,7 +1981,9 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
                             )
                           }
                           placeholder="••••"
-                          className="w-full min-h-[42px] ps-3.5 pe-10 py-2 rounded-xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] text-sm font-mono text-[#1C1917] dark:text-[#EDEAE4] focus:outline-none focus:border-[#1E4632] dark:focus:border-[#7CD4A6]"
+                          className={`w-full min-h-[42px] ps-3.5 pe-10 py-2 rounded-xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] text-sm font-mono text-[#1C1917] dark:text-[#EDEAE4] focus:outline-none focus:border-[#1E4632] dark:focus:border-[#7CD4A6] ${
+                            showLegacyNewPasscode ? '' : 'text-security-disc'
+                          }`}
                         />
                         <button
                           type="button"
@@ -1936,10 +2092,14 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
                         <div className="relative">
                           <input
                             id="seller-login-passcode"
-                            type={showLoginPasscode ? 'text' : 'password'}
+                            name="seller-access-pin"
+                            type="text"
                             dir="ltr"
                             maxLength={6}
-                            autoComplete="current-password"
+                            autoComplete="one-time-code"
+                            data-lpignore="true"
+                            data-1p-ignore="true"
+                            style={{ WebkitTextSecurity: showLoginPasscode ? 'none' : 'disc' } as React.CSSProperties}
                             value={loginPasscodeInput}
                             onChange={(e) => {
                               setLoginPasscodeInput(
@@ -1948,7 +2108,9 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
                               if (sellerAuthError) setSellerAuthError(null);
                             }}
                             placeholder="••••"
-                            className="w-full min-h-[42px] ps-3.5 pe-10 py-2 rounded-xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] text-sm font-mono text-[#1C1917] dark:text-[#EDEAE4] focus:outline-none focus:border-[#7A1C24] dark:focus:border-[#E2858D]"
+                            className={`w-full min-h-[42px] ps-3.5 pe-10 py-2 rounded-xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] text-sm font-mono text-[#1C1917] dark:text-[#EDEAE4] focus:outline-none focus:border-[#7A1C24] dark:focus:border-[#E2858D] ${
+                              showLoginPasscode ? '' : 'text-security-disc'
+                            }`}
                           />
                           <button
                             type="button"
@@ -2603,17 +2765,23 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
               <div className="relative max-w-sm">
                 <input
                   id="biz-seller-passcode"
-                  type={showCreatePasscode ? 'text' : 'password'}
+                  name="biz-seller-pin"
+                  type="text"
                   required
                   dir="ltr"
                   maxLength={6}
-                  autoComplete="new-password"
+                  autoComplete="one-time-code"
+                  data-lpignore="true"
+                  data-1p-ignore="true"
+                  style={{ WebkitTextSecurity: showCreatePasscode ? 'none' : 'disc' } as React.CSSProperties}
                   value={sellerPasscode}
                   onChange={(e) =>
                     setSellerPasscode(e.target.value.replace(/\s+/g, '').slice(0, 6))
                   }
                   placeholder={lang === 'ar' ? 'مثال: 4829 أو LIWA24' : 'e.g. 4829 or LIWA24'}
-                  className="w-full min-h-[42px] ps-3.5 pe-10 py-2 rounded-xl bg-[#FAF9F6] dark:bg-[#0B1117] border border-[#E6E2DC] dark:border-[#24313F] text-sm font-mono text-[#1C1917] dark:text-[#EDEAE4] focus:outline-none focus:border-[#1E4632] dark:focus:border-[#7CD4A6]"
+                  className={`w-full min-h-[42px] ps-3.5 pe-10 py-2 rounded-xl bg-[#FAF9F6] dark:bg-[#0B1117] border border-[#E6E2DC] dark:border-[#24313F] text-sm font-mono text-[#1C1917] dark:text-[#EDEAE4] focus:outline-none focus:border-[#1E4632] dark:focus:border-[#7CD4A6] ${
+                    showCreatePasscode ? '' : 'text-security-disc'
+                  }`}
                 />
                 <button
                   type="button"
@@ -2901,45 +3069,52 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
 
           const displayName =
             lang === 'ar'
-              ? biz.arabicName ||
+              ? biz.arabicName?.trim() ||
                 (ARABIC_SCRIPT_RE.test(biz.businessName)
                   ? biz.businessName
-                  : dyn?.businessName || translateOrTransliterateText(biz.businessName, 'ar'))
-              : biz.businessNameEn ||
+                  : dyn?.businessName ||
+                    translateOrTransliterateText(biz.businessNameEn || biz.businessName, 'ar'))
+              : biz.businessNameEn?.trim() ||
                 (!ARABIC_SCRIPT_RE.test(biz.businessName)
                   ? biz.businessName
-                  : dyn?.businessName || translateOrTransliterateText(biz.businessName, 'en'));
+                  : dyn?.businessName ||
+                    translateOrTransliterateText(biz.businessName || biz.arabicName || '', 'en'));
 
           const secondaryName =
             lang === 'ar'
-              ? biz.businessNameEn ||
+              ? biz.businessNameEn?.trim() ||
                 (!ARABIC_SCRIPT_RE.test(biz.businessName) ? biz.businessName : null)
-              : biz.arabicName ||
+              : biz.arabicName?.trim() ||
                 (ARABIC_SCRIPT_RE.test(biz.businessName) ? biz.businessName : null);
 
-          const rawOwner = biz.familyOwner.trim();
+          const rawOwner =
+            lang === 'ar'
+              ? (biz.familyOwnerAr || biz.familyOwner).trim()
+              : (biz.familyOwnerEn || biz.familyOwner).trim();
           const displayOwner = !rawOwner
             ? ''
             : lang === 'ar'
-              ? biz.familyOwnerAr ||
+              ? biz.familyOwnerAr?.trim() ||
                 (ARABIC_SCRIPT_RE.test(rawOwner)
                   ? rawOwner
                   : dyn?.familyOwner || translateOrTransliterateText(rawOwner, 'ar'))
-              : biz.familyOwnerEn ||
+              : biz.familyOwnerEn?.trim() ||
                 (!ARABIC_SCRIPT_RE.test(rawOwner)
                   ? rawOwner
                   : dyn?.familyOwner || translateOrTransliterateText(rawOwner, 'en'));
 
           const displayOfferings =
             lang === 'ar'
-              ? biz.offeringsAr ||
+              ? biz.offeringsAr?.trim() ||
                 (ARABIC_SCRIPT_RE.test(biz.offerings)
                   ? biz.offerings
-                  : dyn?.offerings || translateOrTransliterateText(biz.offerings, 'ar'))
-              : biz.offeringsEn ||
+                  : dyn?.offerings ||
+                    translateOrTransliterateText(biz.offeringsEn || biz.offerings, 'ar'))
+              : biz.offeringsEn?.trim() ||
                 (!ARABIC_SCRIPT_RE.test(biz.offerings)
                   ? biz.offerings
-                  : dyn?.offerings || translateOrTransliterateText(biz.offerings, 'en'));
+                  : dyn?.offerings ||
+                    translateOrTransliterateText(biz.offerings || biz.offeringsAr || '', 'en'));
 
           const displayCategory =
             lang === 'ar' ? BUSINESS_CATEGORY_AR[biz.category] || biz.category : biz.category;
