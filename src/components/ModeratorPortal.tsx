@@ -51,7 +51,11 @@ import {
 import { renderTextWithLtrPhones } from '../utils/formatPhoneBidi';
 import { normalizeCheckStatusBucket } from '../utils/businessStatus';
 import { formatAedPriceDisplay } from '../utils/businessMedia';
-import { translateOrTransliterateText } from '../utils/bilingualText';
+import {
+  hasArabicScript,
+  normalizeProductUnitTranslation,
+  translateOrTransliterateText,
+} from '../utils/bilingualText';
 import { isNetworkOffline, useOnlineStatus } from '../hooks/useOnlineStatus';
 import { SaduTrimDivider } from './SaduTrimDivider';
 
@@ -354,6 +358,28 @@ interface MergedModeratorBusiness {
   effectiveStatus: 'verified' | 'pending' | 'declined';
 }
 
+interface DynamicMakerTranslation {
+  businessName: string;
+  familyOwner: string;
+  offerings: string;
+  town: string;
+  products?: string[];
+}
+
+function buildModeratorMakerCacheKey(biz: FamilyBusiness, lang: Lang): string {
+  const prodsSig = Array.isArray(biz.products) ? biz.products.map((p) => p.name).join('^') : '';
+  return `${biz.id}:${lang}:${biz.businessName}|${biz.familyOwner}|${biz.offerings}|${biz.town}|${prodsSig}`;
+}
+
+function buildModeratorPendingCacheKey(
+  bizId: string,
+  upd: NonNullable<FamilyBusiness['pendingUpdate']>,
+  lang: Lang
+): string {
+  const prodsSig = Array.isArray(upd.products) ? upd.products.map((p) => p.name).join('^') : '';
+  return `${bizId}__pendingUpdate:${lang}:${upd.businessName}|${upd.familyOwner}|${upd.offerings}|${upd.town}|${prodsSig}`;
+}
+
 function getRequestCategoryLabel(cat: YouthRequestCategory, isAr: boolean): string {
   switch (cat) {
     case 'craft-info':
@@ -433,6 +459,11 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
   const [confirmDeleteBusinessKey, setConfirmDeleteBusinessKey] = useState<string | null>(null);
   const [deletingBusinessKey, setDeletingBusinessKey] = useState<string | null>(null);
   const [declineNotesByKey, setDeclineNotesByKey] = useState<Record<string, string>>({});
+  const [dynamicTranslations, setDynamicTranslations] = useState<
+    Record<string, DynamicMakerTranslation>
+  >({});
+  const attemptedTranslationKeysRef = useRef<Set<string>>(new Set());
+  const inFlightTranslationKeysRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     if (!actionBanner) return;
@@ -740,6 +771,214 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
         (new Date(a.business.createdAt).getTime() || 0)
     );
   }, [firestoreMakers, serverBusinesses, sheetBusinesses, dismissedBusinessKeys, localDeletedKeys]);
+
+  useEffect(() => {
+    if (!isOnline || isNetworkOffline()) return;
+
+    const itemsToTranslate: Array<{
+      id: string;
+      cacheKey: string;
+      businessName: string;
+      familyOwner: string;
+      offerings: string;
+      town: string;
+      products: string[];
+    }> = [];
+
+    for (const entry of mergedBusinesses) {
+      const biz = entry.business;
+      const cacheKey = buildModeratorMakerCacheKey(biz, lang);
+
+      if (
+        !dynamicTranslations[cacheKey] &&
+        !attemptedTranslationKeysRef.current.has(cacheKey) &&
+        !inFlightTranslationKeysRef.current.has(cacheKey)
+      ) {
+        const prodNames = Array.isArray(biz.products)
+          ? biz.products.map((p) => p.name.trim()).filter(Boolean)
+          : [];
+
+        if (lang === 'ar') {
+          const hasArName = Boolean(biz.arabicName?.trim() || hasArabicScript(biz.businessName));
+          const hasArOwner =
+            !biz.familyOwner.trim() ||
+            Boolean(biz.familyOwnerAr?.trim() || hasArabicScript(biz.familyOwner));
+          const hasArOfferings = Boolean(biz.offeringsAr?.trim() || hasArabicScript(biz.offerings));
+          const hasArTown = Boolean(AL_DHAFRA_TOWN_AR[biz.town] || hasArabicScript(biz.town));
+          const hasArProducts =
+            prodNames.length === 0 ||
+            (biz.products || [])
+              .filter((p) => p && p.name.trim().length > 0)
+              .every((p) => Boolean(p.nameAr?.trim()) || hasArabicScript(p.name));
+
+          if (!hasArName || !hasArOwner || !hasArOfferings || !hasArTown || !hasArProducts) {
+            itemsToTranslate.push({
+              id: biz.id,
+              cacheKey,
+              businessName: biz.businessName,
+              familyOwner: biz.familyOwner,
+              offerings: biz.offerings,
+              town: biz.town,
+              products: prodNames,
+            });
+          }
+        } else {
+          const hasEnName = Boolean(biz.businessNameEn?.trim() || !hasArabicScript(biz.businessName));
+          const hasEnOwner =
+            !biz.familyOwner.trim() ||
+            Boolean(biz.familyOwnerEn?.trim() || !hasArabicScript(biz.familyOwner));
+          const hasEnOfferings = Boolean(biz.offeringsEn?.trim() || !hasArabicScript(biz.offerings));
+          const hasEnTown = Boolean(AL_DHAFRA_TOWN_AR[biz.town] || !hasArabicScript(biz.town));
+          const hasEnProducts =
+            prodNames.length === 0 ||
+            (biz.products || [])
+              .filter((p) => p && p.name.trim().length > 0)
+              .every((p) => Boolean(p.nameEn?.trim()) || !hasArabicScript(p.name));
+
+          if (!hasEnName || !hasEnOwner || !hasEnOfferings || !hasEnTown || !hasEnProducts) {
+            itemsToTranslate.push({
+              id: biz.id,
+              cacheKey,
+              businessName: biz.businessName,
+              familyOwner: biz.familyOwner,
+              offerings: biz.offerings,
+              town: biz.town,
+              products: prodNames,
+            });
+          }
+        }
+      }
+
+      if (entry.effectiveStatus === 'verified' && biz.hasPendingUpdate && biz.pendingUpdate) {
+        const upd = biz.pendingUpdate;
+        const updCacheKey = buildModeratorPendingCacheKey(biz.id, upd, lang);
+
+        if (
+          !dynamicTranslations[updCacheKey] &&
+          !attemptedTranslationKeysRef.current.has(updCacheKey) &&
+          !inFlightTranslationKeysRef.current.has(updCacheKey)
+        ) {
+          const updProdNames = Array.isArray(upd.products)
+            ? upd.products.map((p) => p.name.trim()).filter(Boolean)
+            : [];
+
+          if (lang === 'ar') {
+            const hasArName = Boolean(upd.arabicName?.trim() || hasArabicScript(upd.businessName));
+            const hasArOwner = !upd.familyOwner.trim() || hasArabicScript(upd.familyOwner);
+            const hasArOfferings = hasArabicScript(upd.offerings);
+            const hasArTown = Boolean(AL_DHAFRA_TOWN_AR[upd.town] || hasArabicScript(upd.town));
+            const hasArProducts =
+              updProdNames.length === 0 ||
+              (upd.products || [])
+                .filter((p) => p && p.name.trim().length > 0)
+                .every((p) => Boolean(p.nameAr?.trim()) || hasArabicScript(p.name));
+
+            if (!hasArName || !hasArOwner || !hasArOfferings || !hasArTown || !hasArProducts) {
+              itemsToTranslate.push({
+                id: `${biz.id}__pendingUpdate`,
+                cacheKey: updCacheKey,
+                businessName: upd.businessName,
+                familyOwner: upd.familyOwner,
+                offerings: upd.offerings,
+                town: upd.town,
+                products: updProdNames,
+              });
+            }
+          } else {
+            const hasEnName = !hasArabicScript(upd.businessName);
+            const hasEnOwner = !upd.familyOwner.trim() || !hasArabicScript(upd.familyOwner);
+            const hasEnOfferings = !hasArabicScript(upd.offerings);
+            const hasEnTown = Boolean(AL_DHAFRA_TOWN_AR[upd.town] || !hasArabicScript(upd.town));
+            const hasEnProducts =
+              updProdNames.length === 0 ||
+              (upd.products || [])
+                .filter((p) => p && p.name.trim().length > 0)
+                .every((p) => Boolean(p.nameEn?.trim()) || !hasArabicScript(p.name));
+
+            if (!hasEnName || !hasEnOwner || !hasEnOfferings || !hasEnTown || !hasEnProducts) {
+              itemsToTranslate.push({
+                id: `${biz.id}__pendingUpdate`,
+                cacheKey: updCacheKey,
+                businessName: upd.businessName,
+                familyOwner: upd.familyOwner,
+                offerings: upd.offerings,
+                town: upd.town,
+                products: updProdNames,
+              });
+            }
+          }
+        }
+      }
+    }
+
+    if (itemsToTranslate.length === 0) return;
+
+    const controller = new AbortController();
+    const requestKeys = itemsToTranslate.map((item) => item.cacheKey);
+    requestKeys.forEach((key) => inFlightTranslationKeysRef.current.add(key));
+
+    const runTranslation = async () => {
+      try {
+        const res = await fetch('/api/translate-makers', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            targetLang: lang,
+            items: itemsToTranslate.map((item) => ({
+              id: item.id,
+              businessName: item.businessName,
+              familyOwner: item.familyOwner,
+              offerings: item.offerings,
+              town: item.town,
+              products: item.products,
+            })),
+          }),
+        });
+
+        if (!res.ok) {
+          requestKeys.forEach((key) => attemptedTranslationKeysRef.current.add(key));
+          return;
+        }
+
+        const data = (await res.json().catch(() => null)) as {
+          translations?: Record<string, DynamicMakerTranslation>;
+          fallback?: boolean;
+        } | null;
+
+        if (data?.translations && Object.keys(data.translations).length > 0) {
+          setDynamicTranslations((prev) => {
+            const next = { ...prev };
+            for (const item of itemsToTranslate) {
+              const translated = data.translations?.[item.id];
+              if (translated) {
+                next[item.cacheKey] = translated;
+                attemptedTranslationKeysRef.current.add(item.cacheKey);
+              }
+            }
+            return next;
+          });
+        }
+
+        if (data?.fallback) {
+          requestKeys.forEach((key) => attemptedTranslationKeysRef.current.add(key));
+        }
+      } catch (err) {
+        if ((err as { name?: string })?.name !== 'AbortError') {
+          requestKeys.forEach((key) => attemptedTranslationKeysRef.current.add(key));
+        }
+      } finally {
+        requestKeys.forEach((key) => inFlightTranslationKeysRef.current.delete(key));
+      }
+    };
+
+    void runTranslation();
+
+    return () => {
+      controller.abort();
+      requestKeys.forEach((key) => inFlightTranslationKeysRef.current.delete(key));
+    };
+  }, [lang, mergedBusinesses, dynamicTranslations, isOnline]);
 
   const businessCounts = useMemo(() => {
     let pending = 0;
@@ -2005,28 +2244,59 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
                   const isVerified = status === 'verified';
                   const isPending = status === 'pending';
                   const isDeclined = status === 'declined';
+                  const dyn = dynamicTranslations[buildModeratorMakerCacheKey(biz, lang)];
                   const displayName = isAr
                     ? biz.arabicName?.trim() ||
-                      translateOrTransliterateText(biz.businessNameEn || biz.businessName, 'ar')
+                      (hasArabicScript(biz.businessName)
+                        ? biz.businessName
+                        : dyn?.businessName ||
+                          translateOrTransliterateText(biz.businessNameEn || biz.businessName, 'ar'))
                     : biz.businessNameEn?.trim() ||
-                      translateOrTransliterateText(biz.businessName || biz.arabicName || '', 'en');
+                      (!hasArabicScript(biz.businessName)
+                        ? biz.businessName
+                        : dyn?.businessName ||
+                          translateOrTransliterateText(biz.businessName || biz.arabicName || '', 'en'));
                   const rawOwner = isAr
                     ? biz.familyOwnerAr || biz.familyOwner
                     : biz.familyOwnerEn || biz.familyOwner;
                   const displayOwner = rawOwner.trim()
                     ? isAr
-                      ? biz.familyOwnerAr?.trim() || translateOrTransliterateText(rawOwner, 'ar')
-                      : biz.familyOwnerEn?.trim() || translateOrTransliterateText(rawOwner, 'en')
+                      ? biz.familyOwnerAr?.trim() ||
+                        (hasArabicScript(rawOwner)
+                          ? rawOwner
+                          : dyn?.familyOwner || translateOrTransliterateText(rawOwner, 'ar'))
+                      : biz.familyOwnerEn?.trim() ||
+                        (!hasArabicScript(rawOwner)
+                          ? rawOwner
+                          : dyn?.familyOwner || translateOrTransliterateText(rawOwner, 'en'))
                     : '';
-                  const displayTown = isAr ? AL_DHAFRA_TOWN_AR[biz.town] || biz.town : biz.town;
+                  const displayTown = isAr
+                    ? AL_DHAFRA_TOWN_AR[biz.town] ||
+                      (hasArabicScript(biz.town)
+                        ? biz.town
+                        : dyn?.town || translateOrTransliterateText(biz.town, 'ar'))
+                    : AL_DHAFRA_TOWN_AR[biz.town]
+                      ? biz.town
+                      : !hasArabicScript(biz.town)
+                        ? biz.town
+                        : dyn?.town || translateOrTransliterateText(biz.town, 'en');
                   const displayCategory = isAr
                     ? BUSINESS_CATEGORY_AR[biz.category] || biz.category
                     : biz.category;
                   const displayOfferings = isAr
                     ? biz.offeringsAr?.trim() ||
-                      translateOrTransliterateText(biz.offeringsEn || biz.offerings, 'ar')
+                      (hasArabicScript(biz.offerings)
+                        ? biz.offerings
+                        : dyn?.offerings ||
+                          translateOrTransliterateText(biz.offeringsEn || biz.offerings, 'ar'))
                     : biz.offeringsEn?.trim() ||
-                      translateOrTransliterateText(biz.offerings || biz.offeringsAr || '', 'en');
+                      (!hasArabicScript(biz.offerings)
+                        ? biz.offerings
+                        : dyn?.offerings ||
+                          translateOrTransliterateText(biz.offerings || biz.offeringsAr || '', 'en'));
+                  const bizProducts = Array.isArray(biz.products)
+                    ? biz.products.filter((p) => p && p.name.trim().length > 0)
+                    : [];
                   const declineNoteVal = declineNotesByKey[entry.key] ?? '';
 
                   return (
@@ -2132,14 +2402,24 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
                           </div>
                         )}
 
-                        {Array.isArray(biz.products) && biz.products.length > 0 && (
+                        {bizProducts.length > 0 && (
                           <div className="rounded-lg border border-[#E6E2DC] dark:border-[#26211c] bg-[#FFFFFF] dark:bg-[#15120f] divide-y divide-[#E6E2DC]/70 dark:divide-[#26211c]/70 max-h-40 overflow-y-auto">
-                            {biz.products.map((prod, prodIdx) => {
-                              const prodDisplayName = isAr
+                            {bizProducts.map((prod, prodIdx) => {
+                              const rawProdName = isAr
                                 ? prod.nameAr?.trim() ||
-                                  translateOrTransliterateText(prod.nameEn || prod.name, 'ar')
+                                  (hasArabicScript(prod.name)
+                                    ? prod.name
+                                    : dyn?.products?.[prodIdx] ||
+                                      translateOrTransliterateText(prod.nameEn || prod.name, 'ar'))
                                 : prod.nameEn?.trim() ||
-                                  translateOrTransliterateText(prod.name, 'en');
+                                  (!hasArabicScript(prod.name)
+                                    ? prod.name
+                                    : dyn?.products?.[prodIdx] ||
+                                      translateOrTransliterateText(prod.name, 'en'));
+                              const prodDisplayName = normalizeProductUnitTranslation(
+                                rawProdName,
+                                isAr ? 'ar' : 'en'
+                              );
                               return (
                                 <div
                                   key={`${entry.key}-prod-${prodIdx}`}
@@ -2179,7 +2459,65 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
                           <span>{renderTextWithLtrPhones(biz.contact)}</span>
                         </div>
 
-                        {isVerified && biz.hasPendingUpdate && biz.pendingUpdate && (
+                        {isVerified && biz.hasPendingUpdate && biz.pendingUpdate && (() => {
+                          const upd = biz.pendingUpdate!;
+                          const pendingDyn =
+                            dynamicTranslations[buildModeratorPendingCacheKey(biz.id, upd, lang)];
+                          const updDisplayName = isAr
+                            ? upd.arabicName?.trim() ||
+                              (hasArabicScript(upd.businessName)
+                                ? upd.businessName
+                                : pendingDyn?.businessName ||
+                                  translateOrTransliterateText(upd.businessName, 'ar'))
+                            : !hasArabicScript(upd.businessName)
+                              ? upd.businessName
+                              : pendingDyn?.businessName ||
+                                translateOrTransliterateText(upd.businessName || upd.arabicName || '', 'en');
+                          const updSecondaryName = isAr
+                            ? !hasArabicScript(upd.businessName) && upd.businessName.trim() !== updDisplayName
+                              ? upd.businessName.trim()
+                              : ''
+                            : upd.arabicName?.trim() && upd.arabicName.trim() !== updDisplayName
+                              ? upd.arabicName.trim()
+                              : '';
+                          const updDisplayOwner = upd.familyOwner.trim()
+                            ? isAr
+                              ? hasArabicScript(upd.familyOwner)
+                                ? upd.familyOwner
+                                : pendingDyn?.familyOwner ||
+                                  translateOrTransliterateText(upd.familyOwner, 'ar')
+                              : !hasArabicScript(upd.familyOwner)
+                                ? upd.familyOwner
+                                : pendingDyn?.familyOwner ||
+                                  translateOrTransliterateText(upd.familyOwner, 'en')
+                            : '';
+                          const updDisplayCategory = isAr
+                            ? BUSINESS_CATEGORY_AR[upd.category] || upd.category
+                            : upd.category;
+                          const updDisplayTown = isAr
+                            ? AL_DHAFRA_TOWN_AR[upd.town] ||
+                              (hasArabicScript(upd.town)
+                                ? upd.town
+                                : pendingDyn?.town || translateOrTransliterateText(upd.town, 'ar'))
+                            : AL_DHAFRA_TOWN_AR[upd.town]
+                              ? upd.town
+                              : !hasArabicScript(upd.town)
+                                ? upd.town
+                                : pendingDyn?.town || translateOrTransliterateText(upd.town, 'en');
+                          const updDisplayOfferings = isAr
+                            ? hasArabicScript(upd.offerings)
+                              ? upd.offerings
+                              : pendingDyn?.offerings ||
+                                translateOrTransliterateText(upd.offerings, 'ar')
+                            : !hasArabicScript(upd.offerings)
+                              ? upd.offerings
+                              : pendingDyn?.offerings ||
+                                translateOrTransliterateText(upd.offerings, 'en');
+                          const updProducts = Array.isArray(upd.products)
+                            ? upd.products.filter((p) => p && p.name.trim().length > 0)
+                            : [];
+
+                          return (
                           <div className="rounded-xl border border-[#D97706]/40 dark:border-[#F59E0B]/40 bg-[#D97706]/8 dark:bg-[#F59E0B]/10 p-3.5 space-y-2.5">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <span className="text-[11px] font-bold uppercase tracking-wider text-[#B45309] dark:text-[#FBBF24]">
@@ -2188,36 +2526,36 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
                                   : 'Proposed Update (Live Listing Remains Intact Until Approved)'}
                               </span>
                               <span className="text-[11px] text-[#57534E] dark:text-[#b8aea4] tabular-nums">
-                                {formatShortDate(biz.pendingUpdate.submittedAt, isAr)}
+                                {formatShortDate(upd.submittedAt, isAr)}
                               </span>
                             </div>
 
                             <div className="text-xs text-[#1C1917] dark:text-[#f5efe6] space-y-1">
                               <p dir="auto" className="font-semibold leading-relaxed">
-                                {biz.pendingUpdate.businessName}
-                                {biz.pendingUpdate.arabicName ? ` · ${biz.pendingUpdate.arabicName}` : ''}
+                                {updDisplayName}
+                                {updSecondaryName ? ` · ${updSecondaryName}` : ''}
                               </p>
                               <p dir="auto" className="text-[#57534E] dark:text-[#b8aea4] leading-relaxed">
-                                {biz.pendingUpdate.familyOwner.trim()
-                                  ? `${biz.pendingUpdate.familyOwner.trim()} · ${biz.pendingUpdate.category} · ${biz.pendingUpdate.town}`
-                                  : `${biz.pendingUpdate.category} · ${biz.pendingUpdate.town}`}
+                                {updDisplayOwner
+                                  ? `${updDisplayOwner} · ${updDisplayCategory} · ${updDisplayTown}`
+                                  : `${updDisplayCategory} · ${updDisplayTown}`}
                               </p>
                               <p dir="auto" className="leading-relaxed">
-                                {biz.pendingUpdate.offerings}
+                                {updDisplayOfferings}
                               </p>
                               <p className="text-[11px] text-[#57534E] dark:text-[#b8aea4]">
-                                {renderTextWithLtrPhones(biz.pendingUpdate.contact)}
+                                {renderTextWithLtrPhones(upd.contact)}
                               </p>
                             </div>
 
-                            {Array.isArray(biz.pendingUpdate.photos) &&
-                              biz.pendingUpdate.photos.length > 0 && (
+                            {Array.isArray(upd.photos) &&
+                              upd.photos.length > 0 && (
                                 <div className="flex flex-wrap gap-2">
-                                  {biz.pendingUpdate.photos.map((photoUrl, pIdx) => (
+                                  {upd.photos.map((photoUrl, pIdx) => (
                                     <img
                                       key={`${entry.key}-upd-photo-${pIdx}`}
                                       src={photoUrl}
-                                      alt={`${biz.pendingUpdate?.businessName || biz.businessName} ${pIdx + 1}`}
+                                      alt={`${updDisplayName} ${pIdx + 1}`}
                                       referrerPolicy="no-referrer"
                                       className="w-12 h-12 rounded-lg object-cover border border-[#E6E2DC] dark:border-[#26211c]"
                                     />
@@ -2225,15 +2563,24 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
                                 </div>
                               )}
 
-                            {Array.isArray(biz.pendingUpdate.products) &&
-                              biz.pendingUpdate.products.length > 0 && (
+                            {updProducts.length > 0 && (
                                 <div className="rounded-lg border border-[#E6E2DC] dark:border-[#26211c] bg-[#FFFFFF] dark:bg-[#15120f] divide-y divide-[#E6E2DC]/70 dark:divide-[#26211c]/70 max-h-40 overflow-y-auto">
-                                  {biz.pendingUpdate.products.map((prod, uIdx) => {
-                                    const updProdName = isAr
+                                  {updProducts.map((prod, uIdx) => {
+                                    const rawUpdProdName = isAr
                                       ? prod.nameAr?.trim() ||
-                                        translateOrTransliterateText(prod.nameEn || prod.name, 'ar')
+                                        (hasArabicScript(prod.name)
+                                          ? prod.name
+                                          : pendingDyn?.products?.[uIdx] ||
+                                            translateOrTransliterateText(prod.nameEn || prod.name, 'ar'))
                                       : prod.nameEn?.trim() ||
-                                        translateOrTransliterateText(prod.name, 'en');
+                                        (!hasArabicScript(prod.name)
+                                          ? prod.name
+                                          : pendingDyn?.products?.[uIdx] ||
+                                            translateOrTransliterateText(prod.name, 'en'));
+                                    const updProdName = normalizeProductUnitTranslation(
+                                      rawUpdProdName,
+                                      isAr ? 'ar' : 'en'
+                                    );
                                     return (
                                       <div
                                         key={`${entry.key}-upd-prod-${uIdx}`}
@@ -2294,8 +2641,9 @@ export const ModeratorPortal: React.FC<ModeratorPortalProps> = ({
                                 </button>
                               </div>
                             )}
-                          </div>
-                        )}
+                            </div>
+                          );
+                        })()}
 
                         {isDeclined && biz.declineNote && (
                           <div className="rounded-lg bg-[#7A1C24]/6 dark:bg-[#450A0A]/35 border border-[#7A1C24]/25 dark:border-[#7F1D1D] px-3 py-2 text-xs text-[#1C1917] dark:text-[#f5efe6]">

@@ -38,7 +38,12 @@ import type {
   PrivacyConsentMetadata,
   ScanLog,
 } from './types';
-import { sanitizeContactChannels } from './utils/bilingualText';
+import {
+  hasArabicScript,
+  normalizeProductUnitTranslation,
+  sanitizeContactChannels,
+  translateOrTransliterateText,
+} from './utils/bilingualText';
 import {
   formatProductsSummary,
   resolveProductDraftsWithImages,
@@ -1278,7 +1283,136 @@ export default function App() {
       payload.businessName.trim();
     const cleanChannels = sanitizeContactChannels(payload.contactChannels);
 
-    const remoteProductPhotoUrls = resolvedProducts
+    // Best-effort bilingual translation on submission/edit via Gemini endpoint
+    const requestTranslation = async (targetLang: 'en' | 'ar') => {
+      try {
+        const controller = new AbortController();
+        const timer = window.setTimeout(() => controller.abort(), 6500);
+        try {
+          const resp = await fetch('/api/translate-makers', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: controller.signal,
+            body: JSON.stringify({
+              targetLang,
+              items: [
+                {
+                  id: submissionId,
+                  businessName: payload.businessName.trim(),
+                  familyOwner: payload.familyOwner.trim(),
+                  offerings: cleanOfferings,
+                  town: payload.town,
+                  products: resolvedProducts.map((p) => p.name.trim()),
+                },
+              ],
+            }),
+          });
+          if (!resp.ok) return null;
+          const json = (await resp.json().catch(() => null)) as {
+            translations?: Record<
+              string,
+              {
+                businessName?: string;
+                familyOwner?: string;
+                offerings?: string;
+                town?: string;
+                products?: string[];
+              }
+            >;
+          } | null;
+          return json?.translations?.[submissionId] || null;
+        } finally {
+          window.clearTimeout(timer);
+        }
+      } catch {
+        return null;
+      }
+    };
+
+    const bizNameTrimmed = payload.businessName.trim();
+    const ownerTrimmed = payload.familyOwner.trim();
+    const needsEn =
+      hasArabicScript(bizNameTrimmed) ||
+      hasArabicScript(ownerTrimmed) ||
+      hasArabicScript(cleanOfferings) ||
+      resolvedProducts.some((p) => hasArabicScript(p.name) && !p.nameEn);
+    const needsAr =
+      !hasArabicScript(bizNameTrimmed) ||
+      (ownerTrimmed.length > 0 && !hasArabicScript(ownerTrimmed)) ||
+      !hasArabicScript(cleanOfferings) ||
+      resolvedProducts.some((p) => !hasArabicScript(p.name) && !p.nameAr);
+
+    const [enTrans, arTrans] = await Promise.all([
+      needsEn ? requestTranslation('en') : Promise.resolve(null),
+      needsAr ? requestTranslation('ar') : Promise.resolve(null),
+    ]);
+
+    const enrichedProducts: BusinessProduct[] = resolvedProducts.map((prod, idx) => {
+      const origName = prod.name.trim();
+      const origIsAr = hasArabicScript(origName);
+
+      const candidateEn = origIsAr
+        ? prod.nameEn?.trim() ||
+          enTrans?.products?.[idx]?.trim() ||
+          translateOrTransliterateText(origName, 'en')
+        : prod.nameEn?.trim() || origName;
+      const cleanEn =
+        candidateEn && !hasArabicScript(candidateEn)
+          ? normalizeProductUnitTranslation(candidateEn, 'en')
+          : undefined;
+
+      const candidateAr = !origIsAr
+        ? prod.nameAr?.trim() ||
+          arTrans?.products?.[idx]?.trim() ||
+          translateOrTransliterateText(origName, 'ar')
+        : prod.nameAr?.trim() || origName;
+      const cleanAr =
+        candidateAr && hasArabicScript(candidateAr) ? candidateAr : undefined;
+
+      return {
+        ...prod,
+        ...(cleanEn ? { nameEn: cleanEn } : {}),
+        ...(cleanAr ? { nameAr: cleanAr } : {}),
+      };
+    });
+
+    const resolvedBizNameEn = (() => {
+      if (!hasArabicScript(bizNameTrimmed)) return bizNameTrimmed;
+      const cand = enTrans?.businessName?.trim() || translateOrTransliterateText(bizNameTrimmed, 'en');
+      return cand && !hasArabicScript(cand) ? cand : undefined;
+    })();
+    const resolvedArabicName = (() => {
+      if (payload.arabicName?.trim()) return payload.arabicName.trim();
+      if (hasArabicScript(bizNameTrimmed)) return bizNameTrimmed;
+      const cand = arTrans?.businessName?.trim() || translateOrTransliterateText(bizNameTrimmed, 'ar');
+      return cand && hasArabicScript(cand) ? cand : undefined;
+    })();
+
+    const resolvedOwnerEn = (() => {
+      if (!ownerTrimmed) return undefined;
+      if (!hasArabicScript(ownerTrimmed)) return ownerTrimmed;
+      const cand = enTrans?.familyOwner?.trim() || translateOrTransliterateText(ownerTrimmed, 'en');
+      return cand && !hasArabicScript(cand) ? cand : undefined;
+    })();
+    const resolvedOwnerAr = (() => {
+      if (!ownerTrimmed) return undefined;
+      if (hasArabicScript(ownerTrimmed)) return ownerTrimmed;
+      const cand = arTrans?.familyOwner?.trim() || translateOrTransliterateText(ownerTrimmed, 'ar');
+      return cand && hasArabicScript(cand) ? cand : undefined;
+    })();
+
+    const resolvedOfferingsEn = (() => {
+      if (!hasArabicScript(cleanOfferings)) return cleanOfferings;
+      const cand = enTrans?.offerings?.trim() || translateOrTransliterateText(cleanOfferings, 'en');
+      return cand && !hasArabicScript(cand) ? cand : undefined;
+    })();
+    const resolvedOfferingsAr = (() => {
+      if (hasArabicScript(cleanOfferings)) return cleanOfferings;
+      const cand = arTrans?.offerings?.trim() || translateOrTransliterateText(cleanOfferings, 'ar');
+      return cand && hasArabicScript(cand) ? cand : undefined;
+    })();
+
+    const remoteProductPhotoUrls = enrichedProducts
       .map((p) => p.image)
       .filter((u): u is string => Boolean(u && (u.startsWith('http://') || u.startsWith('https://'))));
 
@@ -1287,12 +1421,12 @@ export default function App() {
         submitMakerUpdateInFirestore({
           submissionId: editingSubId,
           businessName: payload.businessName,
-          arabicName: payload.arabicName,
+          arabicName: resolvedArabicName,
           familyOwner: payload.familyOwner,
           town: payload.town,
           category: payload.category,
           offerings: cleanOfferings,
-          products: resolvedProducts,
+          products: enrichedProducts,
           contact: payload.contact,
           contactChannels: cleanChannels,
           language: payload.language,
@@ -1303,12 +1437,12 @@ export default function App() {
           body: JSON.stringify({
             submissionId: editingSubId,
             businessName: payload.businessName,
-            arabicName: payload.arabicName,
+            arabicName: resolvedArabicName,
             familyOwner: payload.familyOwner,
             town: payload.town,
             category: payload.category,
             offerings: cleanOfferings,
-            products: resolvedProducts,
+            products: enrichedProducts,
             contact: payload.contact,
             contactChannels: cleanChannels,
             language: payload.language,
@@ -1334,16 +1468,16 @@ export default function App() {
         isUpdate: true,
         updateStatus: hasPendingUpdate ? 'Live · Update Under Review' : 'Pending Verification',
         businessName: payload.businessName,
-        arabicName: payload.arabicName || '',
+        arabicName: resolvedArabicName || '',
         makerName: payload.familyOwner,
         contact: payload.contact,
         location: payload.town,
         craft: payload.category,
         offerings: cleanOfferings,
         productsSummary: productsSummary || undefined,
-        products: resolvedProducts.length > 0 ? resolvedProducts : undefined,
+        products: enrichedProducts.length > 0 ? enrichedProducts : undefined,
         photoUrls: remoteProductPhotoUrls.join(', ') || undefined,
-        photoCount: resolvedProducts.filter((p) => Boolean(p.image)).length,
+        photoCount: enrichedProducts.filter((p) => Boolean(p.image)).length,
         privacyConsent: payload.privacyConsent,
         privacyPolicyVersion: payload.privacyPolicyVersion,
         consentTimestamp: payload.consentTimestamp,
@@ -1353,7 +1487,7 @@ export default function App() {
       const nextCached = saveCachedBusinessSubmission({
         submissionId: editingSubId,
         businessName: payload.businessName.trim(),
-        arabicName: payload.arabicName?.trim() || undefined,
+        arabicName: resolvedArabicName || undefined,
         submittedAt: new Date().toISOString(),
       });
       setCachedBusinessSubmissions(nextCached);
@@ -1374,16 +1508,16 @@ export default function App() {
       type: 'maker',
       submissionId,
       businessName: payload.businessName,
-      arabicName: payload.arabicName || '',
+      arabicName: resolvedArabicName || '',
       makerName: payload.familyOwner,
       contact: payload.contact,
       location: payload.town,
       craft: payload.category,
       offerings: cleanOfferings,
       productsSummary: productsSummary || undefined,
-      products: resolvedProducts.length > 0 ? resolvedProducts : undefined,
+      products: enrichedProducts.length > 0 ? enrichedProducts : undefined,
       photoUrls: remoteProductPhotoUrls.join(', ') || undefined,
-      photoCount: resolvedProducts.filter((p) => Boolean(p.image)).length,
+      photoCount: enrichedProducts.filter((p) => Boolean(p.image)).length,
       privacyConsent: payload.privacyConsent,
       privacyPolicyVersion: payload.privacyPolicyVersion,
       consentTimestamp: payload.consentTimestamp,
@@ -1392,12 +1526,17 @@ export default function App() {
 
     void recordVerifiedMakerInFirestore({
       businessName: payload.businessName,
-      arabicName: payload.arabicName,
+      arabicName: resolvedArabicName,
+      businessNameEn: resolvedBizNameEn,
       familyOwner: payload.familyOwner,
+      familyOwnerAr: resolvedOwnerAr,
+      familyOwnerEn: resolvedOwnerEn,
       town: payload.town,
       category: payload.category,
       offerings: cleanOfferings,
-      products: resolvedProducts,
+      offeringsAr: resolvedOfferingsAr,
+      offeringsEn: resolvedOfferingsEn,
+      products: enrichedProducts,
       contact: payload.contact,
       contactChannels: cleanChannels,
       submissionId,
@@ -1414,12 +1553,17 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           businessName: payload.businessName,
-          arabicName: payload.arabicName,
+          arabicName: resolvedArabicName,
+          businessNameEn: resolvedBizNameEn,
           familyOwner: payload.familyOwner,
+          familyOwnerAr: resolvedOwnerAr,
+          familyOwnerEn: resolvedOwnerEn,
           town: payload.town,
           category: payload.category,
           offerings: cleanOfferings,
-          products: resolvedProducts,
+          offeringsAr: resolvedOfferingsAr,
+          offeringsEn: resolvedOfferingsEn,
+          products: enrichedProducts,
           contact: payload.contact,
           contactChannels: cleanChannels,
           sellerPasscode: payload.sellerPasscode,

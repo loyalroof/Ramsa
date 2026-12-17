@@ -52,15 +52,23 @@ const EN_TO_AR_PHRASES: Array<[string, string]> = [
   ['date syrup', 'دبس التمر'],
   ['date pots', 'جرار الخرس'],
   ['date pot', 'جرة خرس'],
+  ['date palm farm', 'مزرعة نخيل'],
   ['date farm', 'مزرعة نخيل'],
   ['palm grove', 'واحة نخيل'],
   ['khalas dates', 'تمور خلاص'],
   ['dabbas dates', 'تمور دباس'],
   ['fardh dates', 'تمور فرض'],
+  ['zamly dates', 'تمور زاملي'],
+  ["bou ma'an dates", 'تمور بومعان'],
+  ['bou maan dates', 'تمور بومعان'],
+  ['um al duhn dates', 'تمور أم الدهن'],
+  ['nabtat saif dates', 'تمور نبتة سيف'],
+  ['marzaban dates', 'تمور مرزبان'],
   ['liwa dates', 'تمور ليوا'],
   ['arabic coffee', 'قهوة عربية'],
   ['emirati coffee', 'قهوة إماراتية'],
   ['gift box', 'صندوق هدايا'],
+  ['wooden chest', 'صندوق خشبي'],
   ['coffee pot', 'دلة قهوة'],
   ['incense burner', 'مبخرة'],
   ['khoos', 'الخوص'],
@@ -78,10 +86,43 @@ const EN_TO_AR_PHRASES: Array<[string, string]> = [
   ['dibs', 'الدبس'],
   ['sarood', 'سرود'],
   ['mejabah', 'مجبة'],
+
+  // Emirati Date Varieties (Proper Names)
+  ['um al duhn', 'أم الدهن'],
+  ['umm al duhn', 'أم الدهن'],
+  ['nabtat saif', 'نبتة سيف'],
+  ["bou ma'an", 'بومعان'],
+  ['bou ma’an', 'بومعان'],
+  ['bou maan', 'بومعان'],
+  ['bu maan', 'بومعان'],
+  ['bou narenja', 'بونارنجة'],
   ['khalas', 'خلاص'],
   ['dabbas', 'دباس'],
+  ['zamly', 'زاملي'],
+  ['zamli', 'زاملي'],
+  ['marzaban', 'مرزبان'],
   ['fardh', 'فرض'],
+  ['shishi', 'شيشي'],
+  ['khunaizi', 'خنيزي'],
+  ['khadrawi', 'خضراوي'],
+  ['lulu', 'لولو'],
+  ['barhi', 'برحي'],
+  ['jabri', 'جبري'],
+  ['hilali', 'هلالي'],
+  ['sallani', 'صلاني'],
+  ['majnaz', 'مجناز'],
+  ['medjool', 'مجدول'],
+  ['naghal', 'نغال'],
+  ['ruziz', 'رزيز'],
+  ['khasab', 'خصاب'],
+  ['maktoomi', 'مكتومي'],
+  ['hatimi', 'حاتمي'],
+  ['sultana', 'سلطانة'],
+  ['sukkari', 'سكري'],
+  ['sagai', 'صقعي'],
+  ['ajwa', 'عجوة'],
   ['rutab', 'رطب'],
+  ['bisr', 'بسر'],
   ['dates', 'تمور'],
   ['date', 'تمر'],
   ['oud', 'عود'],
@@ -103,12 +144,54 @@ const EN_TO_AR_PHRASES: Array<[string, string]> = [
   ['gold', 'ذهب'],
   ['wool', 'صوف'],
   ['cotton', 'قطن'],
+  ['clay pottery', 'فخار'],
   ['clay', 'فخار'],
   ['pottery', 'فخار'],
   ['ceramic', 'خزف'],
   ['wooden', 'خشبي'],
   ['wood', 'خشب'],
   ['palm', 'نخيل'],
+
+  // Measurement Units & Packaging (Translated, never transliterated)
+  ['half kilo', 'نصف كيلو'],
+  ['quarter kilo', 'ربع كيلو'],
+  ['2 kilos', 'كيلوين'],
+  ['kilos', 'كيلو'],
+  ['kilo', 'كيلو'],
+  ['half liter', 'نصف لتر'],
+  ['liters', 'لترات'],
+  ['liter', 'لتر'],
+  ['half tolah', 'نصف تولة'],
+  ['quarter tolah', 'ربع تولة'],
+  ['tolah', 'تولة'],
+  ['boxes', 'علب'],
+  ['box', 'علبة'],
+  ['crates', 'صناديق'],
+  ['crate', 'صندوق'],
+  ['bags', 'أكياس'],
+  ['bag', 'كيس'],
+  ['pieces', 'حبات'],
+  ['piece', 'حبة'],
+  ['dozen', 'درزن'],
+  ['bundles', 'حزم'],
+  ['bundle', 'حزمة'],
+  ['jars', 'جرار'],
+  ['jar', 'مرطبان'],
+  ['bottles', 'زجاجات'],
+  ['bottle', 'زجاجة'],
+  ['packs', 'عبوات'],
+  ['pack', 'عبوة'],
+  ['baskets', 'سلال'],
+  ['basket', 'سلة'],
+  ['tray', 'صينية'],
+  ['plate', 'طبق'],
+  ['cup', 'كوب'],
+  ['kg', 'كجم'],
+  ['gm', 'جم'],
+  ['ml', 'مل'],
+  ['lb', 'رطل'],
+  ['g', 'جم'],
+  ['l', 'لتر'],
 
   // Product nouns & qualifiers
   ['handwoven', 'منسوج يدويًا'],
@@ -123,6 +206,7 @@ const EN_TO_AR_PHRASES: Array<[string, string]> = [
   ['artisan', 'حرفي'],
   ['workshop', 'ورشة'],
   ['house', 'بيت'],
+  ['farms', 'مزارع'],
   ['farm', 'مزرعة'],
   ['oasis', 'واحة'],
   ['family', 'عائلة'],
@@ -132,6 +216,7 @@ const EN_TO_AR_PHRASES: Array<[string, string]> = [
   ['souq', 'سوق'],
   ['market', 'سوق'],
   ['fresh', 'طازج'],
+  ['chilled', 'مبرد'],
   ['organic', 'عضوي'],
   ['natural', 'طبيعي'],
   ['pure', 'صافي'],
@@ -140,38 +225,32 @@ const EN_TO_AR_PHRASES: Array<[string, string]> = [
   ['premium', 'فاخر'],
   ['spiced', 'مبهر'],
   ['roasted', 'محمص'],
+  ['stuffed', 'محشي'],
   ['woven', 'منسوج'],
   ['carved', 'منقوش'],
   ['studded', 'مرصع'],
+  ['with almonds', 'باللوز'],
+  ['with sesame', 'بالسمسم'],
+  ['with cardamom', 'بالهيل'],
+  ['with saffron', 'بالزعفران'],
+  ['with date syrup', 'بالدبس'],
   ['perfume', 'عطر'],
   ['fragrance', 'عطر'],
   ['incense', 'بخور'],
   ['oil', 'دهن'],
   ['embroidery', 'تطريز'],
   ['weaving', 'نسيج'],
-  ['basket', 'سلة'],
-  ['baskets', 'سلال'],
-  ['tray', 'صينية'],
   ['mat', 'حصيرة'],
   ['rug', 'سجادة'],
   ['runner', 'مفرش'],
   ['cushion', 'وسادة'],
   ['pillow', 'وسادة'],
   ['tent', 'خيمة'],
-  ['chest', 'صندوق'],
-  ['box', 'علبة'],
-  ['jar', 'مرطبان'],
-  ['jars', 'جرار'],
+  ['chest', 'مندوس'],
   ['pot', 'جرة'],
   ['pots', 'جرار'],
-  ['bottle', 'زجاجة'],
-  ['vial', 'تولة'],
-  ['tolah', 'تولة'],
   ['set', 'طقم'],
   ['pair', 'زوج'],
-  ['piece', 'قطعة'],
-  ['pack', 'عبوة'],
-  ['bag', 'كيس'],
   ['small', 'صغير'],
   ['medium', 'وسط'],
   ['large', 'كبير'],
@@ -204,21 +283,17 @@ const EN_TO_AR_PHRASES: Array<[string, string]> = [
   ['bint', 'بنت'],
   ['bin', 'بن'],
 
-  // Connectors & Units
+  // Connectors
   ['and', 'و'],
   ['with', 'مع'],
   ['from', 'من'],
   ['for', 'لـ'],
   ['in', 'في'],
   ['of', ''],
-  ['kg', 'كجم'],
-  ['gm', 'جم'],
-  ['ml', 'مل'],
-  ['g', 'جم'],
-  ['l', 'لتر'],
 ];
 
 const AR_TO_EN_PHRASES: Array<[string, string]> = [
+  // Multi-word Towns, Crafts & Dates
   ['مدينة زايد', 'Madinat Zayed'],
   ['جزيرة دلما', 'Delma Island'],
   ['واحة ليوا', 'Liwa Oasis'],
@@ -229,17 +304,159 @@ const AR_TO_EN_PHRASES: Array<[string, string]> = [
   ['تمر خلاص', 'Khalas Dates'],
   ['تمور دباس', 'Dabbas Dates'],
   ['تمر دباس', 'Dabbas Dates'],
+  ['تمور زاملي', 'Zamly Dates'],
+  ['تمر زاملي', 'Zamly Dates'],
+  ['تمور بومعان', "Bou Ma'an Dates"],
+  ['تمر بومعان', "Bou Ma'an Dates"],
+  ['تمور أم الدهن', 'Um Al Duhn Dates'],
+  ['تمر أم الدهن', 'Um Al Duhn Dates'],
+  ['تمور نبتة سيف', 'Nabtat Saif Dates'],
+  ['تمر نبتة سيف', 'Nabtat Saif Dates'],
+  ['تمور مرزبان', 'Marzaban Dates'],
+  ['تمر مرزبان', 'Marzaban Dates'],
+  ['تمور فرض', 'Fardh Dates'],
+  ['تمر فرض', 'Fardh Dates'],
   ['تمور ليوا', 'Liwa Dates'],
   ['تمر ليوا', 'Liwa Dates'],
   ['قهوة عربية', 'Arabic Coffee'],
   ['قهوة إماراتية', 'Emirati Coffee'],
+  ['قهوة اماراتية', 'Emirati Coffee'],
   ['صندوق هدايا', 'Gift Box'],
+  ['صندوق خشبي', 'Wooden Chest'],
   ['عسل سدر', 'Sidr Honey'],
   ['ماء ورد', 'Rosewater'],
   ['صناعة يدوية', 'Handmade'],
   ['منسوج يدويًا', 'Handwoven'],
   ['منسوج يدويا', 'Handwoven'],
   ['مجدول يدويًا', 'Hand-braided'],
+  ['مجدول يدويا', 'Hand-braided'],
+
+  // Emirati Date Varieties (Proper Names - cleanly transliterated)
+  ['أم الدهن', 'Um Al Duhn'],
+  ['ام الدهن', 'Um Al Duhn'],
+  ['نبتة سيف', 'Nabtat Saif'],
+  ['نبته سيف', 'Nabtat Saif'],
+  ['بو معان', "Bou Ma'an"],
+  ['أبو معان', "Bou Ma'an"],
+  ['ابو معان', "Bou Ma'an"],
+  ['بومعان', "Bou Ma'an"],
+  ['بو نارنجة', 'Bou Narenja'],
+  ['بونارنجة', 'Bou Narenja'],
+  ['الخلاص', 'Khalas'],
+  ['خلاص', 'Khalas'],
+  ['الدباس', 'Dabbas'],
+  ['دباس', 'Dabbas'],
+  ['الزاملي', 'Zamly'],
+  ['زاملي', 'Zamly'],
+  ['المرزبان', 'Marzaban'],
+  ['مرزبان', 'Marzaban'],
+  ['الفرض', 'Fardh'],
+  ['فرض', 'Fardh'],
+  ['الشيشي', 'Shishi'],
+  ['شيشي', 'Shishi'],
+  ['الخنيزي', 'Khunaizi'],
+  ['خنيزي', 'Khunaizi'],
+  ['الخضراوي', 'Khadrawi'],
+  ['خضراوي', 'Khadrawi'],
+  ['اللولو', 'Lulu'],
+  ['لولو', 'Lulu'],
+  ['البرحي', 'Barhi'],
+  ['برحي', 'Barhi'],
+  ['الجبري', 'Jabri'],
+  ['جبري', 'Jabri'],
+  ['الهلالي', 'Hilali'],
+  ['هلالي', 'Hilali'],
+  ['الصلاني', 'Sallani'],
+  ['صلاني', 'Sallani'],
+  ['المجناز', 'Majnaz'],
+  ['مجناز', 'Majnaz'],
+  ['المجدول', 'Medjool'],
+  ['مجدول', 'Medjool'],
+  ['النغال', 'Naghal'],
+  ['نغال', 'Naghal'],
+  ['الرزيز', 'Ruziz'],
+  ['رزيز', 'Ruziz'],
+  ['الخصاب', 'Khasab'],
+  ['خصاب', 'Khasab'],
+  ['مكتومي', 'Maktoomi'],
+  ['حاتمي', 'Hatimi'],
+  ['سلطانة', 'Sultana'],
+  ['سكري', 'Sukkari'],
+  ['صقعي', 'Sagai'],
+  ['عجوة', 'Ajwa'],
+  ['رطب', 'Rutab'],
+  ['بسر', 'Bisr'],
+
+  // Measurement Units & Packaging (Translated, NEVER transliterated)
+  ['نصف كيلو غرام', '500g'],
+  ['نصف كيلو جرام', '500g'],
+  ['نصف كيلوغرام', '500g'],
+  ['نصف كيلوجرام', '500g'],
+  ['نصف كيلو', 'Half Kilo'],
+  ['نص كيلو', 'Half Kilo'],
+  ['ربع كيلو', 'Quarter Kilo'],
+  ['كيلو غرام', 'kg'],
+  ['كيلو جرام', 'kg'],
+  ['كيلوغرام', 'kg'],
+  ['كيلوجرام', 'kg'],
+  ['كيلوين', '2 Kilos'],
+  ['كيلو', 'Kilo'],
+  ['كجم', 'kg'],
+  ['كغ', 'kg'],
+  ['نصف لتر', 'Half Liter'],
+  ['لترات', 'Liters'],
+  ['لتر', 'Liter'],
+  ['غرامات', 'g'],
+  ['جرامات', 'g'],
+  ['غرام', 'g'],
+  ['جرام', 'g'],
+  ['جم', 'g'],
+  ['مليلتر', 'ml'],
+  ['ملل', 'ml'],
+  ['ملي', 'ml'],
+  ['مل', 'ml'],
+  ['رطل', 'lb'],
+  ['نصف تولة', 'Half Tolah'],
+  ['ربع تولة', 'Quarter Tolah'],
+  ['تولة', 'Tolah'],
+  ['توله', 'Tolah'],
+  ['علب', 'Boxes'],
+  ['علبة', 'Box'],
+  ['علبه', 'Box'],
+  ['صناديق', 'Crates'],
+  ['صندوق', 'Crate'],
+  ['أكياس', 'Bags'],
+  ['اكياس', 'Bags'],
+  ['كيس', 'Bag'],
+  ['حبتين', '2 Pieces'],
+  ['حبات', 'Pieces'],
+  ['حبة', 'Piece'],
+  ['حبه', 'Piece'],
+  ['قطع', 'Pieces'],
+  ['قطعة', 'Piece'],
+  ['قطعه', 'Piece'],
+  ['درزن', 'Dozen'],
+  ['حزم', 'Bundles'],
+  ['حزمة', 'Bundle'],
+  ['حزمه', 'Bundle'],
+  ['سلال', 'Baskets'],
+  ['سلة', 'Basket'],
+  ['سله', 'Basket'],
+  ['جرار', 'Jars'],
+  ['مرطبان', 'Jar'],
+  ['زجاجات', 'Bottles'],
+  ['زجاجة', 'Bottle'],
+  ['زجاجه', 'Bottle'],
+  ['عبوات', 'Packs'],
+  ['عبوة', 'Pack'],
+  ['عبوه', 'Pack'],
+  ['صينية', 'Tray'],
+  ['صينيه', 'Tray'],
+  ['طبق', 'Plate'],
+  ['صحن', 'Plate'],
+  ['كوب', 'Cup'],
+
+  // Towns & Regions
   ['الظفرة', 'Al Dhafra'],
   ['المرفأ', 'Al Mirfa'],
   ['السلع', 'Al Sila'],
@@ -249,6 +466,9 @@ const AR_TO_EN_PHRASES: Array<[string, string]> = [
   ['غياثي', 'Ghayathi'],
   ['ليوا', 'Liwa'],
   ['الإمارات', 'UAE'],
+  ['الامارات', 'UAE'],
+
+  // Crafts & Heritage Items
   ['السدو', 'Al-Sadu'],
   ['سدو', 'Al-Sadu'],
   ['الخوص', 'Khoos'],
@@ -271,12 +491,8 @@ const AR_TO_EN_PHRASES: Array<[string, string]> = [
   ['دبس', 'Dibs'],
   ['سرود', 'Sarood'],
   ['مجبة', 'Mejabah'],
-  ['خلاص', 'Khalas'],
-  ['دباس', 'Dabbas'],
-  ['فرض', 'Fardh'],
-  ['رطب', 'Rutab'],
   ['تمور', 'Dates'],
-  ['تمر', 'Date'],
+  ['تمر', 'Dates'],
   ['عود', 'Oud'],
   ['زعفران', 'Saffron'],
   ['عسل', 'Honey'],
@@ -302,6 +518,8 @@ const AR_TO_EN_PHRASES: Array<[string, string]> = [
   ['فخار', 'Clay Pottery'],
   ['خشب', 'Wood'],
   ['نخيل', 'Palm'],
+
+  // Product Nouns & Qualifiers
   ['تقليدي', 'Traditional'],
   ['تقليدية', 'Traditional'],
   ['تراثي', 'Heritage'],
@@ -310,9 +528,12 @@ const AR_TO_EN_PHRASES: Array<[string, string]> = [
   ['أصيلة', 'Authentic'],
   ['إماراتي', 'Emirati'],
   ['إماراتية', 'Emirati'],
+  ['اماراتي', 'Emirati'],
+  ['اماراتية', 'Emirati'],
   ['حرفي', 'Artisan'],
   ['ورشة', 'Workshop'],
   ['بيت', 'House'],
+  ['مزارع', 'Farms'],
   ['مزرعة', 'Farm'],
   ['واحة', 'Oasis'],
   ['عائلة', 'Family'],
@@ -323,39 +544,42 @@ const AR_TO_EN_PHRASES: Array<[string, string]> = [
   ['سوق', 'Souq'],
   ['طازج', 'Fresh'],
   ['طازجة', 'Fresh'],
+  ['مبرد', 'Chilled'],
+  ['مبردة', 'Chilled'],
   ['عضوي', 'Organic'],
+  ['عضوية', 'Organic'],
   ['طبيعي', 'Natural'],
+  ['طبيعية', 'Natural'],
   ['صافي', 'Pure'],
+  ['صافية', 'Pure'],
   ['ملكي', 'Royal'],
-  ['فاخر', 'Luxury'],
-  ['فاخرة', 'Luxury'],
+  ['ملكية', 'Royal'],
+  ['فاخر', 'Premium'],
+  ['فاخرة', 'Premium'],
   ['محمص', 'Roasted'],
+  ['محشي', 'Stuffed'],
+  ['محشوة', 'Stuffed'],
+  ['باللوز', 'with Almonds'],
+  ['بالسمسم', 'with Sesame'],
+  ['بالهيل', 'with Cardamom'],
+  ['بالزعفران', 'with Saffron'],
+  ['بالدبس', 'with Date Syrup'],
   ['منسوج', 'Woven'],
   ['منسوجة', 'Woven'],
   ['منقوش', 'Carved'],
   ['تطريز', 'Embroidery'],
   ['نسيج', 'Weaving'],
-  ['سلة', 'Basket'],
-  ['سلال', 'Baskets'],
-  ['صينية', 'Tray'],
   ['حصيرة', 'Mat'],
   ['سجادة', 'Rug'],
   ['وسادة', 'Cushion'],
   ['خيمة', 'Tent'],
-  ['صندوق', 'Chest'],
-  ['علبة', 'Box'],
-  ['مرطبان', 'Jar'],
-  ['جرار', 'Jars'],
   ['جرة', 'Pot'],
-  ['زجاجة', 'Bottle'],
-  ['تولة', 'Tolah'],
   ['طقم', 'Set'],
-  ['قطعة', 'Piece'],
-  ['عبوة', 'Pack'],
-  ['كيس', 'Bag'],
   ['صغير', 'Small'],
   ['صغيرة', 'Small'],
   ['وسط', 'Medium'],
+  ['متوسط', 'Medium'],
+  ['متوسطة', 'Medium'],
   ['كبير', 'Large'],
   ['كبيرة', 'Large'],
   ['حصاد', 'Harvest'],
@@ -387,256 +611,15 @@ const AR_TO_EN_PHRASES: Array<[string, string]> = [
   ['بنت', 'Bint'],
   ['بن', 'Bin'],
 
-  // Connectors & Units
+  // Connectors
   ['و', 'and'],
   ['مع', 'with'],
   ['من', 'from'],
   ['في', 'in'],
-  ['كجم', 'kg'],
-  ['جم', 'g'],
-  ['مل', 'ml'],
-  ['لتر', 'L'],
 ];
 
 const SORTED_EN_TO_AR = [...EN_TO_AR_PHRASES].sort((a, b) => b[0].length - a[0].length);
 const SORTED_AR_TO_EN = [...AR_TO_EN_PHRASES].sort((a, b) => b[0].length - a[0].length);
-
-function transliterateLatinWordToArabic(word: string): string {
-  const lower = word.toLowerCase();
-  if (!lower) return '';
-  if (/^\d+$/.test(lower)) return lower;
-
-  let i = 0;
-  let out = '';
-
-  // Handle "al-" or "al" prefix nicely when word > 3 chars
-  if (lower.startsWith('al-') && lower.length > 3) {
-    out += 'ال';
-    i = 3;
-  }
-
-  while (i < lower.length) {
-    const rest = lower.slice(i);
-    if (rest.startsWith('tion') || rest.startsWith('sion')) {
-      out += 'شن';
-      i += 4;
-      continue;
-    }
-    if (rest.startsWith('igh')) {
-      out += 'اي';
-      i += 3;
-      continue;
-    }
-    if (rest.startsWith('sh')) {
-      out += 'ش';
-      i += 2;
-      continue;
-    }
-    if (rest.startsWith('kh')) {
-      out += 'خ';
-      i += 2;
-      continue;
-    }
-    if (rest.startsWith('gh')) {
-      out += 'غ';
-      i += 2;
-      continue;
-    }
-    if (rest.startsWith('th')) {
-      out += 'ث';
-      i += 2;
-      continue;
-    }
-    if (rest.startsWith('dh')) {
-      out += 'ذ';
-      i += 2;
-      continue;
-    }
-    if (rest.startsWith('ch')) {
-      out += 'تش';
-      i += 2;
-      continue;
-    }
-    if (rest.startsWith('ph')) {
-      out += 'ف';
-      i += 2;
-      continue;
-    }
-    if (rest.startsWith('oo') || rest.startsWith('ou')) {
-      out += 'و';
-      i += 2;
-      continue;
-    }
-    if (rest.startsWith('ee') || rest.startsWith('ea')) {
-      out += 'ي';
-      i += 2;
-      continue;
-    }
-    if (rest.startsWith('ai') || rest.startsWith('ay')) {
-      out += 'اي';
-      i += 2;
-      continue;
-    }
-
-    const ch = lower[i];
-    const next = lower[i + 1] || '';
-    switch (ch) {
-      case 'a':
-        out += i === 0 ? 'أ' : 'ا';
-        break;
-      case 'b':
-        out += 'ب';
-        break;
-      case 'c':
-        out += next === 'e' || next === 'i' || next === 'y' ? 'س' : 'ك';
-        break;
-      case 'd':
-        out += 'د';
-        break;
-      case 'e':
-        if (i === 0) out += 'إ';
-        else if (i < lower.length - 1) out += 'ي';
-        break;
-      case 'f':
-        out += 'ف';
-        break;
-      case 'g':
-        out += 'ج';
-        break;
-      case 'h':
-        out += 'ه';
-        break;
-      case 'i':
-        out += i === 0 ? 'إ' : 'ي';
-        break;
-      case 'j':
-        out += 'ج';
-        break;
-      case 'k':
-        out += 'ك';
-        break;
-      case 'l':
-        out += 'ل';
-        break;
-      case 'm':
-        out += 'م';
-        break;
-      case 'n':
-        out += 'ن';
-        break;
-      case 'o':
-        out += i === 0 ? 'أو' : 'و';
-        break;
-      case 'p':
-        out += 'ب';
-        break;
-      case 'q':
-        out += 'ق';
-        break;
-      case 'r':
-        out += 'ر';
-        break;
-      case 's':
-        out += 'س';
-        break;
-      case 't':
-        out += 'ت';
-        break;
-      case 'u':
-        out += i === 0 ? 'أو' : 'و';
-        break;
-      case 'v':
-        out += 'ف';
-        break;
-      case 'w':
-        out += 'و';
-        break;
-      case 'x':
-        out += 'كس';
-        break;
-      case 'y':
-        out += 'ي';
-        break;
-      case 'z':
-        out += 'ز';
-        break;
-      case '-':
-      case '’':
-      case "'":
-        break;
-      default:
-        out += ch;
-    }
-    i += 1;
-  }
-
-  return out || word;
-}
-
-const AR_CHAR_MAP: Record<string, string> = {
-  ا: 'a',
-  أ: 'a',
-  إ: 'i',
-  آ: 'aa',
-  ء: '',
-  ؤ: 'w',
-  ئ: 'y',
-  ب: 'b',
-  ت: 't',
-  ة: 'a',
-  ث: 'th',
-  ج: 'j',
-  ح: 'h',
-  خ: 'kh',
-  د: 'd',
-  ذ: 'dh',
-  ر: 'r',
-  ز: 'z',
-  س: 's',
-  ش: 'sh',
-  ص: 's',
-  ض: 'd',
-  ط: 't',
-  ظ: 'dh',
-  ع: 'a',
-  غ: 'gh',
-  ف: 'f',
-  ق: 'q',
-  ك: 'k',
-  ل: 'l',
-  م: 'm',
-  ن: 'n',
-  ه: 'h',
-  و: 'w',
-  ي: 'y',
-  ى: 'a',
-};
-
-function transliterateArabicWordToLatin(word: string): string {
-  const cleaned = word.replace(/[\u064B-\u065F\u0670]/g, '');
-  if (!cleaned) return '';
-
-  let src = cleaned;
-  let prefix = '';
-  if (src.startsWith('ال') && src.length > 3) {
-    prefix = 'Al-';
-    src = src.slice(2);
-  }
-
-  let out = '';
-  for (let i = 0; i < src.length; i++) {
-    const ch = src[i];
-    if (ch in AR_CHAR_MAP) {
-      out += AR_CHAR_MAP[ch];
-    } else {
-      out += ch;
-    }
-  }
-
-  const combined = `${prefix}${out}`;
-  if (!combined) return word;
-  return combined.charAt(0).toUpperCase() + combined.slice(1);
-}
 
 function escapeRegExp(str: string): string {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -655,21 +638,25 @@ function translateEnglishToArabic(input: string): string {
     });
   }
 
-  working = working.replace(/[A-Za-z]+(?:[-'’][A-Za-z]+)*/g, (word) =>
-    transliterateLatinWordToArabic(word)
-  );
+  // Never run letter-by-letter transliteration on unknown English words;
+  // if any untranslated Latin words remain, return the clean original English text.
+  if (LATIN_WORD_RE.test(working)) {
+    return input;
+  }
 
   working = working.replace(/\uE000(\d+)\uE001/g, (_m, idxStr) => {
     const idx = Number(idxStr);
     return placeholders[idx] ?? '';
   });
 
-  // Clean up spacing around "و" or empty "of" removals
   return working.replace(/\s{2,}/g, ' ').replace(/\s+([،.])/g, '$1').trim();
 }
 
 function translateArabicToEnglish(input: string): string {
-  const normalized = toWesternDigits(input).replace(/،/g, ',');
+  // Strip diacritics and normalize Arabic-Indic digits before lookup
+  const normalized = toWesternDigits(input)
+    .replace(/[\u064B-\u065F\u0670]/g, '')
+    .replace(/،/g, ',');
   let working = normalized;
   const placeholders: string[] = [];
 
@@ -685,9 +672,12 @@ function translateArabicToEnglish(input: string): string {
     });
   }
 
-  working = working.replace(/[\u0600-\u06FF]+/g, (word) =>
-    transliterateArabicWordToLatin(word)
-  );
+  // Never run letter-by-letter transliteration on unknown Arabic words;
+  // if any Arabic script remains untranslated (e.g., full sentences/descriptions offline),
+  // return the original text cleanly rather than garbled transliteration or mixed text.
+  if (ARABIC_SCRIPT_RE.test(working)) {
+    return input;
+  }
 
   working = working.replace(/\uE000(\d+)\uE001/g, (_m, idxStr) => {
     const idx = Number(idxStr);
@@ -698,8 +688,29 @@ function translateArabicToEnglish(input: string): string {
 }
 
 /**
- * Synchronous deterministic bilingual translator/transliterator between English and Arabic.
- * Guarantees readable output in both language modes even offline or before API translation completes.
+ * Cleans up accidental letter-by-letter unit transliterations (e.g., "Kylw" -> "Kilo")
+ * in product names without touching proper Emirati variety names.
+ */
+export function normalizeProductUnitTranslation(text: string, targetLang: 'en' | 'ar'): string {
+  const trimmed = (text || '').trim();
+  if (!trimmed || targetLang !== 'en') return trimmed;
+
+  return trimmed
+    .replace(/\b(?:ns|nisf)\s+k(?:y|i)l(?:w|o)\b/gi, 'Half Kilo')
+    .replace(/\bk(?:y|i)l(?:w|oo)gh?ram\b/gi, 'kg')
+    .replace(/\bk(?:y|i)lw\b/gi, 'Kilo')
+    .replace(/\b(?:3lbh|albh|olba)\b/gi, 'Box')
+    .replace(/\bsndwq\b/gi, 'Crate')
+    .replace(/\bkys\b/gi, 'Bag')
+    .replace(/\bdrzn\b/gi, 'Dozen')
+    .replace(/\bghram\b/gi, 'g');
+}
+
+/**
+ * Synchronous curated bilingual translator between English and Arabic.
+ * Translates known Emirati varieties, heritage crafts, towns, and measurement/packaging units cleanly,
+ * and returns the original text cleanly (never garbled letter-by-letter transliteration) when
+ * full-sentence translation requires the server Gemini translation endpoint.
  */
 export function translateOrTransliterateText(text: string, targetLang: 'en' | 'ar'): string {
   const trimmed = (text || '').trim();
@@ -713,7 +724,7 @@ export function translateOrTransliterateText(text: string, targetLang: 'en' | 'a
   }
 
   if (!ARABIC_SCRIPT_RE.test(trimmed)) {
-    return trimmed;
+    return normalizeProductUnitTranslation(trimmed, 'en');
   }
   return translateArabicToEnglish(trimmed) || trimmed;
 }

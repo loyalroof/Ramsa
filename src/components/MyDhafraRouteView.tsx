@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowUpRight,
   Bookmark,
@@ -25,10 +25,12 @@ import type { CraftId, FamilyBusiness } from '../types';
 import {
   extractWebsiteUrl,
   extractWhatsappDigits,
+  hasArabicScript,
   normalizeWebsiteUrl,
   parseContactChannelsFromLegacyContact,
   translateOrTransliterateText,
 } from '../utils/bilingualText';
+import { isNetworkOffline, useOnlineStatus } from '../hooks/useOnlineStatus';
 import { renderTextWithLtrPhones } from '../utils/formatPhoneBidi';
 import { AlSilaSouqArtwork, DatePalmAccent, SaduTrimDivider } from './SaduTrimDivider';
 
@@ -60,6 +62,17 @@ function getMultiStopRouteUrl(queries: string[]): string {
     : `https://www.google.com/maps/dir/?api=1&origin=${origin}&destination=${destination}`;
 }
 
+interface DynamicRouteMakerTranslation {
+  businessName: string;
+  familyOwner: string;
+  offerings: string;
+  town: string;
+}
+
+function buildRouteMakerCacheKey(biz: FamilyBusiness, lang: Lang): string {
+  return `${biz.id}:${lang}:${biz.businessName}|${biz.familyOwner}|${biz.offerings}|${biz.town}`;
+}
+
 export const MyDhafraRouteView: React.FC<MyDhafraRouteViewProps> = ({
   lang,
   savedCraftIds,
@@ -74,12 +87,18 @@ export const MyDhafraRouteView: React.FC<MyDhafraRouteViewProps> = ({
   onBackToVisitor,
 }) => {
   const copy = UI_COPY[lang];
+  const isOnline = useOnlineStatus();
   const savedCraftsSectionRef = useRef<HTMLElement | null>(null);
   const addMoreCraftsRef = useRef<HTMLDivElement | null>(null);
   const savedRoutesSectionRef = useRef<HTMLElement | null>(null);
   const addMoreRoutesRef = useRef<HTMLDivElement | null>(null);
   const savedMakersSectionRef = useRef<HTMLElement | null>(null);
   const [copiedBizId, setCopiedBizId] = useState<string | null>(null);
+  const [dynamicTranslations, setDynamicTranslations] = useState<
+    Record<string, DynamicRouteMakerTranslation>
+  >({});
+  const attemptedTranslationKeysRef = useRef<Set<string>>(new Set());
+  const inFlightTranslationKeysRef = useRef<Set<string>>(new Set());
 
   const savedCrafts = CRAFT_LIST.filter((c) => savedCraftIds.includes(c.id));
   const unsavedCrafts = CRAFT_LIST.filter((c) => !savedCraftIds.includes(c.id));
@@ -92,6 +111,138 @@ export const MyDhafraRouteView: React.FC<MyDhafraRouteViewProps> = ({
       savedBusinessIds.includes(biz.id)
   );
   const fullRouteUrl = getMultiStopRouteUrl(savedDestinations.map((d) => d.mapsQuery));
+
+  useEffect(() => {
+    if (!isOnline || isNetworkOffline() || savedBusinesses.length === 0) return;
+    const itemsToTranslate: Array<{
+      id: string;
+      cacheKey: string;
+      businessName: string;
+      familyOwner: string;
+      offerings: string;
+      town: string;
+      products: string[];
+    }> = [];
+
+    for (const biz of savedBusinesses) {
+      const cacheKey = buildRouteMakerCacheKey(biz, lang);
+      if (
+        dynamicTranslations[cacheKey] ||
+        attemptedTranslationKeysRef.current.has(cacheKey) ||
+        inFlightTranslationKeysRef.current.has(cacheKey)
+      ) {
+        continue;
+      }
+
+      if (lang === 'ar') {
+        const hasArName = Boolean(biz.arabicName?.trim() || hasArabicScript(biz.businessName));
+        const hasArOwner =
+          !biz.familyOwner.trim() ||
+          Boolean(biz.familyOwnerAr?.trim() || hasArabicScript(biz.familyOwner));
+        const hasArOfferings = Boolean(biz.offeringsAr?.trim() || hasArabicScript(biz.offerings));
+        const hasArTown = Boolean(AL_DHAFRA_TOWN_AR[biz.town] || hasArabicScript(biz.town));
+
+        if (!hasArName || !hasArOwner || !hasArOfferings || !hasArTown) {
+          itemsToTranslate.push({
+            id: biz.id,
+            cacheKey,
+            businessName: biz.businessName,
+            familyOwner: biz.familyOwner,
+            offerings: biz.offerings,
+            town: biz.town,
+            products: [],
+          });
+        }
+      } else {
+        const hasEnName = Boolean(biz.businessNameEn?.trim() || !hasArabicScript(biz.businessName));
+        const hasEnOwner =
+          !biz.familyOwner.trim() ||
+          Boolean(biz.familyOwnerEn?.trim() || !hasArabicScript(biz.familyOwner));
+        const hasEnOfferings = Boolean(biz.offeringsEn?.trim() || !hasArabicScript(biz.offerings));
+        const hasEnTown = Boolean(AL_DHAFRA_TOWN_AR[biz.town] || !hasArabicScript(biz.town));
+
+        if (!hasEnName || !hasEnOwner || !hasEnOfferings || !hasEnTown) {
+          itemsToTranslate.push({
+            id: biz.id,
+            cacheKey,
+            businessName: biz.businessName,
+            familyOwner: biz.familyOwner,
+            offerings: biz.offerings,
+            town: biz.town,
+            products: [],
+          });
+        }
+      }
+    }
+
+    if (itemsToTranslate.length === 0) return;
+
+    const controller = new AbortController();
+    const requestKeys = itemsToTranslate.map((item) => item.cacheKey);
+    requestKeys.forEach((key) => inFlightTranslationKeysRef.current.add(key));
+
+    const runTranslation = async () => {
+      try {
+        const res = await fetch('/api/translate-makers', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            targetLang: lang,
+            items: itemsToTranslate.map((item) => ({
+              id: item.id,
+              businessName: item.businessName,
+              familyOwner: item.familyOwner,
+              offerings: item.offerings,
+              town: item.town,
+              products: item.products,
+            })),
+          }),
+        });
+
+        if (!res.ok) {
+          requestKeys.forEach((key) => attemptedTranslationKeysRef.current.add(key));
+          return;
+        }
+
+        const data = (await res.json().catch(() => null)) as {
+          translations?: Record<string, DynamicRouteMakerTranslation>;
+          fallback?: boolean;
+        } | null;
+
+        if (data?.translations && Object.keys(data.translations).length > 0) {
+          setDynamicTranslations((prev) => {
+            const next = { ...prev };
+            for (const item of itemsToTranslate) {
+              const translated = data.translations?.[item.id];
+              if (translated) {
+                next[item.cacheKey] = translated;
+                attemptedTranslationKeysRef.current.add(item.cacheKey);
+              }
+            }
+            return next;
+          });
+        }
+
+        if (data?.fallback) {
+          requestKeys.forEach((key) => attemptedTranslationKeysRef.current.add(key));
+        }
+      } catch (err) {
+        if ((err as { name?: string })?.name !== 'AbortError') {
+          requestKeys.forEach((key) => attemptedTranslationKeysRef.current.add(key));
+        }
+      } finally {
+        requestKeys.forEach((key) => inFlightTranslationKeysRef.current.delete(key));
+      }
+    };
+
+    void runTranslation();
+
+    return () => {
+      controller.abort();
+      requestKeys.forEach((key) => inFlightTranslationKeysRef.current.delete(key));
+    };
+  }, [lang, savedBusinesses, dynamicTranslations, isOnline]);
 
   const togglePreservingScroll = (
     anchorEl: HTMLElement | null,
@@ -510,27 +661,55 @@ export const MyDhafraRouteView: React.FC<MyDhafraRouteViewProps> = ({
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {savedBusinesses.map((biz) => {
+              const dyn = dynamicTranslations[buildRouteMakerCacheKey(biz, lang)];
               const displayName =
                 lang === 'ar'
                   ? biz.arabicName?.trim() ||
-                    translateOrTransliterateText(biz.businessNameEn || biz.businessName, 'ar')
+                    (hasArabicScript(biz.businessName)
+                      ? biz.businessName
+                      : dyn?.businessName ||
+                        translateOrTransliterateText(biz.businessNameEn || biz.businessName, 'ar'))
                   : biz.businessNameEn?.trim() ||
-                    translateOrTransliterateText(biz.businessName || biz.arabicName || '', 'en');
+                    (!hasArabicScript(biz.businessName)
+                      ? biz.businessName
+                      : dyn?.businessName ||
+                        translateOrTransliterateText(biz.businessName || biz.arabicName || '', 'en'));
               const rawOwner =
                 lang === 'ar' ? biz.familyOwnerAr || biz.familyOwner : biz.familyOwnerEn || biz.familyOwner;
               const displayOwner = rawOwner.trim()
                 ? lang === 'ar'
-                  ? biz.familyOwnerAr?.trim() || translateOrTransliterateText(rawOwner, 'ar')
-                  : biz.familyOwnerEn?.trim() || translateOrTransliterateText(rawOwner, 'en')
+                  ? biz.familyOwnerAr?.trim() ||
+                    (hasArabicScript(rawOwner)
+                      ? rawOwner
+                      : dyn?.familyOwner || translateOrTransliterateText(rawOwner, 'ar'))
+                  : biz.familyOwnerEn?.trim() ||
+                    (!hasArabicScript(rawOwner)
+                      ? rawOwner
+                      : dyn?.familyOwner || translateOrTransliterateText(rawOwner, 'en'))
                 : '';
               const displayOfferings =
                 lang === 'ar'
                   ? biz.offeringsAr?.trim() ||
-                    translateOrTransliterateText(biz.offeringsEn || biz.offerings, 'ar')
+                    (hasArabicScript(biz.offerings)
+                      ? biz.offerings
+                      : dyn?.offerings ||
+                        translateOrTransliterateText(biz.offeringsEn || biz.offerings, 'ar'))
                   : biz.offeringsEn?.trim() ||
-                    translateOrTransliterateText(biz.offerings || biz.offeringsAr || '', 'en');
+                    (!hasArabicScript(biz.offerings)
+                      ? biz.offerings
+                      : dyn?.offerings ||
+                        translateOrTransliterateText(biz.offerings || biz.offeringsAr || '', 'en'));
               const displayTown =
-                lang === 'ar' ? AL_DHAFRA_TOWN_AR[biz.town] || biz.town : biz.town;
+                lang === 'ar'
+                  ? AL_DHAFRA_TOWN_AR[biz.town] ||
+                    (hasArabicScript(biz.town)
+                      ? biz.town
+                      : dyn?.town || translateOrTransliterateText(biz.town, 'ar'))
+                  : AL_DHAFRA_TOWN_AR[biz.town]
+                    ? biz.town
+                    : !hasArabicScript(biz.town)
+                      ? biz.town
+                      : dyn?.town || translateOrTransliterateText(biz.town, 'en');
               const displayCategory =
                 lang === 'ar' ? BUSINESS_CATEGORY_AR[biz.category] || biz.category : biz.category;
 

@@ -26,6 +26,7 @@ import {
 } from './src/utils/businessStatus';
 import {
   buildCombinedContactString,
+  normalizeProductUnitTranslation,
   sanitizeContactChannels,
   translateOrTransliterateText,
 } from './src/utils/bilingualText';
@@ -709,7 +710,9 @@ async function startServer() {
         ? [
             'Translate each Emirati / Al Dhafra heritage producer record below into natural, respectful, authentic Arabic suitable for an Al Dhafra cultural craft directory.',
             'Guidelines:',
-            '- Translate or transliterate "businessName", "familyOwner" (keep "" if empty), "offerings", "town", and every item in the "products" array (preserving exact array length and order) into fluent Arabic.',
+            '- Translate "offerings" into natural, fluent Arabic sentences (never transliterate English sentences word-for-word).',
+            '- Translate "businessName", "familyOwner" (keep "" if empty), "town", and every item in the "products" array (preserving exact array length and order) into fluent Arabic.',
+            '- In "products", use authentic Emirati variety names (e.g., Dabbas -> دباس, Khalas -> خلاص, Zamly -> زاملي, Bou Ma\'an -> بومعان, Um Al Duhn -> أم الدهن, Nabtat Saif -> نبتة سيف, Marzaban -> مرزبان) and translate all measurement/packaging units into Arabic (Kilo -> كيلو, Half Kilo -> نصف كيلو, Box -> علبة, Crate -> صندوق, Bag -> كيس, Piece -> حبة, Dozen -> درزن, Liter -> لتر, g -> جم).',
             '- Preserve Emirati tribal and family names accurately in Arabic script (e.g., Al Mansoori -> المنصوري, Al Dhaheri -> الظاهري, Al Mazrouei -> المزروعي, Al Qubaisi -> القبيسي, Al Rumaithi -> الرميثي, Al Muhairi -> المهيري, Al Suwaidi -> السويدي, Al Hameli -> الهاملي, Al Ketbi -> الكتبي).',
             '- Use authentic UAE heritage craft vocabulary (السدو، الخوص، السرود، الخرس، الدبس، الدلة، التلي، البخور، المندوس، المخلط، البرقع، القربة).',
             '- If a field or product is already written in Arabic, return it cleanly preserved in Arabic.',
@@ -717,8 +720,12 @@ async function startServer() {
         : [
             'Translate each Emirati / Al Dhafra heritage producer record below into natural, dignified editorial English suitable for an Al Dhafra cultural craft directory.',
             'Guidelines:',
-            '- Translate or transliterate "businessName", "familyOwner" (keep "" if empty), "offerings", "town", and every item in the "products" array (preserving exact array length and order) into clear English.',
-            '- Transliterate Emirati tribal/family names accurately (e.g., عائلة المنصوري -> Al Mansoori Family, أم خليفة -> Umm Khalifa).',
+            '- Translate "offerings" into natural, fluent English sentences conveying the full meaning (NEVER letter-by-letter transliteration of Arabic words).',
+            '- Translate descriptive parts of "businessName", "familyOwner" (keep "" if empty), and "town" into clear English while transliterating Emirati tribal/family names accurately (e.g., عائلة المنصوري -> Al Mansoori Family, أم خليفة -> Umm Khalifa, مزرعة -> Farm).',
+            '- In the "products" array (preserving exact array length and order):',
+            '  * Keep traditional/proper Emirati variety & craft names cleanly transliterated (e.g., دباس -> Dabbas, خلاص -> Khalas, زاملي -> Zamly, بومعان -> Bou Ma\'an, أم الدهن -> Um Al Duhn, نبتة سيف -> Nabtat Saif, مرزبان -> Marzaban, فرض -> Fardh, شيشي -> Shishi, خنيزي -> Khunaizi, لولو -> Lulu).',
+            '  * ALWAYS translate (NEVER transliterate) measurement units and packaging words: كيلو -> Kilo (NEVER Kylw), نصف كيلو -> Half Kilo, ربع كيلو -> Quarter Kilo, كيلوغرام / كجم -> kg, علبة -> Box, صندوق -> Crate, كيس -> Bag, حبة / قطعة -> Piece, درزن -> Dozen, لتر -> Liter, غرام / جم -> g, مل -> ml, تولة -> Tolah, مرطبان -> Jar, سلة -> Basket.',
+            '  * Example: "دباس (كيلو)" -> "Dabbas (Kilo)", "خلاص (كيلو)" -> "Khalas (Kilo)", "زاملي (كيلو)" -> "Zamly (Kilo)".',
             '- Keep recognized heritage terms authentic (Al-Sadu, Khoos, Sarood, Kharas, Dibs, Dallah, Tallie, Bukhoor, Al-Mandoos, Mukhallat, Al-Burqa, Al-Qirba).',
             '- If a field or product is already written in English, return it cleanly preserved in English.',
           ].join('\n');
@@ -751,7 +758,7 @@ async function startServer() {
       },
     };
 
-    const callTranslateModel = async (model: 'gemini-4-hydrogen' | 'gemini-3.1-flash-lite') => {
+    const callTranslateModel = async (model: 'gemini-4-hydrogen' | 'gemini-3.5-flash-lite') => {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 12000);
       try {
@@ -781,7 +788,7 @@ async function startServer() {
       try {
         response = await callTranslateModel('gemini-4-hydrogen');
       } catch {
-        response = await callTranslateModel('gemini-3.1-flash-lite');
+        response = await callTranslateModel('gemini-3.5-flash-lite');
       }
 
       const rawJson = (response.text ?? '{}')
@@ -811,7 +818,8 @@ async function startServer() {
           const translatedProducts = orig.products.map((origName, idx) => {
             const candidate = Array.isArray(entry.products) ? entry.products[idx] : '';
             const cleaned = typeof candidate === 'string' ? candidate.trim() : '';
-            return cleaned || translateOrTransliterateText(origName, targetLang);
+            const resolved = cleaned || translateOrTransliterateText(origName, targetLang);
+            return normalizeProductUnitTranslation(resolved, targetLang);
           });
 
           const translated: MakerTranslationResult = {
@@ -1431,10 +1439,15 @@ async function startServer() {
     const {
       businessName,
       arabicName,
+      businessNameEn,
       familyOwner,
+      familyOwnerAr,
+      familyOwnerEn,
       town,
       category,
       offerings,
+      offeringsAr,
+      offeringsEn,
       products: incomingProducts,
       photos: incomingPhotos,
       contact,
@@ -1448,10 +1461,15 @@ async function startServer() {
     } = req.body as {
       businessName?: string;
       arabicName?: string;
+      businessNameEn?: string;
       familyOwner?: string;
+      familyOwnerAr?: string;
+      familyOwnerEn?: string;
       town?: string;
       category?: BusinessCategory;
       offerings?: string;
+      offeringsAr?: string;
+      offeringsEn?: string;
       products?: Array<{ name?: string; nameEn?: string; nameAr?: string; price?: string; image?: string }>;
       photos?: string[];
       contact?: string;
@@ -1551,10 +1569,15 @@ async function startServer() {
       submissionId: cleanSubmissionId,
       businessName: cleanBiz,
       arabicName: (arabicName ?? '').trim() || undefined,
+      businessNameEn: (businessNameEn ?? '').trim() || undefined,
       familyOwner: cleanOwner,
+      familyOwnerAr: (familyOwnerAr ?? '').trim() || undefined,
+      familyOwnerEn: (familyOwnerEn ?? '').trim() || undefined,
       town: cleanTown,
       category: cleanCategory,
       offerings: cleanOfferings,
+      offeringsAr: (offeringsAr ?? '').trim() || undefined,
+      offeringsEn: (offeringsEn ?? '').trim() || undefined,
       products: cleanProducts.length > 0 ? cleanProducts : undefined,
       photos: cleanPhotos.length > 0 ? cleanPhotos : undefined,
       contact: cleanContact,

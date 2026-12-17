@@ -54,6 +54,7 @@ import {
   extractWhatsappDigits,
   formatAedAmount,
   hasArabicScript,
+  normalizeProductUnitTranslation,
   normalizeWebsiteUrl,
   translateOrTransliterateText,
 } from '../utils/bilingualText';
@@ -969,15 +970,18 @@ export const AlDhafraSouqView: React.FC<AlDhafraSouqViewProps> = ({
                 ? biz.products.filter((p) => p && p.name.trim().length > 0)
                 : [];
               const getProductDisplayName = (prod: BusinessProduct, prodIdx: number) =>
-                lang === 'ar'
-                  ? prod.nameAr ||
-                    (hasArabicScript(prod.name)
-                      ? prod.name
-                      : dyn?.products?.[prodIdx] || translateOrTransliterateText(prod.name, 'ar'))
-                  : prod.nameEn ||
-                    (!hasArabicScript(prod.name)
-                      ? prod.name
-                      : dyn?.products?.[prodIdx] || translateOrTransliterateText(prod.name, 'en'));
+                normalizeProductUnitTranslation(
+                  lang === 'ar'
+                    ? prod.nameAr ||
+                      (hasArabicScript(prod.name)
+                        ? prod.name
+                        : dyn?.products?.[prodIdx] || translateOrTransliterateText(prod.name, 'ar'))
+                    : prod.nameEn ||
+                      (!hasArabicScript(prod.name)
+                        ? prod.name
+                        : dyn?.products?.[prodIdx] || translateOrTransliterateText(prod.name, 'en')),
+                  lang === 'ar' ? 'ar' : 'en'
+                );
 
               const isMenuExpanded = Boolean(expandedProductMenus[biz.id]);
               const visibleProducts =

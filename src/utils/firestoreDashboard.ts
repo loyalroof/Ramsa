@@ -1040,10 +1040,15 @@ export function subscribeToVerifiedMakers(
 export async function recordVerifiedMakerInFirestore(payload: {
   businessName: string;
   arabicName?: string;
+  businessNameEn?: string;
   familyOwner: string;
+  familyOwnerAr?: string;
+  familyOwnerEn?: string;
   town: string;
   category: BusinessCategory;
   offerings: string;
+  offeringsAr?: string;
+  offeringsEn?: string;
   products?: BusinessProduct[];
   photos?: string[];
   contact: string;
@@ -1072,10 +1077,15 @@ export async function recordVerifiedMakerInFirestore(payload: {
       submissionId,
       businessName: payload.businessName.trim(),
       arabicName: payload.arabicName?.trim() || '',
+      ...(payload.businessNameEn?.trim() ? { businessNameEn: payload.businessNameEn.trim() } : {}),
       familyOwner: payload.familyOwner.trim(),
+      ...(payload.familyOwnerAr?.trim() ? { familyOwnerAr: payload.familyOwnerAr.trim() } : {}),
+      ...(payload.familyOwnerEn?.trim() ? { familyOwnerEn: payload.familyOwnerEn.trim() } : {}),
       town: payload.town.trim() || 'Al Dhafra',
       category: payload.category,
       offerings: payload.offerings.trim(),
+      ...(payload.offeringsAr?.trim() ? { offeringsAr: payload.offeringsAr.trim() } : {}),
+      ...(payload.offeringsEn?.trim() ? { offeringsEn: payload.offeringsEn.trim() } : {}),
       products: cleanProducts,
       photos: cleanPhotos,
       contact: payload.contact.trim(),

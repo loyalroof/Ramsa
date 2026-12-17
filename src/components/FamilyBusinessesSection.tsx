@@ -47,6 +47,7 @@ import {
   buildCombinedContactString,
   extractWhatsappDigits,
   hasArabicScript,
+  normalizeProductUnitTranslation,
   normalizeWebsiteUrl,
   parseContactChannelsFromLegacyContact,
   sanitizeContactChannels,
@@ -597,7 +598,13 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
       sanitizedValue = cleanNumericPriceInput(value);
     }
     setProductRows((prev) =>
-      prev.map((row, rowIdx) => (rowIdx === idx ? { ...row, [field]: sanitizedValue } : row))
+      prev.map((row, rowIdx) => {
+        if (rowIdx !== idx) return row;
+        if (field === 'name' && row.name !== sanitizedValue) {
+          return { ...row, name: sanitizedValue, nameEn: undefined, nameAr: undefined };
+        }
+        return { ...row, [field]: sanitizedValue };
+      })
     );
   };
 
@@ -3061,10 +3068,13 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
                   {displayOfferings}
                 </p>
 
-                {Array.isArray(biz.products) && biz.products.length > 0 && (
+                {Array.isArray(biz.products) &&
+                  biz.products.some((p) => p && p.name.trim().length > 0) && (
                   <div className="rounded-lg border border-[#E6E2DC] dark:border-[#24313F] bg-[#FFFFFF] dark:bg-[#131B24] divide-y divide-[#E6E2DC]/70 dark:divide-[#24313F]/70 max-h-48 overflow-y-auto">
-                    {biz.products.map((prod, pIdx) => {
-                      const displayProdName =
+                    {biz.products
+                      .filter((p) => p && p.name.trim().length > 0)
+                      .map((prod, pIdx) => {
+                      const rawProdName =
                         lang === 'ar'
                           ? prod.nameAr ||
                             (hasArabicScript(prod.name)
@@ -3076,6 +3086,10 @@ export const FamilyBusinessesSection: React.FC<FamilyBusinessesSectionProps> = (
                               ? prod.name
                               : dyn?.products?.[pIdx] ||
                                 translateOrTransliterateText(prod.name, 'en'));
+                      const displayProdName = normalizeProductUnitTranslation(
+                        rawProdName,
+                        lang === 'ar' ? 'ar' : 'en'
+                      );
 
                       return (
                         <div
