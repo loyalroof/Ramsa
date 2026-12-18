@@ -6,7 +6,7 @@
 
 ## 𖦹࣭⭑ Links
 
-- **Demo Video:** [Watch the Ramsa Walkthrough](https://drive.google.com/file/d/1UX5B36kVWNbGJsRFNcRDrFhZbRMYwM0Q/view?usp=sharing)
+- **Demo Video:** [Watch the Ramsa Walkthrough](https://youtu.be/nJY6D9RlqL4?si=azNgxEgh4J8zT_hD)
 - **Pitch Deck (PDF):** [Open the Pitch Deck on Google Drive](https://drive.google.com/file/d/1UX5B36kVWNbGJsRFNcRDrFhZbRMYwM0Q/view?usp=sharing)
 
 ---
