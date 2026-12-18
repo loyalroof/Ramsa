@@ -188,7 +188,7 @@ flowchart LR
 
 ### 𖦹࣭⭑ Phase 3: Final Submission & Liwa Finals (Dec 18 to Dec 26, 2026)
 - [x] **Dec 18:** Code finalized, Khayrat Liwa partnership confirmed, and demo/pitch docs prepared.
-- [ ] **Dec 19:** Final submission on the dashboard (by 23:59 UAE).
+- [x] **Dec 19:** Final submission on the dashboard (by 23:59 UAE).
 - [ ] **Dec 21 to 23:** Track judging and Top 10 Community Track announcement.
 - [ ] **Dec 26:** Community Track Demo Day in Liwa (Mezaira'a Wedding Hall).
 
@@ -197,7 +197,7 @@ flowchart LR
 ## ✿ Built With
 
 ### 𖦹࣭⭑ Primary Development & Consultation
-* **Gemini & Google AI Studio:** Used primarily for programming, architecture consultation, debugging, bilingual translation, and powering in-app AI features (`@google/genai`, `gemini-4-hydrogen` with `gemini-3.1-flash-lite` fallback, and Memory Lane moderation).
+* **Gemini & Google AI Studio:** Used primarily for programming, architecture consultation, debugging, bilingual translation, and powering in-app AI features (`@google/genai`, `gemini-4-hydrogen` with `gemini-3.1-flash-lite` fallback).
 
 ### 𖦹࣭⭑ Stack & Integrations
 * **Frontend & Styling:** `React`, `TypeScript`, `Vite`, `Express`, `Tailwind CSS v4`, `Plus Jakarta Sans`, `Playfair Display`, `IBM Plex Sans Arabic`, `Amiri`, custom `EN / AR` (`LTR / RTL`) dictionary.
