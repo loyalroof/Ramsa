@@ -19,6 +19,12 @@
 
 ---
 
+<div align="center">
+  <img src="public/assets/ramsa_home.png" alt="Ramsa Homepage Preview" width="720" />
+</div>
+
+---
+
 <details open>
   <summary><h2>✿ Table of Contents</h2></summary>
 
