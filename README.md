@@ -80,7 +80,7 @@ flowchart LR
     M_Review -->|Approved| M_Live["Business & Q&A Go Live on Ramsa"]
     M_Review -->|Rejected| M_Reject["Feedback Sent & Re-apply Option"]
 
-    V_Save --> End(["Thriving Al Dhafra Heritage Economy"])
+    V_Save --> End(["Everyone is Happy + Thriving Al Dhafra Heritage Economy! (Hopefully)"])
     V_Connect --> End
     M_Live --> End
     YA_Track --> End
