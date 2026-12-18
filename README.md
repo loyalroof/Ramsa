@@ -58,7 +58,12 @@
 ```mermaid
 flowchart LR
     Start(["User Opens Ramsa"]) -->|Visitor| V_Split{"Explore or Scan?"}
+    Start -->|Youth Ambassadors| YA_Start["Youth Ambassador Portal"]
     Start -->|Maker| M_Apply["Maker Submits Business Application"]
+
+    YA_Start --> YA_QA["Answer Visitor Craft Q&A"]
+    YA_Start --> YA_Track["Log Volunteering Hours & Ramsa Coins"]
+    YA_Start --> YA_Support["Support Local Sellers & Souq Makers"]
 
     V_Split -->|Scan| V_Scan["Scans a Heritage Craft"]
     V_Split -->|Explore| V_Exp["Browses Crafts & Al Dhafra Map"]
@@ -68,16 +73,20 @@ flowchart LR
     V_Scan -->|Recognized| V_Page["Craft Discovery, Quiz & Mini-Game"]
     V_Scan -->|Unrecognized| V_Err["Gemini Vision Guides User"]
 
-    V_Page --> V_Badge["Earns Milestone Badge"] --> V_Connect["Connects with Maker / Youth Ambassador"]
+    V_Page --> V_Badge["Earns Milestone Badge"] --> V_Connect["Connects with Maker & Youth Ambassadors"]
 
+    YA_QA --> M_Review
     M_Apply --> M_Review{"Admin / Moderator Reviews"}
-    M_Review -->|Approved| M_Live["Business Goes Live on Ramsa"]
+    M_Review -->|Approved| M_Live["Business & Q&A Go Live on Ramsa"]
     M_Review -->|Rejected| M_Reject["Feedback Sent & Re-apply Option"]
 
     V_Save --> End(["Thriving Al Dhafra Heritage Economy"])
     V_Connect --> End
     M_Live --> End
+    YA_Track --> End
+    YA_Support --> End
 ```
+
 
 ---
 
