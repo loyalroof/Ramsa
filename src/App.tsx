@@ -60,12 +60,14 @@ import {
   LOCAL_PROGRESS_STORAGE_KEY,
   MY_BUSINESS_SUBMISSIONS_KEY,
   SELLER_SESSION_KEY,
+  buildCertificateSyncKey,
   clearSellerSession,
   getOrCreateCertificateRecordId,
   loadCachedBusinessSubmissions,
   loadCachedYouthStats,
   loadLocalUserProgress,
   loadSellerSession,
+  normalizeCertificateDisplayName,
   removeCachedBusinessSubmission,
   saveCachedBusinessSubmission,
   saveCachedYouthStats,
@@ -930,15 +932,16 @@ export default function App() {
       return;
     }
 
-    const cleanName =
-      displayName.trim() ||
-      (lang === 'ar' ? 'مستكشف تراث الظفرة' : 'Al Dhafra Cultural Explorer');
+    const cleanName = normalizeCertificateDisplayName(
+      displayName,
+      lang === 'ar' ? 'مستكشف تراث الظفرة' : 'Al Dhafra Cultural Explorer'
+    );
     const recordId = getOrCreateCertificateRecordId();
     const completionDateIso =
       certificateClaimedAt ||
       initialLocalProgress.current?.certificateClaimedAt ||
       new Date().toISOString();
-    const syncKey = `${recordId}|${cleanName.toLowerCase()}`;
+    const syncKey = buildCertificateSyncKey(recordId, cleanName);
 
     setCertificateDisplayName(cleanName);
     setCertificateClaimedAt(completionDateIso);

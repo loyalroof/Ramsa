@@ -3,7 +3,18 @@ import { Check, Copy, Download, Image as ImageIcon, Lock, Printer, Share2 } from
 import { CRAFT_LIST, REGIONAL_DESTINATIONS } from '../data/heritageData';
 import type { Lang } from '../i18n/translations';
 import { renderCulturalCertificateCanvas } from '../utils/certificateCanvas';
+import {
+  CERTIFICATE_NAME_MAX_LENGTH,
+  normalizeCertificateDisplayName,
+  resolveLockedCertificateName,
+} from '../utils/localProgress';
 import { SaduGeometricSeal, SaduTrimDivider, SaduVerticalBorder } from './SaduTrimDivider';
+
+export interface VolunteeringCertificateMeta {
+  volunteeringHours: number;
+  ambassadorId: string;
+  referenceId?: string;
+}
 
 interface CulturalCertificateProps {
   lang: Lang;
@@ -15,6 +26,8 @@ interface CulturalCertificateProps {
   isNameLocked: boolean;
   isCurrentNameSynced: boolean;
   hasConsent?: boolean;
+  hideRegistryConsent?: boolean;
+  volunteeringMeta?: VolunteeringCertificateMeta;
   onPlayClick: () => void;
   onSaveCertificate: (displayName: string, consentAgreed?: boolean) => Promise<void>;
 }
@@ -98,13 +111,27 @@ export const CulturalCertificate: React.FC<CulturalCertificateProps> = ({
   isNameLocked,
   isCurrentNameSynced,
   hasConsent,
+  hideRegistryConsent = false,
+  volunteeringMeta,
   onPlayClick,
   onSaveCertificate,
 }) => {
+  const isVolunteering = Boolean(volunteeringMeta);
+  const volunteeringHours = volunteeringMeta?.volunteeringHours ?? 0;
   const totalMilestones = CRAFT_LIST.length;
-  const isUnlocked = earnedCount >= totalMilestones;
-  const defaultExplorerName =
-    lang === 'ar' ? 'مستكشف تراث الظفرة' : 'Al Dhafra Cultural Explorer';
+  const isUnlocked = isVolunteering
+    ? volunteeringHours > 0
+    : earnedCount >= totalMilestones;
+  const defaultExplorerName = isVolunteering
+    ? lang === 'ar'
+      ? 'سفير تراث الظفرة'
+      : 'Al Dhafra Youth Ambassador'
+    : lang === 'ar'
+      ? 'مستكشف تراث الظفرة'
+      : 'Al Dhafra Cultural Explorer';
+  const fileBaseName = isVolunteering
+    ? 'Ramsa-Volunteering-Certificate'
+    : 'Ramsa-Heritage-Certificate';
 
   const [nameInput, setNameInput] = useState<string>(savedDisplayName || '');
   const [consentChecked, setConsentChecked] = useState<boolean>(() =>
@@ -125,6 +152,7 @@ export const CulturalCertificate: React.FC<CulturalCertificateProps> = ({
   const [pngPreviewUrl, setPngPreviewUrl] = useState<string | null>(null);
   const [pngDownloadUrl, setPngDownloadUrl] = useState<string | null>(null);
 
+  const sheetRef = useRef<HTMLElement | null>(null);
   const pngBlobUrlRef = useRef<string | null>(null);
   const shareToastTimerRef = useRef<number | null>(null);
   const copiedTimerRef = useRef<number | null>(null);
@@ -159,9 +187,12 @@ export const CulturalCertificate: React.FC<CulturalCertificateProps> = ({
     };
   }, []);
 
-  const resolvedDisplayName = isNameLocked
-    ? savedDisplayName || defaultExplorerName
-    : nameInput.trim() || defaultExplorerName;
+  const resolvedDisplayName = resolveLockedCertificateName({
+    isLocked: isNameLocked,
+    lockedName: savedDisplayName,
+    candidateName: nameInput,
+    fallback: defaultExplorerName,
+  });
   const resolvedDateIso = claimedAtIso || new Date().toISOString();
   const formattedDate = (() => {
     try {
@@ -248,8 +279,8 @@ export const CulturalCertificate: React.FC<CulturalCertificateProps> = ({
   const alreadyLockedOrSynced =
     isNameLocked ||
     (isCurrentNameSynced &&
-      (savedDisplayName || defaultExplorerName).toLowerCase() ===
-        resolvedDisplayName.toLowerCase());
+      normalizeCertificateDisplayName(savedDisplayName, defaultExplorerName).toLowerCase() ===
+        normalizeCertificateDisplayName(resolvedDisplayName, defaultExplorerName).toLowerCase());
 
   const handleSaveName = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -308,7 +339,9 @@ export const CulturalCertificate: React.FC<CulturalCertificateProps> = ({
       }
     }
 
-    const sheetEl = document.querySelector('.ramsa-certificate-print-sheet') as HTMLElement | null;
+    const sheetEl =
+      sheetRef.current ??
+      (document.querySelector('.ramsa-certificate-print-sheet') as HTMLElement | null);
     if (!sheetEl) {
       window.print();
       return;
@@ -356,14 +389,14 @@ export const CulturalCertificate: React.FC<CulturalCertificateProps> = ({
       setPdfDownloadUrl(blobUrl);
 
       try {
-        pdf.save('Ramsa-Heritage-Certificate.pdf');
+        pdf.save(`${fileBaseName}.pdf`);
       } catch {
         // Sandboxed environment block catch
       }
 
       const tempLink = document.createElement('a');
       tempLink.href = blobUrl;
-      tempLink.download = 'Ramsa-Heritage-Certificate.pdf';
+      tempLink.download = `${fileBaseName}.pdf`;
       document.body.appendChild(tempLink);
       tempLink.click();
       document.body.removeChild(tempLink);
@@ -397,6 +430,20 @@ export const CulturalCertificate: React.FC<CulturalCertificateProps> = ({
   };
 
   const buildCertificateSummaryText = () => {
+    if (isVolunteering) {
+      const refLine = volunteeringMeta?.referenceId
+        ? `\n${lang === 'ar' ? 'المرجع' : 'Reference'}: ${volunteeringMeta.referenceId}`
+        : '';
+      const idLine = volunteeringMeta?.ambassadorId
+        ? `\n${lang === 'ar' ? 'رقم السفير' : 'Ambassador ID'}: ${volunteeringMeta.ambassadorId}`
+        : '';
+      return lang === 'ar'
+        ? `شهادة التطوع التراثي المعتمدة — منصة رمسة (الظفرة)\nالمستفيد: ${resolvedDisplayName}\nساعات التطوع المعتمدة: ${volunteeringHours} ساعة تطوع${idLine}${refLine}\nالتاريخ: ${formattedDate}`
+        : `Certificate of Verified Heritage Volunteering — Ramsa (Al Dhafra)\nRecipient: ${resolvedDisplayName}\nVerified Volunteering Hours: ${volunteeringHours} ${
+            volunteeringHours === 1 ? 'Hour' : 'Hours'
+          }${idLine}${refLine}\nDate: ${formattedDate}`;
+    }
+
     const craftNames = CRAFT_LIST.map((c) =>
       lang === 'ar' ? c.shortLabelAr : c.shortLabel
     ).join(' · ');
@@ -424,6 +471,10 @@ export const CulturalCertificate: React.FC<CulturalCertificateProps> = ({
       formattedDate,
       savedRouteCount: savedRouteTitles.length,
       craftLabels,
+      mode: isVolunteering ? 'volunteering' : 'cultural',
+      volunteeringHours: volunteeringMeta?.volunteeringHours,
+      ambassadorId: volunteeringMeta?.ambassadorId,
+      referenceId: volunteeringMeta?.referenceId,
     });
 
     if (rendered.blob) {
@@ -536,15 +587,18 @@ export const CulturalCertificate: React.FC<CulturalCertificateProps> = ({
 
       const summaryText = buildCertificateSummaryText();
       const { dataUrl, blob } = await buildCertificatePng();
-      const shareTitle =
-        lang === 'ar'
+      const shareTitle = isVolunteering
+        ? lang === 'ar'
+          ? 'شهادة التطوع التراثي المعتمدة — رمسة'
+          : 'Certificate of Verified Heritage Volunteering — Ramsa'
+        : lang === 'ar'
           ? 'شهادة الاستكشاف الثقافي والتراثي — رمسة'
           : 'Certificate of Cultural & Heritage Exploration — Ramsa';
 
       if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
         try {
           if (blob && typeof File === 'function') {
-            const pngFile = new File([blob], 'Ramsa-Heritage-Certificate.png', {
+            const pngFile = new File([blob], `${fileBaseName}.png`, {
               type: 'image/png',
             });
             if (
@@ -559,8 +613,8 @@ export const CulturalCertificate: React.FC<CulturalCertificateProps> = ({
               triggerShareToast(
                 'success',
                 lang === 'ar'
-                  ? 'تمت مشاركة صورة الشهادة التراثية بنجاح!'
-                  : 'Heritage certificate PNG shared!'
+                  ? 'تمت مشاركة صورة الشهادة بنجاح!'
+                  : 'Certificate PNG shared!'
               );
               return;
             }
@@ -622,22 +676,34 @@ export const CulturalCertificate: React.FC<CulturalCertificateProps> = ({
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
           <div className="space-y-1">
             <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#1E4632] dark:text-[#7CD4A6]">
-              {lang === 'ar'
-                ? 'تهانينا · اكتملت جميع الأوسمة ١٢ / ١٢'
-                : '12 / 12 MILESTONES COMPLETE · CERTIFICATE UNLOCKED'}
+              {isVolunteering
+                ? lang === 'ar'
+                  ? 'تم التحقق من ساعات التطوع · شهادة صادرة'
+                  : 'VERIFIED VOLUNTEERING · CERTIFICATE ISSUED'
+                : lang === 'ar'
+                  ? 'تهانينا · اكتملت جميع الأوسمة ١٢ / ١٢'
+                  : '12 / 12 MILESTONES COMPLETE · CERTIFICATE UNLOCKED'}
             </p>
             <h2
               id="certificate-unlocked-heading"
               className="font-editorial text-2xl font-bold text-[#7A1C24] dark:text-[#E2858D]"
             >
-              {lang === 'ar'
-                ? 'خصص شهادتك التراثية واطبعها'
-                : 'Personalize & Export Your Heritage Certificate'}
+              {isVolunteering
+                ? lang === 'ar'
+                  ? 'شهادة التطوع التراثي المعتمدة'
+                  : 'Your Verified Volunteering Certificate'
+                : lang === 'ar'
+                  ? 'خصص شهادتك التراثية واطبعها'
+                  : 'Personalize & Export Your Heritage Certificate'}
             </h2>
             <p className="text-xs sm:text-sm text-[#57534E] dark:text-[#9BA8B5]">
-              {lang === 'ar'
-                ? 'أدخل اسمك كما تود ظهوره على شهادة الاستكشاف الثقافي والتراثي ثم احفظه أو اطبع الشهادة أو انسخها كصورة PNG.'
-                : 'Confirm your display name below, record your certificate in the community registry, print as PDF, or copy and share as PNG.'}
+              {isVolunteering
+                ? lang === 'ar'
+                  ? 'تم إصدار شهادتك وتثبيت الاسم نهائيًا. يمكنك الطباعة أو حفظها بصيغة PDF أو نسخها ومشاركتها كصورة PNG.'
+                  : 'Your certificate is issued with a permanently locked recipient name. Print as PDF, or copy and share as PNG.'
+                : lang === 'ar'
+                  ? 'أدخل اسمك كما تود ظهوره على شهادة الاستكشاف الثقافي والتراثي ثم احفظه أو اطبع الشهادة أو انسخها كصورة PNG.'
+                  : 'Confirm your display name below, record your certificate in the community registry, print as PDF, or copy and share as PNG.'}
             </p>
           </div>
 
@@ -732,7 +798,7 @@ export const CulturalCertificate: React.FC<CulturalCertificateProps> = ({
             <input
               id="ramsa-certificate-name"
               type="text"
-              maxLength={80}
+              maxLength={CERTIFICATE_NAME_MAX_LENGTH}
               value={isNameLocked ? resolvedDisplayName : nameInput}
               readOnly={isNameLocked}
               disabled={isNameLocked || saving}
@@ -757,32 +823,34 @@ export const CulturalCertificate: React.FC<CulturalCertificateProps> = ({
             </p>
 
             {/* Required Consent Checkbox for Ramsa Insights Certificate Recipients */}
-            <div className="pt-2 flex items-start gap-2.5">
-              <input
-                id="ramsa-certificate-consent"
-                type="checkbox"
-                checked={isNameLocked || alreadyLockedOrSynced ? true : consentChecked}
-                disabled={isNameLocked || alreadyLockedOrSynced || saving}
-                onChange={(e) => {
-                  if (isNameLocked || alreadyLockedOrSynced) return;
-                  setConsentChecked(e.target.checked);
-                  setSaveNotice(null);
-                }}
-                className="mt-0.5 h-4 w-4 rounded border-[#E6E2DC] dark:border-[#24313F] text-[#1E4632] focus:ring-[#1E4632] dark:focus:ring-[#7CD4A6] accent-[#1E4632] cursor-pointer shrink-0 disabled:cursor-not-allowed"
-              />
-              <label
-                htmlFor="ramsa-certificate-consent"
-                className={`text-xs leading-relaxed select-none ${
-                  isNameLocked || alreadyLockedOrSynced
-                    ? 'text-[#57534E] dark:text-[#9BA8B5] cursor-default'
-                    : 'text-[#1C1917] dark:text-[#EDEAE4] cursor-pointer font-medium'
-                }`}
-              >
-                {lang === 'ar'
-                  ? 'أوافق على إظهار اسمي في قسم الحاصلين على الشهادات في رؤى رمسة.'
-                  : 'I agree to have my display name featured in the Certificate Recipients section on Ramsa Insights.'}
-              </label>
-            </div>
+            {!hideRegistryConsent && (
+              <div className="pt-2 flex items-start gap-2.5">
+                <input
+                  id="ramsa-certificate-consent"
+                  type="checkbox"
+                  checked={isNameLocked || alreadyLockedOrSynced ? true : consentChecked}
+                  disabled={isNameLocked || alreadyLockedOrSynced || saving}
+                  onChange={(e) => {
+                    if (isNameLocked || alreadyLockedOrSynced) return;
+                    setConsentChecked(e.target.checked);
+                    setSaveNotice(null);
+                  }}
+                  className="mt-0.5 h-4 w-4 rounded border-[#E6E2DC] dark:border-[#24313F] text-[#1E4632] focus:ring-[#1E4632] dark:focus:ring-[#7CD4A6] accent-[#1E4632] cursor-pointer shrink-0 disabled:cursor-not-allowed"
+                />
+                <label
+                  htmlFor="ramsa-certificate-consent"
+                  className={`text-xs leading-relaxed select-none ${
+                    isNameLocked || alreadyLockedOrSynced
+                      ? 'text-[#57534E] dark:text-[#9BA8B5] cursor-default'
+                      : 'text-[#1C1917] dark:text-[#EDEAE4] cursor-pointer font-medium'
+                  }`}
+                >
+                  {lang === 'ar'
+                    ? 'أوافق على إظهار اسمي في قسم الحاصلين على الشهادات في رؤى رمسة.'
+                    : 'I agree to have my display name featured in the Certificate Recipients section on Ramsa Insights.'}
+                </label>
+              </div>
+            )}
           </div>
 
           <button
@@ -852,7 +920,7 @@ export const CulturalCertificate: React.FC<CulturalCertificateProps> = ({
               {pngDownloadUrl && (
                 <a
                   href={pngDownloadUrl}
-                  download="Ramsa-Heritage-Certificate.png"
+                  download={`${fileBaseName}.png`}
                   className="ramsa-btn-tactile px-3.5 py-2 rounded-xl bg-[#1E4632] dark:bg-[#266346] text-white font-semibold inline-flex items-center gap-1.5 shrink-0 self-start sm:self-auto"
                 >
                   <Download className="w-3.5 h-3.5 shrink-0" />
@@ -882,7 +950,7 @@ export const CulturalCertificate: React.FC<CulturalCertificateProps> = ({
               {pdfDownloadUrl && (
                 <a
                   href={pdfDownloadUrl}
-                  download="Ramsa-Heritage-Certificate.pdf"
+                  download={`${fileBaseName}.pdf`}
                   className="ramsa-btn-tactile px-4 py-2 rounded-xl bg-[#1E4632] dark:bg-[#266346] text-white font-semibold inline-flex items-center gap-1.5 shrink-0"
                 >
                   <span>{lang === 'ar' ? '⬇ تنزيل ملف PDF مباشرة' : '⬇ Direct PDF Download'}</span>
@@ -912,10 +980,15 @@ export const CulturalCertificate: React.FC<CulturalCertificateProps> = ({
 
       {/* Printable Certificate Sheet — Strictly Geometric Al-Sadu Framing & Typography (Zero Living Beings) */}
       <article
+        ref={sheetRef}
         aria-label={
-          lang === 'ar'
-            ? 'شهادة الاستكشاف الثقافي والتراثي'
-            : 'Certificate of Cultural & Heritage Exploration'
+          isVolunteering
+            ? lang === 'ar'
+              ? 'شهادة التطوع التراثي المعتمدة'
+              : 'Certificate of Verified Heritage Volunteering'
+            : lang === 'ar'
+              ? 'شهادة الاستكشاف الثقافي والتراثي'
+              : 'Certificate of Cultural & Heritage Exploration'
         }
         className="ramsa-certificate-print-sheet relative rounded-2xl bg-[#FAF9F6] dark:bg-[#0E161E] border-2 border-[#9C6631]/55 dark:border-[#D4A36A]/55 overflow-hidden shadow-sm"
       >
@@ -949,14 +1022,22 @@ export const CulturalCertificate: React.FC<CulturalCertificateProps> = ({
               {/* Certificate Header */}
               <div className="text-center space-y-2.5">
                 <p className="text-[11px] sm:text-xs font-semibold uppercase tracking-[0.22em] text-[#9C6631] dark:text-[#D4A36A]">
-                  {lang === 'ar'
-                    ? 'رمسة · الاستكشاف الثقافي والتراثي في الظفرة'
-                    : 'RAMSA · AL DHAFRA HERITAGE & SOUQ PLATFORM'}
+                  {isVolunteering
+                    ? lang === 'ar'
+                      ? 'رمسة · برنامج سفراء الشباب والتطوع التراثي'
+                      : 'RAMSA · YOUTH AMBASSADOR VOLUNTEERING PROGRAM'
+                    : lang === 'ar'
+                      ? 'رمسة · الاستكشاف الثقافي والتراثي في الظفرة'
+                      : 'RAMSA · AL DHAFRA HERITAGE & SOUQ PLATFORM'}
                 </p>
                 <h3 className="font-editorial text-2xl sm:text-4xl font-bold text-[#7A1C24] dark:text-[#E2858D] leading-tight [text-wrap:balance]">
-                  {lang === 'ar'
-                    ? 'شهادة الاستكشاف الثقافي والتراثي'
-                    : 'Certificate of Cultural & Heritage Exploration'}
+                  {isVolunteering
+                    ? lang === 'ar'
+                      ? 'شهادة التطوع التراثي المعتمدة'
+                      : 'Certificate of Verified Heritage Volunteering'
+                    : lang === 'ar'
+                      ? 'شهادة الاستكشاف الثقافي والتراثي'
+                      : 'Certificate of Cultural & Heritage Exploration'}
                 </h3>
                 <div className="w-28 h-[1px] mx-auto bg-[#9C6631]/45 dark:bg-[#D4A36A]/45" />
               </div>
@@ -964,9 +1045,13 @@ export const CulturalCertificate: React.FC<CulturalCertificateProps> = ({
               {/* Recipient Display Name & Recognition Copy */}
               <div className="text-center space-y-4 max-w-2xl mx-auto">
                 <p className="text-xs sm:text-sm uppercase tracking-[0.16em] text-[#57534E] dark:text-[#9BA8B5]">
-                  {lang === 'ar'
-                    ? 'تُمنح هذه الشهادة تقديرًا لـ'
-                    : 'Presented in recognition of cultural exploration to'}
+                  {isVolunteering
+                    ? lang === 'ar'
+                      ? 'تُمنح هذه الشهادة تقديرًا لإسهامات التطوع التراثي إلى'
+                      : 'Presented in recognition of volunteering service to'
+                    : lang === 'ar'
+                      ? 'تُمنح هذه الشهادة تقديرًا لـ'
+                      : 'Presented in recognition of cultural exploration to'}
                 </p>
 
                 <div className="py-2 border-b border-[#E6E2DC] dark:border-[#24313F]">
@@ -976,54 +1061,106 @@ export const CulturalCertificate: React.FC<CulturalCertificateProps> = ({
                 </div>
 
                 <p className="text-sm sm:text-base leading-relaxed text-[#1C1917]/90 dark:text-[#EDEAE4]/90">
-                  {lang === 'ar'
-                    ? 'لإتمام جميع الورش الحرفية التفاعلية الاثنتي عشرة بنجاح، واستكشاف مسارات منطقة الظفرة والتراث الحي المتوارث في السوق التراثي الإماراتي ومجتمع الأسر المنتجة.'
-                    : 'for completing all twelve interactive Traditional UAE Souq craft workshops and exploring Al Dhafra’s living heritage, regional cultural routes, and community craft traditions.'}
+                  {isVolunteering
+                    ? lang === 'ar'
+                      ? `تقديرًا لإتمام ${volunteeringHours} ساعة تطوع معتمدة ضمن برنامج سفراء شباب رمسة، والمشاركة الفاعلة في صون التراث الحي لمنطقة الظفرة ودعم السوق التراثي الإماراتي ومجتمع الأسر المنتجة.`
+                      : `for completing ${volunteeringHours} verified volunteering ${
+                          volunteeringHours === 1 ? 'hour' : 'hours'
+                        } as a Ramsa Youth Ambassador, actively preserving Al Dhafra’s living heritage and supporting the Traditional UAE Souq community and local family businesses.`
+                    : lang === 'ar'
+                      ? 'لإتمام جميع الورش الحرفية التفاعلية الاثنتي عشرة بنجاح، واستكشاف مسارات منطقة الظفرة والتراث الحي المتوارث في السوق التراثي الإماراتي ومجتمع الأسر المنتجة.'
+                      : 'for completing all twelve interactive Traditional UAE Souq craft workshops and exploring Al Dhafra’s living heritage, regional cultural routes, and community craft traditions.'}
                 </p>
               </div>
 
-              {/* Metadata Grid (Completion Date, Milestones, Route Discovery) */}
+              {/* Metadata Grid */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 py-4 border-y border-[#E6E2DC] dark:border-[#24313F] text-center">
-                <div className="space-y-1">
-                  <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#57534E] dark:text-[#9BA8B5]">
-                    {lang === 'ar' ? 'تاريخ الإتمام' : 'Completion Date'}
-                  </p>
-                  <p className="text-sm font-semibold text-[#1C1917] dark:text-[#EDEAE4] tabular-nums">
-                    {formattedDate}
-                  </p>
-                </div>
+                {isVolunteering ? (
+                  <>
+                    <div className="space-y-1">
+                      <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#57534E] dark:text-[#9BA8B5]">
+                        {lang === 'ar' ? 'تاريخ الإصدار' : 'Issue Date'}
+                      </p>
+                      <p className="text-sm font-semibold text-[#1C1917] dark:text-[#EDEAE4] tabular-nums">
+                        {formattedDate}
+                      </p>
+                    </div>
 
-                <div className="space-y-1">
-                  <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#57534E] dark:text-[#9BA8B5]">
-                    {lang === 'ar' ? 'حالة الأوسمة' : 'Milestone Completion'}
-                  </p>
-                  <p className="text-sm font-bold text-[#1E4632] dark:text-[#7CD4A6] tabular-nums">
-                    {lang === 'ar' ? '١٢ / ١٢ أوسمة مكتملة' : '12 / 12 Milestones Completed'}
-                  </p>
-                </div>
+                    <div className="space-y-1">
+                      <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#57534E] dark:text-[#9BA8B5]">
+                        {lang === 'ar' ? 'ساعات التطوع المعتمدة' : 'Volunteering Hours'}
+                      </p>
+                      <p className="text-sm font-bold text-[#1E4632] dark:text-[#7CD4A6] tabular-nums">
+                        {lang === 'ar'
+                          ? `${volunteeringHours} ساعة تطوع معتمدة`
+                          : `${volunteeringHours} Verified ${
+                              volunteeringHours === 1 ? 'Hour' : 'Hours'
+                            }`}
+                      </p>
+                    </div>
 
-                <div className="space-y-1">
-                  <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#57534E] dark:text-[#9BA8B5]">
-                    {lang === 'ar' ? 'نطاق الاستكشاف' : 'Regional Discovery'}
-                  </p>
-                  <p className="text-sm font-semibold text-[#9C6631] dark:text-[#D4A36A]">
-                    {savedRouteTitles.length > 0
-                      ? lang === 'ar'
-                        ? `${savedRouteTitles.length} محطات مسار في الظفرة`
-                        : `${savedRouteTitles.length} Al Dhafra ${savedRouteTitles.length === 1 ? 'Route Stop' : 'Route Stops'}`
-                      : lang === 'ar'
-                        ? 'مزيرعة · واحة ليوا · الظفرة'
-                        : 'Mezaira’a · Liwa · Al Dhafra'}
-                  </p>
-                </div>
+                    <div className="space-y-1">
+                      <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#57534E] dark:text-[#9BA8B5]">
+                        {lang === 'ar' ? 'رقم السفير / المرجع' : 'Ambassador / Ref'}
+                      </p>
+                      <p className="text-sm font-semibold text-[#9C6631] dark:text-[#D4A36A] tabular-nums">
+                        {volunteeringMeta?.referenceId
+                          ? `${volunteeringMeta.ambassadorId} · ${volunteeringMeta.referenceId
+                              .slice(0, 8)
+                              .toUpperCase()}`
+                          : volunteeringMeta?.ambassadorId ||
+                            (lang === 'ar' ? 'الظفرة · رمسة' : 'Al Dhafra · Ramsa')}
+                      </p>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="space-y-1">
+                      <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#57534E] dark:text-[#9BA8B5]">
+                        {lang === 'ar' ? 'تاريخ الإتمام' : 'Completion Date'}
+                      </p>
+                      <p className="text-sm font-semibold text-[#1C1917] dark:text-[#EDEAE4] tabular-nums">
+                        {formattedDate}
+                      </p>
+                    </div>
+
+                    <div className="space-y-1">
+                      <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#57534E] dark:text-[#9BA8B5]">
+                        {lang === 'ar' ? 'حالة الأوسمة' : 'Milestone Completion'}
+                      </p>
+                      <p className="text-sm font-bold text-[#1E4632] dark:text-[#7CD4A6] tabular-nums">
+                        {lang === 'ar' ? '١٢ / ١٢ أوسمة مكتملة' : '12 / 12 Milestones Completed'}
+                      </p>
+                    </div>
+
+                    <div className="space-y-1">
+                      <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#57534E] dark:text-[#9BA8B5]">
+                        {lang === 'ar' ? 'نطاق الاستكشاف' : 'Regional Discovery'}
+                      </p>
+                      <p className="text-sm font-semibold text-[#9C6631] dark:text-[#D4A36A]">
+                        {savedRouteTitles.length > 0
+                          ? lang === 'ar'
+                            ? `${savedRouteTitles.length} محطات مسار في الظفرة`
+                            : `${savedRouteTitles.length} Al Dhafra ${savedRouteTitles.length === 1 ? 'Route Stop' : 'Route Stops'}`
+                          : lang === 'ar'
+                            ? 'مزيرعة · واحة ليوا · الظفرة'
+                            : 'Mezaira’a · Liwa · Al Dhafra'}
+                      </p>
+                    </div>
+                  </>
+                )}
               </div>
 
-              {/* Explored Heritage Highlights (All 12 Traditional Souq Crafts) */}
+              {/* Explored / Supported Heritage Highlights (All 12 Traditional Souq Crafts) */}
               <div className="space-y-2.5">
                 <p className="text-center text-[11px] font-semibold uppercase tracking-[0.16em] text-[#57534E] dark:text-[#9BA8B5]">
-                  {lang === 'ar'
-                    ? 'الحرف والتقاليد التراثية المستكشفة (١٢ حرفة)'
-                    : 'Explored Al Dhafra Heritage Highlights (12 Crafts)'}
+                  {isVolunteering
+                    ? lang === 'ar'
+                      ? 'الحرف والتقاليد التراثية التي دعمها السفير (١٢ حرفة)'
+                      : 'Supported Al Dhafra Heritage Highlights (12 Crafts)'
+                    : lang === 'ar'
+                      ? 'الحرف والتقاليد التراثية المستكشفة (١٢ حرفة)'
+                      : 'Explored Al Dhafra Heritage Highlights (12 Crafts)'}
                 </p>
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-x-4 gap-y-1.5 text-xs text-center text-[#1C1917]/85 dark:text-[#EDEAE4]/85">
                   {CRAFT_LIST.map((craft) => (
@@ -1052,7 +1189,10 @@ export const CulturalCertificate: React.FC<CulturalCertificateProps> = ({
                 </div>
 
                 <div className="shrink-0">
-                  <SaduGeometricSeal size={88} label="12/12" />
+                  <SaduGeometricSeal
+                    size={88}
+                    label={isVolunteering ? `${volunteeringHours}h` : '12/12'}
+                  />
                 </div>
 
                 <div className="text-center space-y-1 flex-1">

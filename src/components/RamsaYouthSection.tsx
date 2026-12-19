@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
@@ -70,15 +70,25 @@ import {
   subscribeToYouthSubmissions,
 } from '../utils/firestoreDashboard';
 import {
+  CERTIFICATE_NAME_MAX_LENGTH,
   clearYouthAmbassadorSession,
+  loadIssuedVolunteeringCertTiers,
+  loadVolunteeringCertificateNameLock,
   loadYouthAmbassadorSession,
   loadYouthFactCheckAttempt,
   loadYouthQuizAttempt,
+  markVolunteeringCertTierIssued,
+  normalizeCertificateDisplayName,
+  resolveLockedCertificateName,
+  saveVolunteeringCertificateNameLock,
   saveYouthAmbassadorSession,
   saveYouthFactCheckAttempt,
   saveYouthQuizAttempt,
+  type IssuedVolunteeringCertTierMap,
+  type VolunteeringCertificateNameLock,
 } from '../utils/localProgress';
 import { validateStructuredYouthText } from '../utils/youthModeration';
+import { CulturalCertificate } from './CulturalCertificate';
 import { ScrollReveal } from './ScrollReveal';
 import { DatePalmAccent, SaduTrimDivider } from './SaduTrimDivider';
 import { isNetworkOffline, useOnlineStatus } from '../hooks/useOnlineStatus';
@@ -450,9 +460,9 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
   const [pinInput, setPinInput] = useState('');
   const [selectedIcon, setSelectedIcon] = useState<YouthHeritageIconId>('sadu-star');
   const [guardianConfirmed, setGuardianConfirmed] = useState(false);
+  const [guardianError, setGuardianError] = useState<string | null>(null);
   const [submittingAuth, setSubmittingAuth] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
-  const isUnder18SchoolLevel = schoolLevel === 'middle-school' || schoolLevel === 'high-school';
 
   // Login form state
   const [loginIdInput, setLoginIdInput] = useState('');
@@ -498,9 +508,25 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
   const [redemptionError, setRedemptionError] = useState<string | null>(null);
   const [redemptionSuccess, setRedemptionSuccess] = useState<string | null>(null);
   const [certificateRequests, setCertificateRequests] = useState<YouthCertificateRequestRecord[]>([]);
+  const [certNameInput, setCertNameInput] = useState<string>('');
+  const [localCertLock, setLocalCertLock] = useState<VolunteeringCertificateNameLock | null>(null);
+  const [localIssuedCertTiers, setLocalIssuedCertTiers] = useState<IssuedVolunteeringCertTierMap>({});
+  const certNameAmbIdRef = useRef<string | null>(null);
   const [requestingCertificate, setRequestingCertificate] = useState(false);
   const [certificateError, setCertificateError] = useState<string | null>(null);
   const [certificateSuccess, setCertificateSuccess] = useState<YouthCertificateRequestRecord | null>(null);
+  const [activeIssuedCertificate, setActiveIssuedCertificate] = useState<YouthCertificateRequestRecord | null>(null);
+
+  useEffect(() => {
+    if (!activeIssuedCertificate) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setActiveIssuedCertificate(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [activeIssuedCertificate]);
 
   // Self-service account deletion modal states
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
@@ -536,6 +562,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
 
   const discoveryCycleKey = `weekly_discovery_${weekKey}`;
   const verifyCycleKey = `weekly_verify_${weekKey}`;
+  const dailyCheckInCycleKey = `daily_checkin_${dayKey}`;
   const factCheckCycleKey = `daily_factcheck_${dayKey}`;
   const tipCycleKey = `daily_tip_${dayKey}`;
   const routeGuideCycleKey = `route_guide_${dayKey}`;
@@ -629,6 +656,21 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
       ...chosen,
       email: chosen.email || currentAmbassador.email,
       pin: chosen.pin || currentAmbassador.pin,
+      ...(chosen.certificateDisplayName || currentAmbassador.certificateDisplayName
+        ? {
+            certificateDisplayName:
+              chosen.certificateDisplayName || currentAmbassador.certificateDisplayName,
+          }
+        : {}),
+      ...(chosen.certificateNameLocked || currentAmbassador.certificateNameLocked
+        ? { certificateNameLocked: true }
+        : {}),
+      ...(chosen.certificateClaimedAt || currentAmbassador.certificateClaimedAt
+        ? {
+            certificateClaimedAt:
+              chosen.certificateClaimedAt || currentAmbassador.certificateClaimedAt,
+          }
+        : {}),
     };
 
     const feedWeekly = fromFeed.weeklySubmissions?.[weekKey] ?? 0;
@@ -668,6 +710,152 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
       unsubCertificates();
     };
   }, [liveSignedInAmbassador?.ambassadorId, isOnline]);
+
+  // Earliest issued volunteering certificate request determines the permanent locked name
+  const earliestIssuedCertRequest = useMemo(() => {
+    if (certificateRequests.length === 0) return null;
+    return [...certificateRequests].sort(
+      (a, b) => (Date.parse(a.createdAt) || 0) - (Date.parse(b.createdAt) || 0)
+    )[0];
+  }, [certificateRequests]);
+
+  // Sync volunteering certificate name-lock state from local fallback & Firestore records
+  useEffect(() => {
+    const ambId = liveSignedInAmbassador?.ambassadorId || null;
+    if (!ambId) {
+      certNameAmbIdRef.current = null;
+      setLocalCertLock(null);
+      setLocalIssuedCertTiers({});
+      setCertNameInput('');
+      return;
+    }
+
+    setLocalIssuedCertTiers(loadIssuedVolunteeringCertTiers(ambId));
+    const storedLock = loadVolunteeringCertificateNameLock(ambId);
+    const firestoreLockedName =
+      (liveSignedInAmbassador?.certificateDisplayName
+        ? normalizeCertificateDisplayName(
+            liveSignedInAmbassador.certificateDisplayName,
+            liveSignedInAmbassador.displayName
+          )
+        : undefined) ||
+      (earliestIssuedCertRequest?.displayName
+        ? normalizeCertificateDisplayName(
+            earliestIssuedCertRequest.displayName,
+            liveSignedInAmbassador?.displayName || ''
+          )
+        : undefined);
+
+    if (firestoreLockedName) {
+      const persisted =
+        saveVolunteeringCertificateNameLock(
+          ambId,
+          firestoreLockedName,
+          liveSignedInAmbassador?.certificateClaimedAt ||
+            earliestIssuedCertRequest?.lockedAt ||
+            earliestIssuedCertRequest?.createdAt
+        ) || storedLock;
+      setLocalCertLock(persisted);
+      setCertNameInput(persisted?.displayName || firestoreLockedName);
+      certNameAmbIdRef.current = ambId;
+      return;
+    }
+
+    setLocalCertLock(storedLock);
+    if (storedLock?.isLocked && storedLock.displayName) {
+      setCertNameInput(storedLock.displayName);
+      certNameAmbIdRef.current = ambId;
+      return;
+    }
+
+    if (certNameAmbIdRef.current !== ambId) {
+      certNameAmbIdRef.current = ambId;
+      setCertNameInput(liveSignedInAmbassador?.displayName || '');
+    }
+  }, [
+    liveSignedInAmbassador?.ambassadorId,
+    liveSignedInAmbassador?.displayName,
+    liveSignedInAmbassador?.certificateDisplayName,
+    liveSignedInAmbassador?.certificateClaimedAt,
+    earliestIssuedCertRequest?.displayName,
+    earliestIssuedCertRequest?.lockedAt,
+    earliestIssuedCertRequest?.createdAt,
+  ]);
+
+  const isVolunteeringCertNameLocked = Boolean(
+    liveSignedInAmbassador?.certificateNameLocked ||
+      liveSignedInAmbassador?.certificateDisplayName ||
+      earliestIssuedCertRequest?.displayName ||
+      localCertLock?.isLocked
+  );
+
+  const lockedVolunteeringCertName =
+    (liveSignedInAmbassador?.certificateDisplayName
+      ? normalizeCertificateDisplayName(
+          liveSignedInAmbassador.certificateDisplayName,
+          liveSignedInAmbassador.displayName
+        )
+      : undefined) ||
+    (earliestIssuedCertRequest?.displayName
+      ? normalizeCertificateDisplayName(
+          earliestIssuedCertRequest.displayName,
+          liveSignedInAmbassador?.displayName || ''
+        )
+      : undefined) ||
+    localCertLock?.displayName;
+
+  const defaultVolunteeringCertName =
+    liveSignedInAmbassador?.displayName ||
+    (isAr ? 'سفير تراث الظفرة' : 'Al Dhafra Youth Ambassador');
+
+  const resolvedVolunteeringCertName = resolveLockedCertificateName({
+    isLocked: isVolunteeringCertNameLocked,
+    lockedName: lockedVolunteeringCertName,
+    candidateName: certNameInput,
+    fallback: defaultVolunteeringCertName,
+  });
+
+  // Sync any Firestore-issued volunteering certificate tiers into local persistence
+  useEffect(() => {
+    const ambId = liveSignedInAmbassador?.ambassadorId;
+    if (!ambId || certificateRequests.length === 0) return;
+    let latestMap = loadIssuedVolunteeringCertTiers(ambId);
+    for (const req of certificateRequests) {
+      latestMap = markVolunteeringCertTierIssued(ambId, req.volunteeringHours, req.id);
+    }
+    setLocalIssuedCertTiers(latestMap);
+  }, [liveSignedInAmbassador?.ambassadorId, certificateRequests]);
+
+  const currentVolunteeringHoursTier = Math.floor(
+    liveSignedInAmbassador?.volunteeringHours ?? 0
+  );
+
+  const existingIssuedForCurrentTier = useMemo(() => {
+    if (!liveSignedInAmbassador || currentVolunteeringHoursTier < YOUTH_CERTIFICATE_MIN_HOURS) {
+      return null;
+    }
+    return (
+      certificateRequests.find(
+        (req) => Math.floor(req.volunteeringHours) === currentVolunteeringHoursTier
+      ) ??
+      (certificateSuccess &&
+      Math.floor(certificateSuccess.volunteeringHours) === currentVolunteeringHoursTier
+        ? certificateSuccess
+        : null)
+    );
+  }, [
+    liveSignedInAmbassador,
+    currentVolunteeringHoursTier,
+    certificateRequests,
+    certificateSuccess,
+  ]);
+
+  const isCurrentCertTierIssued = Boolean(
+    liveSignedInAmbassador &&
+      currentVolunteeringHoursTier >= YOUTH_CERTIFICATE_MIN_HOURS &&
+      (existingIssuedForCurrentTier ||
+        localIssuedCertTiers[String(currentVolunteeringHoursTier)])
+  );
 
   // Restore single-attempt weekly verification quiz lock for the signed-in ambassador
   useEffect(() => {
@@ -1345,6 +1533,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
     e.preventDefault();
     onPlayClick();
     setAuthError(null);
+    setGuardianError(null);
 
     const trimmedName = displayName.trim();
     const cleanedEmail = emailInput.trim().toLowerCase();
@@ -1373,12 +1562,12 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
       );
       return;
     }
-    if (isUnder18SchoolLevel && !guardianConfirmed) {
-      setAuthError(
-        isAr
-          ? 'إذا كنت دون ١٨ عامًا، يرجى تأكيد علم أحد الوالدين أو ولي الأمر بهذا الملف.'
-          : 'If under 18, please confirm a parent or guardian knows about this profile.'
-      );
+    if (!guardianConfirmed) {
+      const msg = isAr
+        ? 'يجب الحصول على موافقة ولي الأمر أو الوصي القانوني وتحديد خانة الموافقة قبل إنشاء حساب سفير الشباب.'
+        : 'Legal guardian or parental approval is required. Please check the consent box to create a Youth Ambassador profile.';
+      setGuardianError(msg);
+      setAuthError(msg);
       return;
     }
 
@@ -1424,6 +1613,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
       setEmailInput('');
       setPinInput('');
       setGuardianConfirmed(false);
+      setGuardianError(null);
       onPlayConfirm();
     } finally {
       setSubmittingAuth(false);
@@ -1520,6 +1710,11 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
     setRedemptionSuccess(null);
     setCertificateError(null);
     setCertificateSuccess(null);
+    setActiveIssuedCertificate(null);
+    setCertNameInput('');
+    setLocalCertLock(null);
+    setLocalIssuedCertTiers({});
+    certNameAmbIdRef.current = null;
     setDeleteModalOpen(false);
     setDeleteConfirmIdentifier('');
     setDeleteConfirmPin('');
@@ -1604,10 +1799,15 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
       setDeleteConfirmPin('');
       setRedemptions([]);
       setCertificateRequests([]);
+      setCertNameInput('');
+      setLocalCertLock(null);
+      setLocalIssuedCertTiers({});
+      certNameAmbIdRef.current = null;
       setRedemptionError(null);
       setRedemptionSuccess(null);
       setCertificateError(null);
       setCertificateSuccess(null);
+      setActiveIssuedCertificate(null);
       setTaskBannerMessage(null);
       setVerifiedTipText('');
       setTipFormError(null);
@@ -1725,6 +1925,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
   const claimedCycles = liveSignedInAmbassador?.claimedTaskCycles ?? {};
   const isDiscoveryClaimed = Boolean(claimedCycles[discoveryCycleKey]);
   const isVerifyClaimed = Boolean(claimedCycles[verifyCycleKey]);
+  const isDailyCheckInClaimed = Boolean(claimedCycles[dailyCheckInCycleKey]);
   const isFactCheckClaimed = Boolean(claimedCycles[factCheckCycleKey]);
 
   const weeklyTipCount =
@@ -2081,6 +2282,29 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
       return;
     }
 
+    const tierHours = Math.floor(hours);
+    const persistedTiers = loadIssuedVolunteeringCertTiers(
+      liveSignedInAmbassador.ambassadorId
+    );
+    const existingForTier =
+      certificateRequests.find((req) => Math.floor(req.volunteeringHours) === tierHours) ??
+      (certificateSuccess && Math.floor(certificateSuccess.volunteeringHours) === tierHours
+        ? certificateSuccess
+        : null);
+
+    if (existingForTier || persistedTiers[String(tierHours)]) {
+      setLocalIssuedCertTiers(persistedTiers);
+      setCertificateError(
+        isAr
+          ? `تم إصدار شهادة التطوع لهذه الفئة (${tierHours} ساعة) بالفعل ولا يمكن إصدار نسخة مكررة.`
+          : `A volunteering certificate has already been issued for the ${tierHours}-hour tier and cannot be issued again.`
+      );
+      if (existingForTier) {
+        setActiveIssuedCertificate(existingForTier);
+      }
+      return;
+    }
+
     if (isNetworkOffline() || !isOnline) {
       setCertificateError(
         isAr
@@ -2092,8 +2316,16 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
 
     setRequestingCertificate(true);
     try {
+      const targetRecipientName = resolveLockedCertificateName({
+        isLocked: isVolunteeringCertNameLocked,
+        lockedName: lockedVolunteeringCertName,
+        candidateName: certNameInput || liveSignedInAmbassador.displayName,
+        fallback: defaultVolunteeringCertName,
+      });
+
       const res = await requestYouthCertificateInFirestore({
         ambassadorId: liveSignedInAmbassador.ambassadorId,
+        recipientName: targetRecipientName,
       });
 
       if (!res.ok) {
@@ -2109,7 +2341,37 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
         return;
       }
 
+      const persistedLock = saveVolunteeringCertificateNameLock(
+        liveSignedInAmbassador.ambassadorId,
+        res.request.displayName,
+        res.request.lockedAt || res.request.createdAt
+      );
+      if (persistedLock) {
+        setLocalCertLock(persistedLock);
+        setCertNameInput(persistedLock.displayName);
+      }
+      setCurrentAmbassador((prev) =>
+        prev && prev.ambassadorId === liveSignedInAmbassador.ambassadorId
+          ? {
+              ...prev,
+              certificateDisplayName:
+                persistedLock?.displayName || res.request.displayName,
+              certificateNameLocked: true,
+              certificateClaimedAt:
+                prev.certificateClaimedAt ||
+                res.request.lockedAt ||
+                res.request.createdAt,
+            }
+          : prev
+      );
+      const updatedTiers = markVolunteeringCertTierIssued(
+        liveSignedInAmbassador.ambassadorId,
+        res.request.volunteeringHours,
+        res.request.id
+      );
+      setLocalIssuedCertTiers(updatedTiers);
       setCertificateSuccess(res.request);
+      setActiveIssuedCertificate(res.request);
       onPlayConfirm();
     } finally {
       setRequestingCertificate(false);
@@ -2447,19 +2709,34 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                       <input
                         id="youth-guardian-confirm"
                         type="checkbox"
+                        required
+                        aria-required="true"
+                        aria-invalid={Boolean(guardianError)}
                         checked={guardianConfirmed}
                         onChange={(e) => {
                           setGuardianConfirmed(e.target.checked);
-                          if (e.target.checked) setAuthError(null);
+                          if (e.target.checked) {
+                            setGuardianError(null);
+                            setAuthError(null);
+                          }
                         }}
                         className="mt-0.5 h-3.5 w-3.5 shrink-0 rounded border-[#D6D0C6] dark:border-[#2C3A4A] accent-[#7A1C24] dark:accent-[#9C323D] cursor-pointer"
                       />
                       <span>
                         {isAr
-                          ? 'إذا كنت دون ١٨ عامًا، أؤكد أن أحد الوالدين أو ولي الأمر على علم بهذا الملف.'
-                          : 'If under 18, I confirm a parent or guardian knows about this profile.'}
+                          ? 'أؤكد الحصول على موافقة ولي الأمر أو الوصي القانوني لإنشاء هذا الحساب.'
+                          : 'I confirm legal guardian / parental approval to create this Youth Ambassador profile.'}
+                        <span className="ms-1 font-bold text-[#7A1C24] dark:text-[#E2858D]">*</span>
                       </span>
                     </label>
+                    {guardianError && (
+                      <p
+                        role="alert"
+                        className="text-[11px] font-semibold text-[#B91C1C] dark:text-[#FCA5A5]"
+                      >
+                        {guardianError}
+                      </p>
+                    )}
                     <p className="text-[11px] text-[#57534E] dark:text-[#9BA8B5]">
                       {isAr
                         ? 'سيتم إنشاء معرف سفير فريد (مثل RY-4821) لتتمكن من الدخول به من أي جهاز.'
@@ -2731,6 +3008,89 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
             )}
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {/* Daily Ambassador Check-In (+25 Coins/day) */}
+              <div className="lg:col-span-2 rounded-xl bg-[#FAF9F6] dark:bg-[#0E151D] border border-[#E6E2DC] dark:border-[#24313F] p-4 space-y-3">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="px-2 py-0.5 rounded-full bg-[#1E4632]/12 text-[#1E4632] dark:bg-[#7CD4A6]/15 dark:text-[#7CD4A6] text-[10px] font-bold uppercase tracking-wider inline-flex items-center gap-1">
+                        <CheckCircle2 className="w-3 h-3 shrink-0" />
+                        <span>{isAr ? 'يومي' : 'DAILY'}</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1 text-xs font-bold text-[#9C6631] dark:text-[#D4A36A]">
+                        <RamsaCoinEmblem className="w-4 h-4" />
+                        <span>+25 {isAr ? 'عملة رمسة' : 'Ramsa Coins'}</span>
+                      </span>
+                    </div>
+                    <h3 className="text-sm sm:text-base font-bold text-[#1C1917] dark:text-[#F4F1EA]">
+                      {isAr ? 'تسجيل الحضور اليومي للسفير' : 'Daily Ambassador Check-In'}
+                    </h3>
+                    <p className="text-xs text-[#57534E] dark:text-[#CBD5E1]">
+                      {isAr
+                        ? 'زر منصة رمسة اليوم للحفاظ على استمراريتك التراثية وكسب مكافأتك اليومية.'
+                        : 'Visit Ramsa today to keep your heritage streak going.'}
+                    </p>
+                  </div>
+
+                  {isDailyCheckInClaimed && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#1E4632]/14 dark:bg-[#7CD4A6]/18 text-[#1E4632] dark:text-[#7CD4A6] text-[11px] font-bold shrink-0">
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>{isAr ? 'تم الاستلام اليوم' : 'Claimed Today'}</span>
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <span className="text-[11px] font-medium text-[#57534E] dark:text-[#9BA8B5]">
+                    {!liveSignedInAmbassador
+                      ? isAr
+                        ? 'أنشئ ملفًا للمطالبة بالعملات'
+                        : 'Sign in above to claim coins'
+                      : isDailyCheckInClaimed
+                        ? isAr
+                          ? 'يتجدد تلقائيًا غدًا.'
+                          : 'Resets automatically tomorrow.'
+                        : isAr
+                          ? 'متاح مرة واحدة يوميًا.'
+                          : 'Available once per calendar day.'}
+                  </span>
+
+                  <button
+                    type="button"
+                    disabled={
+                      !liveSignedInAmbassador ||
+                      isDailyCheckInClaimed ||
+                      claimingCycleKey !== null
+                    }
+                    onClick={() =>
+                      handleClaimTask(
+                        dailyCheckInCycleKey,
+                        25,
+                        isAr ? 'تسجيل الحضور اليومي للسفير' : 'Daily Ambassador Check-In'
+                      )
+                    }
+                    className="ramsa-btn-tactile min-h-[38px] px-4 py-1.5 rounded-xl bg-[#1E4632] dark:bg-[#266346] text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-45 cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    {claimingCycleKey === dailyCheckInCycleKey ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    ) : isDailyCheckInClaimed ? (
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                    ) : (
+                      <RamsaCoinEmblem className="w-4 h-4" />
+                    )}
+                    <span>
+                      {isDailyCheckInClaimed
+                        ? isAr
+                          ? 'تم الاستلام اليوم'
+                          : 'Claimed Today'
+                        : isAr
+                          ? 'سجّل حضورك (+25)'
+                          : 'Check In (+25)'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+
               {/* Task 1: Weekly Challenge (+30 Coins, verified via Souq exploration) */}
               <div className="rounded-xl bg-[#FAF9F6] dark:bg-[#0E151D] border border-[#E6E2DC] dark:border-[#24313F] p-4 space-y-3">
                 <div className="flex flex-wrap items-start justify-between gap-2">
@@ -4175,20 +4535,45 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
               </p>
             )}
             {certificateSuccess && (
-              <div className="rounded-xl bg-[#1E4632]/10 dark:bg-[#7CD4A6]/14 border border-[#1E4632]/30 px-4 py-3 text-xs text-[#1E4632] dark:text-[#7CD4A6] space-y-1">
-                <p className="font-bold flex items-center gap-2">
-                  <FileCheck2 className="w-4 h-4 shrink-0" />
+              <div className="rounded-xl bg-[#1E4632]/10 dark:bg-[#7CD4A6]/14 border border-[#1E4632]/30 px-4 py-3 text-xs text-[#1E4632] dark:text-[#7CD4A6] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div className="space-y-1 min-w-0">
+                  <p className="font-bold flex items-center gap-2">
+                    <FileCheck2 className="w-4 h-4 shrink-0" />
+                    <span>
+                      {isAr
+                        ? 'تم إصدار شهادة التطوع المعتمدة بنجاح!'
+                        : 'Volunteering Certificate Issued!'}
+                    </span>
+                  </p>
+                  <p className="opacity-90">
+                    {(() => {
+                      const lockedReceiptName = resolveLockedCertificateName({
+                        isLocked: true,
+                        lockedName:
+                          lockedVolunteeringCertName || certificateSuccess.displayName,
+                        candidateName: certificateSuccess.displayName,
+                        fallback: defaultVolunteeringCertName,
+                      });
+                      return isAr
+                        ? `رقم المرجع: ${certificateSuccess.id} · المستفيد: ${lockedReceiptName} · الساعات المعتمدة: ${certificateSuccess.volunteeringHours} ساعة.`
+                        : `Reference ID: ${certificateSuccess.id} · Issued Hours: ${certificateSuccess.volunteeringHours} hrs · Locked recipient: ${lockedReceiptName}.`;
+                    })()}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    onPlayClick();
+                    setActiveIssuedCertificate(certificateSuccess);
+                  }}
+                  className="ramsa-btn-tactile min-h-[36px] px-3.5 py-1.5 rounded-xl bg-[#1E4632] dark:bg-[#266346] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
+                >
+                  <FileCheck2 className="w-3.5 h-3.5 shrink-0" />
                   <span>
-                    {isAr
-                      ? 'تم تسجيل طلب شهادة التطوع بنجاح!'
-                      : 'Volunteering Certificate Request Submitted!'}
+                    {isAr ? 'عرض / تحميل الشهادة' : 'View / Download Certificate'}
                   </span>
-                </p>
-                <p className="opacity-90">
-                  {isAr
-                    ? `رقم المرجع: ${certificateSuccess.id} · الساعات المسجلة: ${certificateSuccess.volunteeringHours} ساعة · سيتم التواصل على ${certificateSuccess.email || certificateSuccess.ambassadorId}.`
-                    : `Reference ID: ${certificateSuccess.id} · Logged Hours: ${certificateSuccess.volunteeringHours} hrs · Recorded for ${certificateSuccess.displayName} (${certificateSuccess.email || certificateSuccess.ambassadorId}).`}
-                </p>
+                </button>
               </div>
             )}
 
@@ -4290,14 +4675,73 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
 
                       <h3 className="font-editorial text-base sm:text-lg font-bold text-[#1C1917] dark:text-[#F4F1EA]">
                         {isAr
-                          ? 'طلب شهادة التطوع التراثية المعتمدة'
-                          : 'Verified Volunteering Certificate Request'}
+                          ? 'شهادة التطوع التراثي المعتمدة'
+                          : 'Verified Volunteering Certificate'}
                       </h3>
                       <p className="text-xs text-[#57534E] dark:text-[#CBD5E1] leading-relaxed">
                         {isAr
-                          ? `عند وصولك إلى ${YOUTH_CERTIFICATE_MIN_HOURS} ساعات تطوع معتمدة على الأقل في ملفك، أرسل طلبًا لتوثيق ساعاتك وإصدار شهادتك الرسمية.`
-                          : `Once you reach at least ${YOUTH_CERTIFICATE_MIN_HOURS} stored Volunteering Hours, submit an official certificate request recorded with your Ambassador ID, hours, and email.`}
+                          ? `عند وصولك إلى ${YOUTH_CERTIFICATE_MIN_HOURS} ساعات تطوع معتمدة على الأقل في ملفك، تُصدر شهادتك الرسمية فورًا باسمك المثبّت نهائيًا للعرض أو التحميل أو الطباعة.`
+                          : `Once you reach at least ${YOUTH_CERTIFICATE_MIN_HOURS} stored Volunteering Hours, your official certificate is issued immediately with your locked name ready to view, download, or print.`}
                       </p>
+
+                      {liveSignedInAmbassador && (
+                        <div className="pt-1.5 space-y-1">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <label
+                              htmlFor="ramsa-volunteering-certificate-name"
+                              className="block text-[11px] font-semibold text-[#1C1917] dark:text-[#EDEAE4]"
+                            >
+                              {isAr
+                                ? 'الاسم الظاهر على الشهادة'
+                                : 'Display Name on Certificate'}
+                            </label>
+                            {isVolunteeringCertNameLocked && (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#1E4632] dark:text-[#7CD4A6]">
+                                <Lock className="w-3 h-3 shrink-0" />
+                                <span>
+                                  {isAr
+                                    ? 'الاسم مثبّت نهائيًا'
+                                    : 'Name Permanently Locked'}
+                                </span>
+                              </span>
+                            )}
+                          </div>
+                          <input
+                            id="ramsa-volunteering-certificate-name"
+                            type="text"
+                            maxLength={CERTIFICATE_NAME_MAX_LENGTH}
+                            value={
+                              isVolunteeringCertNameLocked
+                                ? resolvedVolunteeringCertName
+                                : certNameInput
+                            }
+                            readOnly={isVolunteeringCertNameLocked}
+                            disabled={
+                              isVolunteeringCertNameLocked || requestingCertificate
+                            }
+                            onChange={(e) => {
+                              if (isVolunteeringCertNameLocked) return;
+                              setCertNameInput(e.target.value);
+                              setCertificateError(null);
+                            }}
+                            placeholder={defaultVolunteeringCertName}
+                            className={`w-full min-h-[38px] px-3 py-1.5 rounded-xl border border-[#E6E2DC] dark:border-[#24313F] bg-[#FFFFFF] dark:bg-[#131B24] text-xs font-medium text-[#1C1917] dark:text-[#EDEAE4] focus:outline-none focus:border-[#7A1C24] dark:focus:border-[#D4A36A] ${
+                              isVolunteeringCertNameLocked
+                                ? 'opacity-80 cursor-not-allowed bg-[#F4F1EA]/70 dark:bg-[#0B1117]/60'
+                                : ''
+                            }`}
+                          />
+                          <p className="text-[10px] text-[#9C6631] dark:text-[#D4A36A] leading-relaxed">
+                            {isVolunteeringCertNameLocked
+                              ? isAr
+                                ? 'ملاحظة: تم تثبيت اسمك على الشهادة وحفظه بشكل دائم ولا يمكن تعديله مرة أخرى.'
+                                : 'Note: Your certificate display name has been confirmed and permanently locked.'
+                              : isAr
+                                ? 'ملاحظة: يمكنك تعديل الاسم على الشهادة مرة واحدة فقط. يرجى التأكد من صحة الكتابة قبل التأكيد.'
+                                : 'Note: You can set your certificate name only once—please verify spelling before confirming.'}
+                          </p>
+                        </div>
+                      )}
                     </div>
 
                     <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#E6E2DC] dark:border-[#24313F]">
@@ -4306,30 +4750,40 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                           ? isAr
                             ? 'يتطلب تسجيل الدخول'
                             : 'Sign in required'
-                          : canRequestCert
+                          : isCurrentCertTierIssued
                             ? isAr
-                              ? `مؤهل (${storedHours} ساعة)`
-                              : `Eligible (${storedHours} hrs)`
-                            : isAr
-                              ? `يتطلب ${YOUTH_CERTIFICATE_MIN_HOURS} ساعات (متبقٍ ${remainingHours})`
-                              : `Requires ${YOUTH_CERTIFICATE_MIN_HOURS} hrs (${remainingHours} more needed)`}
+                              ? `تم الإصدار (${storedHours} ساعة · للعرض فقط)`
+                              : `Issued (${storedHours} hrs · view-only)`
+                            : canRequestCert
+                              ? isAr
+                                ? `مؤهل (${storedHours} ساعة)`
+                                : `Eligible (${storedHours} hrs)`
+                              : isAr
+                                ? `يتطلب ${YOUTH_CERTIFICATE_MIN_HOURS} ساعات (متبقٍ ${remainingHours})`
+                                : `Requires ${YOUTH_CERTIFICATE_MIN_HOURS} hrs (${remainingHours} more needed)`}
                       </span>
 
                       <button
                         type="button"
-                        disabled={!canRequestCert || requestingCertificate}
+                        disabled={!canRequestCert || isCurrentCertTierIssued || requestingCertificate}
                         onClick={handleRequestVolunteeringCertificate}
                         className="ramsa-btn-tactile min-h-[38px] px-4 py-1.5 rounded-xl bg-[#6e262c] hover:bg-[#5c1e24] text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-45 cursor-pointer disabled:cursor-not-allowed"
                       >
                         {requestingCertificate ? (
                           <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                        ) : isCurrentCertTierIssued ? (
+                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
                         ) : (
                           <FileCheck2 className="w-3.5 h-3.5 shrink-0" />
                         )}
                         <span>
-                          {isAr
-                            ? 'طلب شهادة التطوع'
-                            : 'Request Volunteering Certificate'}
+                          {isCurrentCertTierIssued
+                            ? isAr
+                              ? 'تم الإصدار'
+                              : 'Issued (View Only)'
+                            : isAr
+                              ? 'إصدار شهادة التطوع'
+                              : 'Issue Volunteering Certificate'}
                         </span>
                       </button>
                     </div>
@@ -4380,37 +4834,61 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                     <div className="space-y-2">
                       <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-[#57534E] dark:text-[#9BA8B5]">
                         {isAr
-                          ? 'طلبات شهادات التطوع المرسلة'
+                          ? 'شهادات التطوع الصادرة'
                           : 'SUBMITTED CERTIFICATE REQUESTS'}
                       </p>
                       <div className="space-y-1.5">
-                        {certificateRequests.slice(0, 5).map((req) => (
-                          <div
-                            key={req.id}
-                            className="rounded-lg bg-[#FAF9F6] dark:bg-[#0E151D] border border-[#E6E2DC] dark:border-[#24313F] px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
-                          >
-                            <div className="flex items-center gap-2 min-w-0">
-                              <FileCheck2 className="w-3.5 h-3.5 text-[#6e262c] dark:text-[#F4A6AD] shrink-0" />
-                              <span className="font-semibold text-[#1C1917] dark:text-[#EDEAE4] truncate">
-                                {req.volunteeringHours}{' '}
-                                {isAr
-                                  ? 'ساعة تطوع'
-                                  : req.volunteeringHours === 1
-                                    ? 'Volunteering Hr'
-                                    : 'Volunteering Hrs'}
+                        {certificateRequests.slice(0, 5).map((req) => {
+                          const lockedName = resolveLockedCertificateName({
+                            isLocked: true,
+                            lockedName: lockedVolunteeringCertName || req.displayName,
+                            candidateName: req.displayName,
+                            fallback: defaultVolunteeringCertName,
+                          });
+                          return (
+                            <div
+                              key={req.id}
+                              className="rounded-lg bg-[#FAF9F6] dark:bg-[#0E151D] border border-[#E6E2DC] dark:border-[#24313F] px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+                            >
+                              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                                <FileCheck2 className="w-3.5 h-3.5 text-[#6e262c] dark:text-[#F4A6AD] shrink-0" />
+                                <span className="font-semibold text-[#1C1917] dark:text-[#EDEAE4] truncate">
+                                  {req.volunteeringHours}{' '}
+                                  {isAr
+                                    ? 'ساعة تطوع'
+                                    : req.volunteeringHours === 1
+                                      ? 'Volunteering Hr'
+                                      : 'Volunteering Hrs'}
+                                </span>
+                                <span
+                                  className="inline-flex items-center gap-1 text-[11px] text-[#57534E] dark:text-[#9BA8B5] truncate"
+                                  title={lockedName}
+                                >
+                                  <Lock className="w-2.5 h-2.5 shrink-0 text-[#1E4632] dark:text-[#7CD4A6]" />
+                                  <span className="truncate">{lockedName}</span>
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    onPlayClick();
+                                    setActiveIssuedCertificate(req);
+                                  }}
+                                  className="ramsa-btn-tactile px-2.5 py-1 rounded-lg bg-[#1E4632] dark:bg-[#266346] text-white text-[10px] font-semibold inline-flex items-center gap-1 hover:opacity-95 cursor-pointer shrink-0"
+                                >
+                                  <FileCheck2 className="w-3 h-3 shrink-0" />
+                                  <span>
+                                    {isAr
+                                      ? 'عرض / تحميل الشهادة'
+                                      : 'View / Download Certificate'}
+                                  </span>
+                                </button>
+                              </div>
+                              <span className="px-2 py-0.5 rounded-full bg-[#1E4632]/12 dark:bg-[#7CD4A6]/15 text-[#1E4632] dark:text-[#7CD4A6] text-[10px] font-bold">
+                                {isAr ? 'تم الإصدار' : 'Issued'}
                               </span>
                             </div>
-                            <span className="px-2 py-0.5 rounded-full bg-[#1E4632]/12 dark:bg-[#7CD4A6]/15 text-[#1E4632] dark:text-[#7CD4A6] text-[10px] font-bold">
-                              {req.status === 'issued'
-                                ? isAr
-                                  ? 'تم الإصدار'
-                                  : 'Issued'
-                                : isAr
-                                  ? 'قيد التجهيز'
-                                  : 'Logged / Pending'}
-                            </span>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     </div>
                   )}
@@ -4676,6 +5154,72 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
               </form>
 
               <SaduTrimDivider compact animate={false} />
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* Instant Issued Volunteering Certificate Modal (Reuses CulturalCertificate) */}
+      {activeIssuedCertificate &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={
+              isAr
+                ? 'شهادة التطوع التراثي المعتمدة'
+                : 'Verified Volunteering Certificate'
+            }
+            onClick={(e) => {
+              if (e.target === e.currentTarget) {
+                setActiveIssuedCertificate(null);
+              }
+            }}
+            className="fixed inset-0 z-[1000] bg-black/65 backdrop-blur-xs overflow-y-auto p-4 sm:p-6 flex items-start justify-center print:static print:inset-auto print:bg-transparent print:backdrop-blur-none print:p-0 print:block"
+          >
+            <div className="relative w-full max-w-5xl my-auto space-y-3 print:max-w-none print:my-0">
+              <div className="print:hidden flex items-center justify-end">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onPlayClick();
+                    setActiveIssuedCertificate(null);
+                  }}
+                  aria-label={isAr ? 'إغلاق الشهادة' : 'Close certificate'}
+                  className="ramsa-btn-tactile min-h-[40px] px-3.5 py-2 rounded-xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] text-xs font-semibold text-[#1C1917] dark:text-[#F4F1EA] hover:border-[#7A1C24] dark:hover:border-[#D4A36A] inline-flex items-center gap-1.5 shadow-sm cursor-pointer"
+                >
+                  <X className="w-4 h-4 shrink-0" />
+                  <span>{isAr ? 'إغلاق' : 'Close'}</span>
+                </button>
+              </div>
+
+              <CulturalCertificate
+                lang={lang}
+                earnedCount={CRAFT_LIST.length}
+                savedRouteIds={[]}
+                savedDisplayName={resolveLockedCertificateName({
+                  isLocked: true,
+                  lockedName:
+                    lockedVolunteeringCertName || activeIssuedCertificate.displayName,
+                  candidateName: activeIssuedCertificate.displayName,
+                  fallback: defaultVolunteeringCertName,
+                })}
+                claimedAtIso={
+                  activeIssuedCertificate.lockedAt || activeIssuedCertificate.createdAt
+                }
+                isNameLocked={true}
+                isCurrentNameSynced={true}
+                hasConsent={false}
+                hideRegistryConsent={true}
+                volunteeringMeta={{
+                  volunteeringHours: activeIssuedCertificate.volunteeringHours,
+                  ambassadorId: activeIssuedCertificate.ambassadorId,
+                  referenceId: activeIssuedCertificate.id,
+                }}
+                onPlayClick={onPlayClick}
+                onSaveCertificate={async () => {}}
+              />
             </div>
           </div>,
           document.body

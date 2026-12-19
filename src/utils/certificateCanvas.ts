@@ -1,4 +1,5 @@
 import type { Lang } from '../i18n/translations';
+import { normalizeCertificateDisplayName } from './localProgress';
 
 export interface CertificateRenderParams {
   lang: Lang;
@@ -7,6 +8,10 @@ export interface CertificateRenderParams {
   formattedDate: string;
   savedRouteCount: number;
   craftLabels: string[];
+  mode?: 'cultural' | 'volunteering';
+  volunteeringHours?: number;
+  ambassadorId?: string;
+  referenceId?: string;
 }
 
 function wrapCenteredLines(
@@ -222,7 +227,8 @@ function drawSaduGeometricSeal(
   cx: number,
   cy: number,
   size: number,
-  isNightMode: boolean
+  isNightMode: boolean,
+  label = '12/12'
 ) {
   ctx.save();
   ctx.translate(cx, cy);
@@ -282,7 +288,7 @@ function drawSaduGeometricSeal(
   ctx.strokeStyle = bronzeStroke;
   ctx.stroke();
 
-  // Center 12/12 medallion
+  // Center medallion label
   ctx.beginPath();
   ctx.arc(0, 0, 24, 0, Math.PI * 2);
   ctx.fillStyle = medallionBg;
@@ -295,7 +301,7 @@ function drawSaduGeometricSeal(
   ctx.textBaseline = 'middle';
   ctx.fillStyle = '#FAF9F6';
   ctx.font = '700 14px "Playfair Display", Georgia, serif';
-  ctx.fillText('12/12', 0, 1);
+  ctx.fillText(label, 0, 1);
 
   ctx.restore();
 }
@@ -365,8 +371,30 @@ const ABDULLAH_SIGNATURE_STROKES = [
 export async function renderCulturalCertificateCanvas(
   params: CertificateRenderParams
 ): Promise<{ dataUrl: string; blob: Blob | null }> {
-  const { lang, isNightMode, displayName, formattedDate, savedRouteCount, craftLabels } = params;
+  const {
+    lang,
+    isNightMode,
+    displayName,
+    formattedDate,
+    savedRouteCount,
+    craftLabels,
+    mode = 'cultural',
+    volunteeringHours = 10,
+    ambassadorId,
+    referenceId,
+  } = params;
   const isAr = lang === 'ar';
+  const isVolunteering = mode === 'volunteering';
+  const normalizedDisplayName = normalizeCertificateDisplayName(
+    displayName,
+    isVolunteering
+      ? isAr
+        ? 'سفير تراث الظفرة'
+        : 'Al Dhafra Youth Ambassador'
+      : isAr
+        ? 'مستكشف تراث الظفرة'
+        : 'Al Dhafra Cultural Explorer'
+  );
 
   if (typeof document !== 'undefined' && document.fonts?.ready) {
     try {
@@ -452,9 +480,13 @@ export async function renderCulturalCertificateCanvas(
   ctx.fillStyle = bronze;
   ctx.font = '600 16px "Plus Jakarta Sans", "Noto Sans Arabic", sans-serif';
   ctx.fillText(
-    isAr
-      ? 'رمسة · الاستكشاف الثقافي والتراثي في الظفرة'
-      : 'RAMSA · AL DHAFRA HERITAGE & SOUQ PLATFORM',
+    isVolunteering
+      ? isAr
+        ? 'رمسة · برنامج سفراء الشباب والتطوع التراثي'
+        : 'RAMSA · YOUTH AMBASSADOR VOLUNTEERING PROGRAM'
+      : isAr
+        ? 'رمسة · الاستكشاف الثقافي والتراثي في الظفرة'
+        : 'RAMSA · AL DHAFRA HERITAGE & SOUQ PLATFORM',
     centerX,
     padY + 64
   );
@@ -464,9 +496,13 @@ export async function renderCulturalCertificateCanvas(
     ? '700 46px "Amiri", Georgia, serif'
     : '700 44px "Playfair Display", Georgia, serif';
   ctx.fillText(
-    isAr
-      ? 'شهادة الاستكشاف الثقافي والتراثي'
-      : 'Certificate of Cultural & Heritage Exploration',
+    isVolunteering
+      ? isAr
+        ? 'شهادة التطوع التراثي المعتمدة'
+        : 'Certificate of Verified Heritage Volunteering'
+      : isAr
+        ? 'شهادة الاستكشاف الثقافي والتراثي'
+        : 'Certificate of Cultural & Heritage Exploration',
     centerX,
     padY + 124,
     innerW - 120
@@ -483,9 +519,13 @@ export async function renderCulturalCertificateCanvas(
   ctx.fillStyle = mutedText;
   ctx.font = '600 17px "Plus Jakarta Sans", "Noto Sans Arabic", sans-serif';
   ctx.fillText(
-    isAr
-      ? 'تُمنح هذه الشهادة تقديرًا لـ'
-      : 'PRESENTED IN RECOGNITION OF CULTURAL EXPLORATION TO',
+    isVolunteering
+      ? isAr
+        ? 'تُمنح هذه الشهادة تقديرًا لإسهامات التطوع التراثي إلى'
+        : 'PRESENTED IN RECOGNITION OF VOLUNTEERING SERVICE TO'
+      : isAr
+        ? 'تُمنح هذه الشهادة تقديرًا لـ'
+        : 'PRESENTED IN RECOGNITION OF CULTURAL EXPLORATION TO',
     centerX,
     padY + 202
   );
@@ -494,7 +534,7 @@ export async function renderCulturalCertificateCanvas(
   ctx.font = isAr
     ? '700 50px "Amiri", Georgia, serif'
     : '700 48px "Playfair Display", Georgia, serif';
-  ctx.fillText(displayName, centerX, padY + 266, innerW - 160);
+  ctx.fillText(normalizedDisplayName, centerX, padY + 266, innerW - 160);
 
   // Subtle underline under recipient name
   ctx.strokeStyle = hairline;
@@ -505,9 +545,15 @@ export async function renderCulturalCertificateCanvas(
   ctx.stroke();
 
   // Recognition paragraph
-  const recognitionCopy = isAr
-    ? 'لإتمام جميع الورش الحرفية التفاعلية الاثنتي عشرة بنجاح، واستكشاف مسارات منطقة الظفرة والتراث الحي المتوارث في السوق التراثي الإماراتي ومجتمع الأسر المنتجة.'
-    : 'for completing all twelve interactive Traditional UAE Souq craft workshops and exploring Al Dhafra’s living heritage, regional cultural routes, and community craft traditions.';
+  const recognitionCopy = isVolunteering
+    ? isAr
+      ? `تقديرًا لإتمام ${volunteeringHours} ساعة تطوع معتمدة ضمن برنامج سفراء شباب رمسة، والمشاركة الفاعلة في صون التراث الحي لمنطقة الظفرة ودعم السوق التراثي الإماراتي ومجتمع الأسر المنتجة.`
+      : `for completing ${volunteeringHours} verified volunteering ${
+          volunteeringHours === 1 ? 'hour' : 'hours'
+        } as a Ramsa Youth Ambassador, actively preserving Al Dhafra’s living heritage and supporting the Traditional UAE Souq community and local family businesses.`
+    : isAr
+      ? 'لإتمام جميع الورش الحرفية التفاعلية الاثنتي عشرة بنجاح، واستكشاف مسارات منطقة الظفرة والتراث الحي المتوارث في السوق التراثي الإماراتي ومجتمع الأسر المنتجة.'
+      : 'for completing all twelve interactive Traditional UAE Souq craft workshops and exploring Al Dhafra’s living heritage, regional cultural routes, and community craft traditions.';
 
   ctx.fillStyle = isNightMode ? 'rgba(237,234,228,0.9)' : 'rgba(28,25,23,0.9)';
   ctx.font = isAr
@@ -542,26 +588,56 @@ export async function renderCulturalCertificateCanvas(
         ? 'مزيرعة · واحة ليوا · الظفرة'
         : 'Mezaira’a · Liwa · Al Dhafra';
 
-  const metaCols = [
-    {
-      label: isAr ? 'تاريخ الإتمام' : 'COMPLETION DATE',
-      value: formattedDate,
-      color: primaryText,
-      bold: false,
-    },
-    {
-      label: isAr ? 'حالة الأوسمة' : 'MILESTONE COMPLETION',
-      value: isAr ? '١٢ / ١٢ أوسمة مكتملة' : '12 / 12 Milestones Completed',
-      color: palmGreen,
-      bold: true,
-    },
-    {
-      label: isAr ? 'نطاق الاستكشاف' : 'REGIONAL DISCOVERY',
-      value: discoveryText,
-      color: bronze,
-      bold: false,
-    },
-  ];
+  const shortRef = referenceId ? referenceId.slice(0, 8).toUpperCase() : '';
+  const ambassadorMetaValue = ambassadorId
+    ? shortRef
+      ? `${ambassadorId} · ${shortRef}`
+      : ambassadorId
+    : shortRef || (isAr ? 'الظفرة · رمسة' : 'Al Dhafra · Ramsa');
+
+  const metaCols = isVolunteering
+    ? [
+        {
+          label: isAr ? 'تاريخ الإصدار' : 'ISSUE DATE',
+          value: formattedDate,
+          color: primaryText,
+          bold: false,
+        },
+        {
+          label: isAr ? 'ساعات التطوع المعتمدة' : 'VOLUNTEERING HOURS',
+          value: isAr
+            ? `${volunteeringHours} ساعة تطوع معتمدة`
+            : `${volunteeringHours} Verified ${volunteeringHours === 1 ? 'Hour' : 'Hours'}`,
+          color: palmGreen,
+          bold: true,
+        },
+        {
+          label: isAr ? 'رقم السفير / المرجع' : 'AMBASSADOR / REF',
+          value: ambassadorMetaValue,
+          color: bronze,
+          bold: false,
+        },
+      ]
+    : [
+        {
+          label: isAr ? 'تاريخ الإتمام' : 'COMPLETION DATE',
+          value: formattedDate,
+          color: primaryText,
+          bold: false,
+        },
+        {
+          label: isAr ? 'حالة الأوسمة' : 'MILESTONE COMPLETION',
+          value: isAr ? '١٢ / ١٢ أوسمة مكتملة' : '12 / 12 Milestones Completed',
+          color: palmGreen,
+          bold: true,
+        },
+        {
+          label: isAr ? 'نطاق الاستكشاف' : 'REGIONAL DISCOVERY',
+          value: discoveryText,
+          color: bronze,
+          bold: false,
+        },
+      ];
 
   const orderedMeta = isAr ? [...metaCols].reverse() : metaCols;
   const colW = contentW / 3;
@@ -576,14 +652,18 @@ export async function renderCulturalCertificateCanvas(
     ctx.fillText(col.value, colCx, metaTopY + 68, colW - 24);
   });
 
-  // Explored Al Dhafra Heritage Highlights (12 Crafts Grid: 4 cols x 3 rows)
+  // Explored / Supported Al Dhafra Heritage Highlights (12 Crafts Grid: 4 cols x 3 rows)
   const craftsHeaderY = metaBotY + 40;
   ctx.fillStyle = mutedText;
   ctx.font = '600 15px "Plus Jakarta Sans", "Noto Sans Arabic", sans-serif';
   ctx.fillText(
-    isAr
-      ? 'الحرف والتقاليد التراثية المستكشفة (١٢ حرفة)'
-      : 'EXPLORED AL DHAFRA HERITAGE HIGHLIGHTS (12 CRAFTS)',
+    isVolunteering
+      ? isAr
+        ? 'الحرف والتقاليد التراثية التي دعمها السفير (١٢ حرفة)'
+        : 'SUPPORTED AL DHAFRA HERITAGE HIGHLIGHTS (12 CRAFTS)'
+      : isAr
+        ? 'الحرف والتقاليد التراثية المستكشفة (١٢ حرفة)'
+        : 'EXPLORED AL DHAFRA HERITAGE HIGHLIGHTS (12 CRAFTS)',
     centerX,
     craftsHeaderY
   );
@@ -650,8 +730,15 @@ export async function renderCulturalCertificateCanvas(
     footerTopY + 140
   );
 
-  // Central 12/12 Geometric Al-Sadu Seal
-  drawSaduGeometricSeal(ctx, centerX, footerTopY + 84, 132, isNightMode);
+  // Central Geometric Al-Sadu Seal
+  drawSaduGeometricSeal(
+    ctx,
+    centerX,
+    footerTopY + 84,
+    132,
+    isNightMode,
+    isVolunteering ? `${volunteeringHours}h` : '12/12'
+  );
 
   // Abdullah Khaled Binsuror (End Column)
   drawCalligraphicSignature(

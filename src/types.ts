@@ -394,6 +394,9 @@ export interface YouthAmbassador {
   coins: number;
   tasksCompleted: number;
   volunteeringHours?: number;
+  certificateDisplayName?: string;
+  certificateNameLocked?: boolean;
+  certificateClaimedAt?: string;
   claimedTaskCycles: Record<string, string>;
   weeklySubmissions?: Record<string, number>;
   createdAt: string;
@@ -477,6 +480,9 @@ export interface YouthCertificateRequestRecord {
   email: string;
   volunteeringHours: number;
   status: 'pending' | 'issued';
+  certificateNameLocked?: boolean;
+  certificateNameKey?: string;
+  lockedAt?: string;
   createdAt: string;
 }
 

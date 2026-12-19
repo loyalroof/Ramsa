@@ -66,6 +66,11 @@ import {
   normalizeSellerSubmissionId,
   normalizeVerificationStatus,
 } from './businessStatus';
+import {
+  buildCertificateSyncKey,
+  normalizeCertificateDisplayName,
+  resolveLockedCertificateName,
+} from './localProgress';
 
 const firebaseConfig = {
   apiKey: process.env.FIREBASE_API_KEY || import.meta.env.FIREBASE_API_KEY,
@@ -657,7 +662,10 @@ function parseCertificateDoc(
   id: string,
   raw: Record<string, unknown>
 ): CertificateRecipient | null {
-  const displayName = typeof raw.displayName === 'string' ? raw.displayName.trim() : '';
+  const displayName = normalizeCertificateDisplayName(
+    typeof raw.displayName === 'string' ? raw.displayName : '',
+    ''
+  );
   if (!displayName) return null;
 
   const milestonesCompleted = getSafeCount(raw.milestonesCompleted, 12);
@@ -1670,7 +1678,10 @@ export async function recordCertificateRecipientInFirestore(payload: {
     if (!db) return false;
     await ensureDashboardDocSeeded(db);
 
-    const cleanName = payload.displayName.trim() || 'Al Dhafra Cultural Explorer';
+    const cleanName = normalizeCertificateDisplayName(
+      payload.displayName,
+      'Al Dhafra Cultural Explorer'
+    );
     const docRef = doc(db, CERTIFICATES_COLLECTION, payload.recordId);
 
     await setDoc(
@@ -2029,6 +2040,18 @@ function parseYouthAmbassadorDoc(
         ? String(raw.pin).trim()
         : '';
 
+  const rawCertDisplayName =
+    typeof raw.certificateDisplayName === 'string'
+      ? normalizeCertificateDisplayName(raw.certificateDisplayName, '')
+      : '';
+  const certificateNameLocked = Boolean(
+    raw.certificateNameLocked || raw.certificateNameKey || rawCertDisplayName
+  );
+  const certificateClaimedAt = resolveOptionalIsoTimestamp(
+    raw.certificateClaimedAt,
+    raw.certificateClaimedAtIso
+  );
+
   return {
     docId: id,
     ambassadorId:
@@ -2043,6 +2066,9 @@ function parseYouthAmbassadorDoc(
     coins: getSafeCount(raw.coins, 0),
     tasksCompleted: getSafeCount(raw.tasksCompleted, 0),
     volunteeringHours: getSafeCount(raw.volunteeringHours, 0),
+    ...(rawCertDisplayName ? { certificateDisplayName: rawCertDisplayName } : {}),
+    ...(certificateNameLocked ? { certificateNameLocked: true } : {}),
+    ...(certificateClaimedAt ? { certificateClaimedAt } : {}),
     claimedTaskCycles,
     weeklySubmissions,
     createdAt: resolveIsoTimestamp(raw.createdAt, raw.createdAtIso),
@@ -3521,8 +3547,20 @@ function parseYouthCertificateRequestDoc(
     typeof raw.ambassadorId === 'string' && raw.ambassadorId.trim()
       ? normalizeYouthAmbassadorId(raw.ambassadorId)
       : '';
-  const displayName = typeof raw.displayName === 'string' ? raw.displayName.trim() : '';
+  const displayName = normalizeCertificateDisplayName(
+    typeof raw.displayName === 'string' ? raw.displayName : '',
+    ''
+  );
   if (!ambassadorId || !displayName) return null;
+
+  const certificateNameLocked = Boolean(
+    raw.certificateNameLocked ?? raw.certificateNameKey ?? displayName
+  );
+  const certificateNameKey =
+    typeof raw.certificateNameKey === 'string' && raw.certificateNameKey.trim()
+      ? raw.certificateNameKey.trim()
+      : buildCertificateSyncKey(ambassadorId, displayName);
+  const lockedAt = resolveOptionalIsoTimestamp(raw.lockedAt, raw.lockedAtIso);
 
   return {
     id,
@@ -3531,12 +3569,16 @@ function parseYouthCertificateRequestDoc(
     email: typeof raw.email === 'string' ? raw.email.trim() : '',
     volunteeringHours: getSafeCount(raw.volunteeringHours, 1) || 1,
     status: raw.status === 'issued' ? 'issued' : 'pending',
+    certificateNameLocked,
+    certificateNameKey,
+    ...(lockedAt ? { lockedAt } : {}),
     createdAt: resolveIsoTimestamp(raw.createdAt, raw.createdAtIso),
   };
 }
 
 export async function requestYouthCertificateInFirestore(payload: {
   ambassadorId: string;
+  recipientName?: string;
 }): Promise<
   | { ok: true; request: YouthCertificateRequestRecord }
   | { ok: false; reason: 'insufficient-hours' | 'not-found' | 'unavailable' }
@@ -3570,26 +3612,96 @@ export async function requestYouthCertificateInFirestore(payload: {
       return { ok: false, reason: 'insufficient-hours' };
     }
 
+    // Check legacy certificate requests if ambassador doc doesn't yet carry the lock
+    let legacyLockedName: string | undefined;
+    let legacyLockedAt: string | undefined;
+    if (!existing.certificateNameLocked || !existing.certificateDisplayName) {
+      try {
+        const reqQuery = query(
+          collection(db, YOUTH_CERTIFICATE_REQUESTS_COLLECTION),
+          orderBy('createdAt', 'desc'),
+          limit(40)
+        );
+        const reqSnap = await getDocsFromServer(reqQuery).catch(() => getDocs(reqQuery));
+        const priorForAmbassador = reqSnap.docs
+          .map((d) =>
+            parseYouthCertificateRequestDoc(d.id, d.data() as Record<string, unknown>)
+          )
+          .filter(
+            (item): item is YouthCertificateRequestRecord =>
+              item !== null && item.ambassadorId === existing.ambassadorId
+          )
+          .sort(
+            (a, b) => (Date.parse(a.createdAt) || 0) - (Date.parse(b.createdAt) || 0)
+          );
+        if (priorForAmbassador.length > 0) {
+          legacyLockedName = priorForAmbassador[0].displayName;
+          legacyLockedAt = priorForAmbassador[0].lockedAt || priorForAmbassador[0].createdAt;
+        }
+      } catch {
+        // Non-blocking fallback when prior request lookup is unavailable
+      }
+    }
+
     const nowIso = new Date().toISOString();
+    const alreadyLocked = Boolean(
+      existing.certificateNameLocked ||
+        existing.certificateDisplayName ||
+        legacyLockedName
+    );
+    const lockedName = resolveLockedCertificateName({
+      isLocked: alreadyLocked,
+      lockedName: existing.certificateDisplayName || legacyLockedName,
+      candidateName: payload.recipientName || existing.displayName,
+      fallback: existing.displayName,
+    });
+    const lockedAtIso = existing.certificateClaimedAt || legacyLockedAt || nowIso;
+    const certificateNameKey = buildCertificateSyncKey(existing.ambassadorId, lockedName);
+
     const docRef = await addDoc(collection(db, YOUTH_CERTIFICATE_REQUESTS_COLLECTION), {
       ambassadorId: existing.ambassadorId,
-      displayName: existing.displayName,
+      displayName: lockedName,
       email: existing.email || '',
       volunteeringHours: hours,
       status: 'pending',
+      certificateNameLocked: true,
+      certificateNameKey,
+      lockedAtIso,
       createdAtIso: nowIso,
       createdAt: serverTimestamp(),
     });
+
+    if (!existing.certificateNameLocked || !existing.certificateDisplayName) {
+      try {
+        await setDoc(
+          ambRef,
+          {
+            certificateDisplayName: lockedName,
+            certificateNameLocked: true,
+            certificateClaimedAt: lockedAtIso,
+            certificateNameKey,
+            updatedAtIso: nowIso,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+      } catch {
+        // Non-blocking: request document itself already records the locked recipient name
+      }
+    }
 
     return {
       ok: true,
       request: {
         id: docRef.id,
         ambassadorId: existing.ambassadorId,
-        displayName: existing.displayName,
+        displayName: lockedName,
         email: existing.email || '',
         volunteeringHours: hours,
         status: 'pending',
+        certificateNameLocked: true,
+        certificateNameKey,
+        lockedAt: lockedAtIso,
         createdAt: nowIso,
       },
     };

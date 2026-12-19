@@ -19,6 +19,38 @@ export interface LocalUserProgress {
 const STORAGE_KEY = 'ramsa_device_progress_v1';
 const CERT_DEVICE_ID_KEY = 'ramsa_cert_device_id_v1';
 
+export const CERTIFICATE_NAME_MAX_LENGTH = 80;
+
+export function normalizeCertificateDisplayName(
+  rawName: string | undefined | null,
+  fallback: string = 'Al Dhafra Cultural Explorer'
+): string {
+  const collapsed = typeof rawName === 'string' ? rawName.replace(/\s+/g, ' ').trim() : '';
+  const bounded = collapsed.slice(0, CERTIFICATE_NAME_MAX_LENGTH).trim();
+  return bounded || fallback;
+}
+
+export function buildCertificateSyncKey(recordId: string, displayName: string): string {
+  const cleanId = recordId.trim();
+  const normalizedName = normalizeCertificateDisplayName(displayName, '').toLowerCase();
+  return `${cleanId}|${normalizedName}`;
+}
+
+export function resolveLockedCertificateName(params: {
+  isLocked: boolean;
+  lockedName?: string | null;
+  candidateName?: string | null;
+  fallback: string;
+}): string {
+  if (params.isLocked && params.lockedName && params.lockedName.trim()) {
+    return normalizeCertificateDisplayName(params.lockedName, params.fallback);
+  }
+  return normalizeCertificateDisplayName(
+    params.candidateName ?? params.lockedName,
+    params.fallback
+  );
+}
+
 const VALID_CRAFT_ID_SET = new Set<string>(CRAFT_LIST.map((c) => c.id));
 const VALID_ROUTE_ID_SET = new Set<string>(REGIONAL_DESTINATIONS.map((d) => d.id));
 const VALID_MILESTONE_TIERS = new Set<number>([4, 8, 12]);
@@ -133,8 +165,9 @@ export function loadLocalUserProgress(): LocalUserProgress | null {
           ? (parsed.craftCursor as CraftCursorId)
           : 'default',
       certificateDisplayName:
-        typeof parsed.certificateDisplayName === 'string' && parsed.certificateDisplayName.trim()
-          ? parsed.certificateDisplayName.trim()
+        typeof parsed.certificateDisplayName === 'string' &&
+        normalizeCertificateDisplayName(parsed.certificateDisplayName, '')
+          ? normalizeCertificateDisplayName(parsed.certificateDisplayName, '')
           : undefined,
       certificateClaimedAt:
         typeof parsed.certificateClaimedAt === 'string' && parsed.certificateClaimedAt.trim()
@@ -178,8 +211,13 @@ export function saveLocalUserProgress(progress: LocalUserProgress): void {
       ...(progress.craftCursor && VALID_CURSOR_SET.has(progress.craftCursor)
         ? { craftCursor: progress.craftCursor }
         : {}),
-      ...(progress.certificateDisplayName?.trim()
-        ? { certificateDisplayName: progress.certificateDisplayName.trim() }
+      ...(normalizeCertificateDisplayName(progress.certificateDisplayName, '')
+        ? {
+            certificateDisplayName: normalizeCertificateDisplayName(
+              progress.certificateDisplayName,
+              ''
+            ),
+          }
         : {}),
       ...(progress.certificateClaimedAt?.trim()
         ? { certificateClaimedAt: progress.certificateClaimedAt.trim() }
@@ -600,3 +638,158 @@ export function saveCachedYouthStats(stats: CachedYouthPlatformStats): void {
     // Gracefully ignore blocked storage
   }
 }
+
+const YOUTH_VOLUNTEERING_CERT_LOCK_KEY = 'ramsa_youth_volunteering_cert_lock_v1';
+
+export interface VolunteeringCertificateNameLock {
+  displayName: string;
+  lockedAt: string;
+  isLocked: boolean;
+  syncKey: string;
+}
+
+export function loadVolunteeringCertificateNameLock(
+  ambassadorId: string | undefined
+): VolunteeringCertificateNameLock | null {
+  if (!ambassadorId) return null;
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    const raw = window.localStorage.getItem(YOUTH_VOLUNTEERING_CERT_LOCK_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Record<string, Partial<VolunteeringCertificateNameLock>> | null;
+    if (!parsed || typeof parsed !== 'object') return null;
+    const key = ambassadorId.trim().toUpperCase();
+    const entry = parsed[key];
+    if (!entry || typeof entry !== 'object') return null;
+    const displayName = normalizeCertificateDisplayName(entry.displayName, '');
+    if (!displayName) return null;
+    const lockedAt =
+      typeof entry.lockedAt === 'string' && entry.lockedAt.trim()
+        ? entry.lockedAt.trim()
+        : new Date(0).toISOString();
+    const syncKey =
+      typeof entry.syncKey === 'string' && entry.syncKey.trim()
+        ? entry.syncKey.trim()
+        : buildCertificateSyncKey(key, displayName);
+    return {
+      displayName,
+      lockedAt,
+      isLocked: true,
+      syncKey,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveVolunteeringCertificateNameLock(
+  ambassadorId: string | undefined,
+  displayName: string,
+  lockedAt?: string
+): VolunteeringCertificateNameLock | null {
+  if (!ambassadorId) return null;
+  const key = ambassadorId.trim().toUpperCase();
+  const cleanName = normalizeCertificateDisplayName(displayName, '');
+  if (!key || !cleanName) return null;
+
+  const existing = loadVolunteeringCertificateNameLock(key);
+  if (existing?.isLocked && existing.displayName) {
+    return existing; // Preserve first locked volunteering certificate name
+  }
+
+  const nextEntry: VolunteeringCertificateNameLock = {
+    displayName: cleanName,
+    lockedAt: lockedAt?.trim() || new Date().toISOString(),
+    isLocked: true,
+    syncKey: buildCertificateSyncKey(key, cleanName),
+  };
+
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const raw = window.localStorage.getItem(YOUTH_VOLUNTEERING_CERT_LOCK_KEY);
+      const parsed = (raw ? JSON.parse(raw) : {}) as Record<
+        string,
+        VolunteeringCertificateNameLock
+      >;
+      const safeMap = parsed && typeof parsed === 'object' ? { ...parsed } : {};
+      safeMap[key] = nextEntry;
+      window.localStorage.setItem(YOUTH_VOLUNTEERING_CERT_LOCK_KEY, JSON.stringify(safeMap));
+    }
+  } catch {
+    // Gracefully ignore blocked storage
+  }
+
+  return nextEntry;
+}
+
+const YOUTH_VOLUNTEERING_CERT_ISSUED_KEY = 'ramsa_youth_volunteering_cert_issued_v1';
+
+export type IssuedVolunteeringCertTierMap = Record<string, string>;
+
+export function loadIssuedVolunteeringCertTiers(
+  ambassadorId: string | undefined
+): IssuedVolunteeringCertTierMap {
+  if (!ambassadorId) return {};
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return {};
+    const raw = window.localStorage.getItem(YOUTH_VOLUNTEERING_CERT_ISSUED_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, Record<string, unknown>> | null;
+    if (!parsed || typeof parsed !== 'object') return {};
+    const key = ambassadorId.trim().toUpperCase();
+    const entry = parsed[key];
+    if (!entry || typeof entry !== 'object') return {};
+    const clean: IssuedVolunteeringCertTierMap = {};
+    for (const [tierKey, value] of Object.entries(entry)) {
+      if (tierKey.trim() && typeof value === 'string' && value.trim()) {
+        clean[tierKey.trim()] = value.trim();
+      }
+    }
+    return clean;
+  } catch {
+    return {};
+  }
+}
+
+export function markVolunteeringCertTierIssued(
+  ambassadorId: string | undefined,
+  hoursTier: number,
+  referenceId?: string
+): IssuedVolunteeringCertTierMap {
+  if (!ambassadorId) return {};
+  const key = ambassadorId.trim().toUpperCase();
+  const normalizedHours = Math.floor(hoursTier);
+  if (!key || !Number.isFinite(normalizedHours) || normalizedHours <= 0) {
+    return loadIssuedVolunteeringCertTiers(ambassadorId);
+  }
+  const tierKey = String(normalizedHours);
+  const current = loadIssuedVolunteeringCertTiers(key);
+  if (current[tierKey]) {
+    return current; // Preserve original one-time issuance marker
+  }
+  const nextForAmbassador: IssuedVolunteeringCertTierMap = {
+    ...current,
+    [tierKey]: referenceId?.trim() || new Date().toISOString(),
+  };
+
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const raw = window.localStorage.getItem(YOUTH_VOLUNTEERING_CERT_ISSUED_KEY);
+      const parsed = (raw ? JSON.parse(raw) : {}) as Record<
+        string,
+        IssuedVolunteeringCertTierMap
+      >;
+      const safeMap = parsed && typeof parsed === 'object' ? { ...parsed } : {};
+      safeMap[key] = nextForAmbassador;
+      window.localStorage.setItem(
+        YOUTH_VOLUNTEERING_CERT_ISSUED_KEY,
+        JSON.stringify(safeMap)
+      );
+    }
+  } catch {
+    // Gracefully ignore blocked storage
+  }
+
+  return nextForAmbassador;
+}
+
