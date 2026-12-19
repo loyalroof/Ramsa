@@ -189,6 +189,7 @@ quadrantChart
   * Added a deep-dive section inside the craft discovery page.
   * Added comprehension check questions to reinforce learning.
   * Added a direct option to contact Youth Ambassadors from the discovery flow.
+  * Added a guardian/parental-acknowledgment checkbox for under-18 users on the Youth Ambassador profile card alongside masked PIN inputs, responsive submission-card button fixes, and archive-fallback/console cleanup.
 * **Navigation, Layout & Homepage Clarity**
   * Enlarged the navbars and made the Arabic/English toggle bigger and more prominent.
   * Expanded navigation paths and restructured the layout for a more comprehensive flow.
