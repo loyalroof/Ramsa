@@ -8,8 +8,8 @@
   </p>
 
   <p>
-    <a href="https://ramsa-uae.ai.studio/"><img src="https://img.shields.io/badge/Live%20App-Open-1f6f4a?style=for-the-badge" alt="Live App" /></a>
-    <a href="./JUDGES.md"><img src="https://img.shields.io/badge/Judges%20Guide-JUDGES.md-1f6f4a?style=for-the-badge" alt="Judges Guide" /></a>
+    <a href="https://ramsa-uae.ai.studio/"><img src="https://img.shields.io/badge/Live%20App-Open-b45309?style=for-the-badge" alt="Live App" /></a>
+    <a href="./JUDGES.md"><img src="https://img.shields.io/badge/Judges%20Guide-JUDGES.md-4c1d95?style=for-the-badge" alt="Judges Guide" /></a>
     <a href="./proof/demo-and-pitch.md"><img src="https://img.shields.io/badge/Demo%20%26%20Pitch-View-7c4a32?style=for-the-badge" alt="Demo and Pitch" /></a>
     <a href="./proof/partnership.md"><img src="https://img.shields.io/badge/Partner-Khayrat%20Liwa-f4f1ea?style=for-the-badge&labelColor=1f6f4a&color=f4f1ea" alt="Khayrat Liwa Partner" /></a>
     <a href="./proof/testers-feedback.md"><img src="https://img.shields.io/badge/Testers-7%20Users%20%7C%208%20Logs-9e2a2b?style=for-the-badge" alt="Testing Proof" /></a>
@@ -21,7 +21,7 @@
 ---
 
 <div align="center">
-  <img src="public/assets/ramsa_home.png" alt="Ramsa Homepage Preview" width="720" />
+  <img src="public/assets/ramsa_home.png" alt="Ramsa Homepage Preview" width="1000" />
 </div>
 
 ---
@@ -39,7 +39,7 @@
 | [𖦹࣭⭑ **Impact & Sustainability**](#-impact--sustainability) | Measurable value and low-overhead continuity |
 | [𖦹࣭⭑ **Demo & Pitch Deck**](#-demo--pitch-deck) | Walkthrough video and pitch deck PDF |
 | [𖦹࣭⭑ **Local Partnership**](#-local-partnership) | Verified collaboration with Khayrat Liwa |
-| [𖦹࣭⭑ **Changes Since Milestone 3**](#-changes-since-milestone-3) | Tester-driven updates, games, and repo polish |
+| [𖦹࣭⭑ **Changes Since Milestone 3**](#-changes-since-milestone-3) | Souq fixes, seller accounts, craft deep dives, and clarity updates |
 | [𖦹࣭⭑ **Roadmap**](#-roadmap) | Milestones from kickoff to Liwa Demo Day |
 | [𖦹࣭⭑ **Built With**](#-built-with) | AI consultation, stack, and data architecture |
 
@@ -111,7 +111,7 @@ flowchart LR
 * **Interactive Map & Local Bookmarks:** Browse Al Dhafra stops and save destinations locally for offline-friendly planning.
 * **Youth Ambassador Page & Moderated Q&A:** Real Youth Ambassadors answer craft questions while tracking volunteering hours and Ramsa coins.
 * **Hybrid-Moderated Memory Lane:** Family-friendly storytelling wall with likes and zero public live activity feeds.
-* **Local Marketplace & Admin/Moderation Portal:** Makers submit businesses (phone, WhatsApp, or website) and the built-in admin and moderation portal (backed by Google Sheets and Apps Script) reviews listings and Q&A before publication.
+* **Local Marketplace & Admin/Moderation Portal:** Sellers sign in or register across devices, manage product catalogs (descriptions, prices, and images), and edit listings after submission, while the built-in admin and moderation portal reviews updates before publication.
 
 ### 𖦹࣭⭑ Live Insights & Accessible UX
 * **Real Firebase Telemetry & Craft Popularity Board:** Live, anonymous engagement tracking showing real visits, taps, and scan interest.
@@ -128,7 +128,7 @@ flowchart LR
 | **🧭 Visitors & Souq Explorers** | Guided craft scanning, EN/AR MP3 narration, local bookmarks, and a privacy-first experience. |
 | **🎓 Students & Youth** | Mini-games, Quick Heritage Check quizzes, Youth Ambassador volunteering, and a name-locked certificate. |
 | **🕰️ Elders & Families** | A moderated Memory Lane to preserve personal stories and family histories tied to Al Dhafra. |
-| **🧵 Local Makers & Artisans** | Low-barrier listing, built-in moderation verification, and real craft interest insights. |
+| **🧵 Local Makers & Artisans** | Low-barrier listing, product showcases, post-submission editing, moderation verification, and real craft interest insights. |
 | **🏜️ Al Dhafra Community** | Year-round visibility beyond peak festival seasons, backed by live engagement signals. |
 
 ---
@@ -181,10 +181,22 @@ quadrantChart
 
 ## ✿ Changes Since Milestone 3
 
-* **Added Replayable Mini-Games & Tester-Driven Refinements:** Implemented feedback from our 7 remote testers (8 written logs in [`proof/testers-feedback.md`](./proof/testers-feedback.md)), adding hands-on craft mini-games and refining overall navigation, bilingual flows, and UX polish across the app.
-* **Added [`JUDGES.md`](./JUDGES.md):** Centralized judge guide with logo branding, a 2-minute step-by-step walkthrough, data flow diagram, technical notes, novelty breakdown, and real-vs-fallback transparency.
-* **Fixed Repository Structure & Links:** Relocated `demo-and-pitch.md` into `./proof/` and updated all relative paths across `README.md` and `JUDGES.md` so every proof asset (`partnership.md`, `ramsa_partnership.png`, `testers-feedback.md`, `testers-feedback.csv`) opens cleanly.
-* **Synced Audio & Security Details:** Updated documentation to reflect the exact **24 pre-recorded EN/AR MP3 narrations** (removing deprecated Web Audio API references) and omitted admin/moderator credentials from the public repo (provided privately in the hackathon dashboard notes).
+* **Marketplace & Seller Management**
+  * Fixed issues inside Al-Dhafra Souq to keep browsing and listings reliable.
+  * Added product listing support so businesses can showcase actual items with descriptions, prices, and images alongside their business link.
+  * Added cross-device business sign-in and sign-up so sellers can manage their accounts from any device.
+  * Added post-submission editing for both moderators and sellers to update listings after publishing.
+* **Craft Discovery & Youth Ambassadors**
+  * Added a deep-dive section inside the craft discovery page.
+  * Added comprehension check questions to reinforce learning.
+  * Added a direct option to contact Youth Ambassadors from the discovery flow.
+* **Navigation, Layout & Homepage Clarity**
+  * Enlarged the navbars and made the Arabic/English toggle bigger and more prominent.
+  * Expanded navigation paths and restructured the layout for a more comprehensive flow.
+  * Clarified what is included and excluded directly on the homepage after tester feedback.
+* **Tester Feedback & Consent**
+  * Applied user feedback from [`proof/testers-feedback.md`](./proof/testers-feedback.md) across the experience.
+  * Documented that consent was obtained from all required parties for survey and testing participation.
 
 ---
 
