@@ -21,7 +21,7 @@
 ---
 
 <div align="center">
-  <img src="public/assets/ramsa_home.png" alt="Ramsa Homepage Preview" width="1000" />
+  <img src="public/assets/ramsa_home.png" alt="Ramsa Homepage Preview" width="800" />
 </div>
 
 ---
@@ -109,8 +109,8 @@ flowchart LR
 
 ### 𖦹࣭⭑ Al Dhafra Map, Ambassadors & Marketplace
 * **Interactive Map & Local Bookmarks:** Browse Al Dhafra stops and save destinations locally for offline-friendly planning.
-* **Youth Ambassador Page & Moderated Q&A:** Real Youth Ambassadors answer craft questions while tracking volunteering hours and Ramsa coins.
-* **Hybrid-Moderated Memory Lane:** Family-friendly storytelling wall with likes and zero public live activity feeds.
+* **Youth Ambassador Page & Moderated Q&A:** Real Youth Ambassadors answer craft questions while tracking volunteering hours (usable for university applications or certification) and Ramsa coins.
+* **Direct Vendor Contact & Zero Commission:** Visitors can contact vendors directly through the seller's chosen channel with no middleman fees.
 * **Local Marketplace & Admin/Moderation Portal:** Sellers sign in or register across devices, manage product catalogs (descriptions, prices, and images), and edit listings after submission, while the built-in admin and moderation portal reviews updates before publication.
 
 ### 𖦹࣭⭑ Live Insights & Accessible UX
@@ -125,10 +125,9 @@ flowchart LR
 
 | Who | What They Gain |
 | :--- | :--- |
-| **🧭 Visitors & Souq Explorers** | Guided craft scanning, EN/AR MP3 narration, local bookmarks, and a privacy-first experience. |
-| **🎓 Students & Youth** | Mini-games, Quick Heritage Check quizzes, Youth Ambassador volunteering, and a name-locked certificate. |
-| **🕰️ Elders & Families** | A moderated Memory Lane to preserve personal stories and family histories tied to Al Dhafra. |
-| **🧵 Local Makers & Artisans** | Low-barrier listing, product showcases, post-submission editing, moderation verification, and real craft interest insights. |
+| **🧭 Visitors & Souq Explorers** | Guided craft scanning, EN/AR MP3 narration, local bookmarks, direct vendor contact, and a privacy-first experience. |
+| **🎓 Students & Youth** | Mini-games, Quick Heritage Check quizzes, Youth Ambassador volunteering hours, milestone rewards, and a name-locked certificate. |
+| **🧵 Local Makers & Artisans** | Zero-commission listing, product showcases, post-submission editing, moderation verification, and real craft interest insights. |
 | **🏜️ Al Dhafra Community** | Year-round visibility beyond peak festival seasons, backed by live engagement signals. |
 
 ---
@@ -152,13 +151,13 @@ quadrantChart
 
 * **𖦹࣭⭑ Generic Maps & Travel Apps:** Built for broad commercial retail and tourist hotspots; small, traditional Al Dhafra stalls are often unlisted, miscategorized, or buried under commercial chains with zero craft context. Ramsa focuses specifically on Al Dhafra's traditional souqs and heritage makers.
 * **𖦹࣭⭑ Static Heritage & Tourism Portals:** Offer one-way, read-only articles with no hands-on engagement, live craft scanning, or an accessible pathway for local artisans to publish and update their businesses. Ramsa turns passive browsing into active exploration through craft scanning with Gemini Vision error recovery, human-paced MP3 narration, Quick Heritage Check quizzes, replayable mini-games, and a 12-milestone badge system ending in a name-locked certificate.
-* **𖦹࣭⭑ Social Media & Unmoderated Community Feeds:** Fragmented across algorithms, prone to unverified claims or spam, and reliant on public user feeds that compromise visitor privacy. Ramsa protects trust through its built-in admin and moderation portal, hybrid-moderated Memory Lane (with zero public live visitor feeds), and anonymous Firebase telemetry.
+* **𖦹࣭⭑ Social Media & Unmoderated Commerce Feeds:** Fragmented across algorithms, prone to unverified claims or commission fees, and reliant on noisy feeds. Ramsa protects trust through its built-in admin and moderation portal, zero-commission direct vendor contact, and anonymous Firebase telemetry.
 
 ---
 
 ## ✿ Impact & Sustainability
 
-* **Direct Artisan Visibility:** Gives family-run stalls and traditional makers (such as Al-Sadu weavers and confirmed partner Khayrat Liwa) a verified digital presence without separate websites or paid ads.
+* **Direct Artisan Visibility:** Gives family-run stalls and traditional makers (such as Al-Sadu weavers and confirmed partner Khayrat Liwa) a verified digital presence without separate websites, paid ads, or commissions.
 * **Active Cultural Retention:** Replaces passive reading with craft scanning, Gemini Vision guidance, quizzes, mini-games, and human-paced narration.
 * **Low-Overhead Continuity:** Lightweight stack (Google Sheets, Apps Script, and Firebase) easy for community stewards to maintain long after demo day.
 * **Ongoing Connection:** Topic-based newsletter opt-ins, locally saved destinations, Youth Ambassador Q&A, and shareable certificates sustain engagement year-round.
@@ -231,3 +230,4 @@ flowchart LR
 * **Frontend & Styling:** `React`, `TypeScript`, `Vite`, `Express`, `Tailwind CSS v4`, `Plus Jakarta Sans`, `Playfair Display`, `IBM Plex Sans Arabic`, `Amiri`, custom `EN / AR` (`LTR / RTL`) dictionary.
 * **Media & Web APIs:** `Lucide React`, custom `Al-Sadu` SVGs, `HTML5 2D Canvas` (postcards, certificates, scan compression), `jsPDF`, `MediaDevices` camera, `localStorage`, and 24 pre-recorded EN/AR MP3 narration tracks.
 * **Realtime Data & Moderation:** `Firebase Cloud Firestore` (`ramsa-live`, with local JSON fallback), `Google Sheets`, and `Google Apps Script`.
+* **License:** [`./LICENSE`](./LICENSE) (MIT License).
