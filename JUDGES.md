@@ -7,7 +7,7 @@
   <p>
     <a href="https://ramsa-uae.ai.studio/"><img src="https://img.shields.io/badge/Live%20App-Open-1f6f4a?style=for-the-badge" alt="Live App" /></a>
     <a href="./README.md"><img src="https://img.shields.io/badge/README-Full%20Docs-7c4a32?style=for-the-badge" alt="README" /></a>
-    <a href="./demo-and-pitch.md"><img src="https://img.shields.io/badge/Demo%20%26%20Pitch-View-f4f1ea?style=for-the-badge&labelColor=1f6f4a&color=f4f1ea" alt="Demo and Pitch" /></a>
+    <a href="./proof/demo-and-pitch.md"><img src="https://img.shields.io/badge/Demo%20%26%20Pitch-View-f4f1ea?style=for-the-badge&labelColor=1f6f4a&color=f4f1ea" alt="Demo and Pitch" /></a>
     <a href="./proof/partnership.md"><img src="https://img.shields.io/badge/Partner-Khayrat%20Liwa-9e2a2b?style=for-the-badge" alt="Khayrat Liwa Partner" /></a>
     <a href="./proof/testers-feedback.md"><img src="https://img.shields.io/badge/Testers-7%20Users%20%7C%208%20Logs-1f6f4a?style=for-the-badge" alt="Testing Proof" /></a>
   </p>
@@ -22,15 +22,15 @@
 > **Verified Collaboration:** We have documented approval from a real local Al Dhafra business—not an outreach email or letter of intent.
 
 * **Confirmed Partner:** **Khayrat Liwa** (Liwa date producer and local business).
-* **Proof:** Explicit confirmation messages and screenshot in [`./proof/partnership.md`](./proof/partnership.md) (`./proof/ramsa_partnership.png`).
+* **Proof:** Explicit confirmation messages and screenshot in [`./proof/partnership.md`](./proof/partnership.md) ([`./proof/ramsa_partnership.png`](./proof/ramsa_partnership.png)).
 * **Scope:** Featuring Khayrat Liwa's date products on the Ramsa Al Dhafra marketplace.
 
 ## ✿ 2. Working MVP & Real-User Testing
 
 > **Built & Iterated on Real Feedback:** Every improvement between Milestone 2 and Milestone 3 was guided by remote testers trying the live app.
 
-* **Testing Proof:** 8 written feedback logs from 7 unique remote testers in [`./proof/testers-feedback.md`](./proof/testers-feedback.md).
-* **Walkthrough & Deck:** [`./demo-and-pitch.md`](./demo-and-pitch.md) covers the visitor flow, Youth Ambassador page, and admin/moderation portal.
+* **Testing Proof:** 8 written feedback logs from 7 unique remote testers in [`./proof/testers-feedback.md`](./proof/testers-feedback.md) (raw CSV: [`./proof/testers-feedback.csv`](./proof/testers-feedback.csv)).
+* **Walkthrough & Deck:** [`./proof/demo-and-pitch.md`](./proof/demo-and-pitch.md) covers the visitor flow, Youth Ambassador page, and admin/moderation portal.
 
 ## ✿ 3. Step-by-Step Walkthrough (How to Test Ramsa)
 
