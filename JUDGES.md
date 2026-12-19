@@ -67,17 +67,35 @@
 
 ```mermaid
 flowchart LR
-    V["Visitor / Youth Ambassador / Seller"] --> UI["React + TypeScript + Vite Frontend"]
-    UI -->|Live Scans & Recovery| GV["Gemini Vision (@google/genai)"]
-    UI -->|Anonymous Telemetry| FB["Firebase Cloud Firestore (ramsa-live)"]
-    UI -->|Listings, Products & Q&A| GS["Google Sheets + Apps Script Queue"]
-    GS -->|Moderator Approval & Edits| ADM["Built-in Admin & Moderation Portal"]
-    ADM -->|Approved Content| UI
-    UI -->|Bookmarks, Badges & Drafts| LS["localStorage Offline Fallback"]
+    subgraph Client["Ramsa Web App (EN/AR RTL & LTR)"]
+        UI["React + TypeScript + Vite"]
+        MAP["Map, 24 MP3s, Quizzes & Games"]
+        SELL["Seller Accounts & Catalogs"]
+    end
+
+    subgraph AI_DB["AI & Telemetry"]
+        GV["Gemini Vision (@google/genai)"]
+        FB["Firebase Cloud Firestore (ramsa-live)"]
+    end
+
+    subgraph Ops["Moderation & Offline"]
+        GS["Google Sheets + Apps Script Queue"]
+        ADM["Admin & Moderation Portal"]
+        LS["localStorage & JSON Fallback"]
+    end
+
+    UI --> MAP
+    UI --> SELL
+    UI -->|Live Craft Scans| GV
+    UI -->|Anonymous Telemetry| FB
+    SELL -->|Submissions & Edits| GS
+    GS -->|Review Queue| ADM
+    ADM -->|Approved Listings & Q&A| UI
+    UI -->|Bookmarks, Badges & Offline Mode| LS
 ```
 
-* **Discovery & Scan Flow:** Visitor opens Ramsa (EN/AR LTR/RTL), browses Al Dhafra stops or scans a craft via Gemini Vision, reads symbolism and deep-dive notes, completes comprehension checks and mini-games, and unlocks badges, rewards, and certificates.
-* **Seller & Direct-Contact Flow:** Seller registers or signs in across devices, submits business details plus product items (descriptions, prices, and images), and edits after submission; items route through moderation with zero platform commission and direct buyer-to-vendor contact via the seller's chosen method.
+* **Discovery & Scan Flow:** Visitors switch EN/AR, explore Al Dhafra stops or scan crafts via Gemini Vision, read symbolism and deep-dive notes, finish comprehension checks and mini-games, and unlock badges, rewards, and certificates.
+* **Seller & Direct-Contact Flow:** Sellers sign up or log in across devices, submit listings with product catalogs (descriptions, prices, images), and edit after submission; moderators review in the portal with zero commission and direct vendor contact via the seller's chosen channel.
 * **Ambassador Flow:** Youth Ambassadors treat heritage discovery like a game while answering craft Q&A, building volunteering hours for university applications or certification, and tracking Ramsa coins.
 
 ## ✿ 5. Technical Notes
