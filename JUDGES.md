@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="public/assets/ramsa_logo.png" alt="Ramsa Logo" width="200" />
+  <img src="public/assets/ramsa_logo.png" alt="Ramsa Logo" width="360" />
   <h1>✿ Ramsa · رمسة: Judges Guide</h1>
   <p><strong>Team Bright Star 💫</strong> · Layal Khalid Bin Suror &amp; Abdullah Khaled Binsuror<br />
   Tatweer Hackathon (Edition 2) · Community Track</p>
