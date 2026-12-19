@@ -9,13 +9,14 @@
 
   <p>
     <a href="https://ramsa-uae.ai.studio/"><img src="https://img.shields.io/badge/Live%20App-Open-1f6f4a?style=for-the-badge" alt="Live App" /></a>
-    <a href="./demo-and-pitch.md"><img src="https://img.shields.io/badge/Demo%20%26%20Pitch-View-7c4a32?style=for-the-badge" alt="Demo and Pitch" /></a>
+    <a href="./JUDGES.md"><img src="https://img.shields.io/badge/Judges%20Guide-JUDGES.md-1f6f4a?style=for-the-badge" alt="Judges Guide" /></a>
+    <a href="./proof/demo-and-pitch.md"><img src="https://img.shields.io/badge/Demo%20%26%20Pitch-View-7c4a32?style=for-the-badge" alt="Demo and Pitch" /></a>
     <a href="./proof/partnership.md"><img src="https://img.shields.io/badge/Partner-Khayrat%20Liwa-f4f1ea?style=for-the-badge&labelColor=1f6f4a&color=f4f1ea" alt="Khayrat Liwa Partner" /></a>
     <a href="./proof/testers-feedback.md"><img src="https://img.shields.io/badge/Testers-7%20Users%20%7C%208%20Logs-9e2a2b?style=for-the-badge" alt="Testing Proof" /></a>
   </p>
 </div>
 
-> **Honest Status:** Live bilingual (EN/AR) hackathon build with craft discovery, interactive Al Dhafra map, Youth Ambassador page, built-in admin and moderation portal, and live Firebase sync. All insights, Youth Ambassadors, and featured businesses are REAL. Verified partner approval and anonymized testing logs are in `proof/`.
+> **Honest Status:** Live bilingual (EN/AR) hackathon build with craft discovery, interactive Al Dhafra map, Youth Ambassador page, built-in admin and moderation portal, and live Firebase sync. All insights, Youth Ambassadors, and our featured business (**Khayrat Liwa**) are 100% real, with zero demo placeholders. Verified partner approval and anonymized testing logs are in `proof/`. *Admin/moderator test credentials are shared privately in our hackathon dashboard submission notes (omitted here for security).*
 
 ---
 
@@ -38,6 +39,7 @@
 | [𖦹࣭⭑ **Impact & Sustainability**](#-impact--sustainability) | Measurable value and low-overhead continuity |
 | [𖦹࣭⭑ **Demo & Pitch Deck**](#-demo--pitch-deck) | Walkthrough video and pitch deck PDF |
 | [𖦹࣭⭑ **Local Partnership**](#-local-partnership) | Verified collaboration with Khayrat Liwa |
+| [𖦹࣭⭑ **Changes Since Milestone 3**](#-changes-since-milestone-3) | Tester-driven updates, games, and repo polish |
 | [𖦹࣭⭑ **Roadmap**](#-roadmap) | Milestones from kickoff to Liwa Demo Day |
 | [𖦹࣭⭑ **Built With**](#-built-with) | AI consultation, stack, and data architecture |
 
@@ -93,12 +95,11 @@ flowchart LR
     YA_Support --> End
 ```
 
-
 ---
 
 ## ✿ The Features
 
-> **MVP Proof Note:** Live hackathon build verified through real-user testing ([`proof/testers-feedback.md`](./proof/testers-feedback.md)) and Milestone 3 iterations.
+> **MVP Proof Note:** Live hackathon build verified through real-user testing ([`proof/testers-feedback.md`](./proof/testers-feedback.md)) and Milestone 3 iterations. For a quick 2-minute judge walkthrough, see [`JUDGES.md`](./JUDGES.md).
 
 ### 𖦹࣭⭑ Heritage Discovery & Interactive Play
 * **Craft Scanning & Gemini Vision Guidance:** Live recognition of UAE crafts with clear recovery guidance on blurry, dark, or unrecognized scans.
@@ -115,7 +116,7 @@ flowchart LR
 ### 𖦹࣭⭑ Live Insights & Accessible UX
 * **Real Firebase Telemetry & Craft Popularity Board:** Live, anonymous engagement tracking showing real visits, taps, and scan interest.
 * **Bilingual EN/AR Toggle:** Enlarged navbar and globe-icon language switcher across desktop and mobile.
-* **Audio Controls:** 26 pre-recorded English and Emirati Arabic MP3 narrations plus music-free foley with a one-tap mute toggle.
+* **Audio Controls:** 24 pre-recorded English and Emirati Arabic MP3 narrations (music-free) with a one-tap mute toggle.
 * **Adaptive Themes:** Liwa Morning (light) and Al Dhafra Night (dark) modes with smooth scroll-reveal UI.
 
 ---
@@ -166,7 +167,7 @@ quadrantChart
 
 ## ✿ Demo & Pitch Deck
 
-* **𖦹࣭⭑ Walkthrough Video & Pitch Deck PDF:** [`demo-and-pitch.md`](./demo-and-pitch.md) (covers the visitor flow, Youth Ambassador page, and admin/moderation portal).
+* **𖦹࣭⭑ Walkthrough Video & Pitch Deck PDF:** [`proof/demo-and-pitch.md`](./proof/demo-and-pitch.md) (covers the visitor flow, Youth Ambassador page, and admin/moderation portal).
 
 ---
 
@@ -175,6 +176,15 @@ quadrantChart
 * **Confirmed Partner:** **Khayrat Liwa** (Liwa date producer and local business)
 * **Scope:** Featuring Khayrat Liwa's date products on the Ramsa Al Dhafra local marketplace to connect visitors with authentic regional producers beyond peak visitor season.
 * **Proof:** [`proof/partnership.md`](./proof/partnership.md) (includes WhatsApp approval screenshot [`proof/ramsa_partnership.png`](./proof/ramsa_partnership.png)).
+
+---
+
+## ✿ Changes Since Milestone 3
+
+* **Added Replayable Mini-Games & Tester-Driven Refinements:** Implemented feedback from our 7 remote testers (8 written logs in [`proof/testers-feedback.md`](./proof/testers-feedback.md)), adding hands-on craft mini-games and refining overall navigation, bilingual flows, and UX polish across the app.
+* **Added [`JUDGES.md`](./JUDGES.md):** Centralized judge guide with logo branding, a 2-minute step-by-step walkthrough, data flow diagram, technical notes, novelty breakdown, and real-vs-fallback transparency.
+* **Fixed Repository Structure & Links:** Relocated `demo-and-pitch.md` into `./proof/` and updated all relative paths across `README.md` and `JUDGES.md` so every proof asset (`partnership.md`, `ramsa_partnership.png`, `testers-feedback.md`, `testers-feedback.csv`) opens cleanly.
+* **Synced Audio & Security Details:** Updated documentation to reflect the exact **24 pre-recorded EN/AR MP3 narrations** (removing deprecated Web Audio API references) and omitted admin/moderator credentials from the public repo (provided privately in the hackathon dashboard notes).
 
 ---
 
@@ -207,5 +217,5 @@ flowchart LR
 
 ### 𖦹࣭⭑ Stack & Integrations
 * **Frontend & Styling:** `React`, `TypeScript`, `Vite`, `Express`, `Tailwind CSS v4`, `Plus Jakarta Sans`, `Playfair Display`, `IBM Plex Sans Arabic`, `Amiri`, custom `EN / AR` (`LTR / RTL`) dictionary.
-* **Media & Web APIs:** `Lucide React`, custom `Al-Sadu` SVGs, `HTML5 2D Canvas` (postcards, certificates, scan compression), `jsPDF`, `MediaDevices` camera, `localStorage`, 26 MP3 narration tracks, `Web Audio API` foley.
+* **Media & Web APIs:** `Lucide React`, custom `Al-Sadu` SVGs, `HTML5 2D Canvas` (postcards, certificates, scan compression), `jsPDF`, `MediaDevices` camera, `localStorage`, and 24 pre-recorded EN/AR MP3 narration tracks.
 * **Realtime Data & Moderation:** `Firebase Cloud Firestore` (`ramsa-live`, with local JSON fallback), `Google Sheets`, and `Google Apps Script`.
