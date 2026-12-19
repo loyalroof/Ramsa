@@ -1,6 +1,6 @@
 <div align="center">
-  <img src="public/assets/ramsa_logo.png" alt="Ramsa Logo" width="360" />
-  <h1>✿ Ramsa · رمسة — Judges Guide</h1>
+  <img src="public/assets/ramsa_logo.png" alt="Ramsa Logo" width="200" />
+  <h1>✿ Ramsa · رمسة: Judges Guide</h1>
   <p><strong>Team Bright Star 💫</strong> · Layal Khalid Bin Suror &amp; Abdullah Khaled Binsuror<br />
   Tatweer Hackathon (Edition 2) · Community Track</p>
 
@@ -22,13 +22,13 @@
 
 | Section | What You Will Find |
 | :--- | :--- |
-| [✿ **1. Local Partnership Proof**](#-1-local-partnership-proof) | Verified Khayrat Liwa approval and proof files |
-| [✿ **2. Working MVP & Real-User Testing**](#-2-working-mvp--real-user-testing) | 8 tester logs, CSV, and walkthrough deck |
-| [✿ **3. Step-by-Step Walkthrough**](#-3-step-by-step-walkthrough-how-to-test-ramsa) | 2-minute flow to test every core feature |
-| [✿ **4. How It Works**](#-4-how-it-works-data-flow--architecture) | Data flow and architecture diagram |
-| [✿ **5. Technical Notes**](#-5-technical-notes) | Stack, local setup, and live URL |
-| [✿ **6. Novelty & Why Ramsa Stands Out**](#-6-novelty--why-ramsa-stands-out) | Differentiators and 110-point rubric fit |
-| [✿ **7. What Is Real vs. Fallback**](#-7-what-is-real-vs-fallback) | 100% real data guarantee and offline fallbacks |
+| [𖦹࣭⭑ **1. Local Partnership Proof**](#-1-local-partnership-proof) | Verified Khayrat Liwa approval and proof files |
+| [𖦹࣭⭑ **2. Working MVP & Real-User Testing**](#-2-working-mvp--real-user-testing) | 8 tester logs, CSV, and walkthrough deck |
+| [𖦹࣭⭑ **3. Step-by-Step Walkthrough**](#-3-step-by-step-walkthrough-how-to-test-ramsa) | 2-minute flow to test every core feature |
+| [𖦹࣭⭑ **4. How It Works**](#-4-how-it-works-data-flow--architecture) | Data flow and architecture diagram |
+| [𖦹࣭⭑ **5. Technical Notes**](#-5-technical-notes) | Stack, local setup, and live URL |
+| [𖦹࣭⭑ **6. Novelty & Why Ramsa Stands Out**](#-6-novelty--why-ramsa-stands-out) | Differentiators and 110-point rubric fit |
+| [𖦹࣭⭑ **7. What Is Real vs. Fallback**](#-7-what-is-real-vs-fallback) | 100% real data guarantee and offline fallbacks |
 
 </details>
 
