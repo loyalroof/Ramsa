@@ -625,9 +625,9 @@ export const CheckBusinessStatusCard: React.FC<CheckBusinessStatusCardProps> = (
       dir={isAr ? 'rtl' : 'ltr'}
       className="relative overflow-hidden rounded-2xl bg-[#FAF9F6] dark:bg-[#0B1117] border border-[#E6E2DC] dark:border-[#24313F]"
     >
-      <div className="p-5 sm:p-6 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-          <div className="space-y-1">
+      <div className="p-4 sm:p-6 space-y-4 min-w-0">
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 min-w-0">
+          <div className="space-y-1 min-w-0">
             <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#9C6631] dark:text-[#D4A36A] inline-flex items-center gap-1.5">
               <FileSearch className="w-3.5 h-3.5 shrink-0" />
               <span>
@@ -652,7 +652,7 @@ export const CheckBusinessStatusCard: React.FC<CheckBusinessStatusCardProps> = (
                 setQueryInput(prefillQuery);
                 void runLookup(prefillQuery);
               }}
-              className="shrink-0 min-h-[36px] px-3 py-1.5 rounded-xl border border-[#9C6631]/40 dark:border-[#D4A36A]/45 bg-[#FFFFFF] dark:bg-[#131B24] text-xs font-semibold text-[#9C6631] dark:text-[#D4A36A] hover:border-[#7A1C24] cursor-pointer"
+              className="shrink-0 whitespace-nowrap min-h-[36px] px-3 py-1.5 rounded-xl border border-[#9C6631]/40 dark:border-[#D4A36A]/45 bg-[#FFFFFF] dark:bg-[#131B24] text-xs font-semibold text-[#9C6631] dark:text-[#D4A36A] hover:border-[#7A1C24] cursor-pointer"
             >
               {isAr ? `تحقق من ${prefillQuery}` : `Check ${prefillQuery}`}
             </button>
@@ -662,9 +662,9 @@ export const CheckBusinessStatusCard: React.FC<CheckBusinessStatusCardProps> = (
         {effectiveCachedSubmissions.length > 0 && (
           <div
             aria-label={isAr ? 'رموز طلباتك المحفوظة' : 'Your Saved Submission IDs'}
-            className="rounded-xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] p-3.5 sm:p-4 space-y-2.5"
+            className="overflow-hidden min-w-0 rounded-xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] p-3.5 sm:p-4 space-y-2.5"
           >
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
               <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#9C6631] dark:text-[#D4A36A] inline-flex items-center gap-1.5">
                 <Bookmark className="w-3.5 h-3.5 shrink-0" />
                 <span>
@@ -678,7 +678,7 @@ export const CheckBusinessStatusCard: React.FC<CheckBusinessStatusCardProps> = (
               </span>
             </div>
 
-            <div className="space-y-2">
+            <div className="space-y-2 min-w-0">
               {effectiveCachedSubmissions.map((item) => {
                 const formattedTime = formatSubmissionTimestamp(item.submittedAt, isAr);
                 const isCopied = copiedCachedId === item.submissionId;
@@ -696,28 +696,28 @@ export const CheckBusinessStatusCard: React.FC<CheckBusinessStatusCardProps> = (
                 return (
                   <div
                     key={item.submissionId}
-                    className="rounded-xl bg-[#FAF9F6] dark:bg-[#0B1117] border border-[#E6E2DC] dark:border-[#24313F] px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                    className="overflow-hidden min-w-0 rounded-xl bg-[#FAF9F6] dark:bg-[#0B1117] border border-[#E6E2DC] dark:border-[#24313F] px-3.5 py-3 flex flex-col lg:flex-row lg:items-start lg:justify-between gap-3"
                   >
-                    <div className="min-w-0 space-y-0.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-semibold leading-relaxed text-[#1C1917] dark:text-[#EDEAE4] break-words">
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2 min-w-0">
+                        <span className="min-w-0 text-sm font-semibold leading-snug text-[#1C1917] dark:text-[#EDEAE4] break-words">
                           {displayBizName}
                         </span>
                         <code
                           dir="ltr"
-                          className="font-mono text-xs font-bold px-2 py-0.5 rounded-md bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] text-[#7A1C24] dark:text-[#E2858D] tracking-wide"
+                          className="shrink-0 whitespace-nowrap font-mono text-xs font-bold px-2 py-0.5 rounded-md bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] text-[#7A1C24] dark:text-[#E2858D] tracking-wide"
                         >
                           {item.submissionId}
                         </code>
                       </div>
                       {formattedTime && (
-                        <p className="text-[11px] text-[#57534E] dark:text-[#9BA8B5]">
+                        <p className="text-[11px] text-[#57534E] dark:text-[#9BA8B5] break-words">
                           {isAr ? `تاريخ الإرسال: ${formattedTime}` : `Submitted ${formattedTime}`}
                         </p>
                       )}
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full lg:justify-end">
                       <button
                         type="button"
                         onClick={() => {
@@ -730,7 +730,7 @@ export const CheckBusinessStatusCard: React.FC<CheckBusinessStatusCardProps> = (
                             );
                           }, 2200);
                         }}
-                        className="ramsa-btn-tactile min-h-[36px] px-3 py-1.5 rounded-lg border border-[#E6E2DC] dark:border-[#24313F] bg-[#FFFFFF] dark:bg-[#131B24] hover:border-[#9C6631] dark:hover:border-[#D4A36A] text-xs font-semibold text-[#1C1917] dark:text-[#EDEAE4] inline-flex items-center gap-1.5 cursor-pointer"
+                        className="ramsa-btn-tactile whitespace-nowrap min-h-[36px] px-3 py-1.5 rounded-lg border border-[#E6E2DC] dark:border-[#24313F] bg-[#FFFFFF] dark:bg-[#131B24] hover:border-[#9C6631] dark:hover:border-[#D4A36A] text-xs font-semibold text-[#1C1917] dark:text-[#EDEAE4] inline-flex items-center gap-1.5 cursor-pointer"
                       >
                         {isCopied ? (
                           <>
@@ -755,7 +755,7 @@ export const CheckBusinessStatusCard: React.FC<CheckBusinessStatusCardProps> = (
                           setQueryInput(item.submissionId);
                           void runLookup(item.submissionId);
                         }}
-                        className="ramsa-btn-tactile min-h-[36px] px-3 py-1.5 rounded-lg bg-[#1E4632] dark:bg-[#266346] text-white text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-95 disabled:opacity-60 cursor-pointer"
+                        className="ramsa-btn-tactile whitespace-nowrap min-h-[36px] px-3 py-1.5 rounded-lg bg-[#1E4632] dark:bg-[#266346] text-white text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-95 disabled:opacity-60 cursor-pointer"
                       >
                         {isCheckingThis ? (
                           <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
@@ -780,7 +780,7 @@ export const CheckBusinessStatusCard: React.FC<CheckBusinessStatusCardProps> = (
                                   arabicName: item.arabicName,
                                 })
                               }
-                              className="ramsa-btn-tactile min-h-[36px] px-3 py-1.5 rounded-lg border border-[#7A1C24]/40 dark:border-[#E2858D]/45 bg-[#FFFFFF] dark:bg-[#131B24] hover:bg-[#7A1C24]/5 dark:hover:bg-[#E2858D]/10 text-xs font-semibold text-[#7A1C24] dark:text-[#E2858D] inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
+                              className="ramsa-btn-tactile whitespace-nowrap min-h-[36px] px-3 py-1.5 rounded-lg border border-[#7A1C24]/40 dark:border-[#E2858D]/45 bg-[#FFFFFF] dark:bg-[#131B24] hover:bg-[#7A1C24]/5 dark:hover:bg-[#E2858D]/10 text-xs font-semibold text-[#7A1C24] dark:text-[#E2858D] inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
                             >
                               {loadingEditId === item.submissionId ? (
                                 <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
@@ -806,7 +806,7 @@ export const CheckBusinessStatusCard: React.FC<CheckBusinessStatusCardProps> = (
                                   ? `حذف مشروع ${item.submissionId} نهائيًا`
                                   : `Delete business ${item.submissionId}`
                               }
-                              className="ramsa-btn-tactile min-h-[36px] px-3 py-1.5 rounded-lg border border-[#7A1C24]/45 dark:border-[#FCA5A5]/45 bg-[#7A1C24]/6 dark:bg-[#450A0A]/35 hover:bg-[#7A1C24]/14 dark:hover:bg-[#7A1C24]/30 text-xs font-semibold text-[#7A1C24] dark:text-[#FCA5A5] inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
+                              className="ramsa-btn-tactile whitespace-nowrap min-h-[36px] px-3 py-1.5 rounded-lg border border-[#7A1C24]/45 dark:border-[#FCA5A5]/45 bg-[#7A1C24]/6 dark:bg-[#450A0A]/35 hover:bg-[#7A1C24]/14 dark:hover:bg-[#7A1C24]/30 text-xs font-semibold text-[#7A1C24] dark:text-[#FCA5A5] inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
                             >
                               <Trash2 className="w-3.5 h-3.5 shrink-0" />
                               <span>{isAr ? 'حذف المشروع' : 'Delete Business'}</span>
@@ -821,7 +821,7 @@ export const CheckBusinessStatusCard: React.FC<CheckBusinessStatusCardProps> = (
                               onPlayClick();
                               onRequestSellerSignIn(item.submissionId);
                             }}
-                            className="ramsa-btn-tactile min-h-[36px] px-3 py-1.5 rounded-lg border border-[#9C6631]/45 dark:border-[#D4A36A]/45 bg-[#FFFFFF] dark:bg-[#131B24] hover:border-[#7A1C24] text-xs font-semibold text-[#9C6631] dark:text-[#D4A36A] inline-flex items-center gap-1.5 cursor-pointer"
+                            className="ramsa-btn-tactile whitespace-nowrap min-h-[36px] px-3 py-1.5 rounded-lg border border-[#9C6631]/45 dark:border-[#D4A36A]/45 bg-[#FFFFFF] dark:bg-[#131B24] hover:border-[#7A1C24] text-xs font-semibold text-[#9C6631] dark:text-[#D4A36A] inline-flex items-center gap-1.5 cursor-pointer"
                           >
                             <KeyRound className="w-3.5 h-3.5 shrink-0" />
                             <span>{isAr ? 'دخول لإدارة المشروع' : 'Sign In to Manage'}</span>
@@ -852,7 +852,7 @@ export const CheckBusinessStatusCard: React.FC<CheckBusinessStatusCardProps> = (
                         title={
                           isAr ? 'إزالة من هذا الجهاز فقط' : 'Remove from this device'
                         }
-                        className="ramsa-btn-tactile min-h-[36px] px-2.5 py-1.5 rounded-lg border border-[#E6E2DC] dark:border-[#24313F] bg-[#FFFFFF] dark:bg-[#131B24] hover:border-[#7A1C24]/45 dark:hover:border-[#E2858D]/50 hover:bg-[#7A1C24]/5 dark:hover:bg-[#E2858D]/10 text-xs font-semibold text-[#57534E] dark:text-[#9BA8B5] hover:text-[#7A1C24] dark:hover:text-[#E2858D] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                        className="ramsa-btn-tactile whitespace-nowrap min-h-[36px] px-2.5 py-1.5 rounded-lg border border-[#E6E2DC] dark:border-[#24313F] bg-[#FFFFFF] dark:bg-[#131B24] hover:border-[#7A1C24]/45 dark:hover:border-[#E2858D]/50 hover:bg-[#7A1C24]/5 dark:hover:bg-[#E2858D]/10 text-xs font-semibold text-[#57534E] dark:text-[#9BA8B5] hover:text-[#7A1C24] dark:hover:text-[#E2858D] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                       >
                         <X className="w-3.5 h-3.5 shrink-0" />
                         <span>{isAr ? 'إخفاء' : 'Remove'}</span>
@@ -865,7 +865,7 @@ export const CheckBusinessStatusCard: React.FC<CheckBusinessStatusCardProps> = (
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="flex flex-col sm:flex-row gap-2.5">
+        <form onSubmit={handleSubmit} className="flex flex-col sm:flex-row gap-2.5 min-w-0">
           <div className="relative flex-1 min-w-0">
             <Search className="w-4 h-4 text-[#57534E] dark:text-[#9BA8B5] absolute top-1/2 -translate-y-1/2 start-3.5 pointer-events-none" />
             <input
@@ -885,14 +885,14 @@ export const CheckBusinessStatusCard: React.FC<CheckBusinessStatusCardProps> = (
                   ? 'رمز التقديم أو رقم الهاتف المسجل'
                   : 'Submission ID or registered phone number'
               }
-              className="w-full min-h-[44px] ps-10 pe-3.5 py-2 rounded-xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] text-sm text-[#1C1917] dark:text-[#EDEAE4] focus:outline-none focus:border-[#1E4632] dark:focus:border-[#7CD4A6]"
+              className="w-full min-w-0 min-h-[44px] ps-10 pe-3.5 py-2 rounded-xl bg-[#FFFFFF] dark:bg-[#131B24] border border-[#E6E2DC] dark:border-[#24313F] text-sm text-[#1C1917] dark:text-[#EDEAE4] focus:outline-none focus:border-[#1E4632] dark:focus:border-[#7CD4A6]"
             />
           </div>
 
           <button
             type="submit"
             disabled={checking}
-            className="ramsa-btn-tactile shrink-0 min-h-[44px] px-5 py-2 rounded-xl bg-[#1E4632] dark:bg-[#266346] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 hover:opacity-95 disabled:opacity-60 cursor-pointer"
+            className="ramsa-btn-tactile w-full sm:w-auto shrink-0 whitespace-nowrap min-h-[44px] px-5 py-2 rounded-xl bg-[#1E4632] dark:bg-[#266346] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 hover:opacity-95 disabled:opacity-60 cursor-pointer"
           >
             {checking ? (
               <Loader2 className="w-4 h-4 animate-spin shrink-0" />

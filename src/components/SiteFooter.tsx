@@ -205,14 +205,9 @@ export const SiteFooter: React.FC<SiteFooterProps> = ({
             </div>
           </div>
 
-          {/* Copyright Bar */}
-          <div className="mt-8 pt-5 border-t border-[#E6E2DC] dark:border-[#24313F] flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-[#57534E] dark:text-[#9BA8B5]">
-            <p className="font-medium text-center sm:text-start">
-              {isAr
-                ? '© 2026 رمسة (Ramsa). جميع الحقوق محفوظة.'
-                : '© 2026 Ramsa (رمسة). All rights reserved.'}
-            </p>
-            <p className="text-[11px] text-center sm:text-end">
+          {/* Platform Tagline Bar */}
+          <div className="mt-8 pt-5 border-t border-[#E6E2DC] dark:border-[#24313F] flex items-center justify-center text-xs text-[#57534E] dark:text-[#9BA8B5]">
+            <p className="text-[11px] text-center">
               {isAr
                 ? 'منصة التراث والأسواق الشعبية في الظفرة'
                 : 'Al Dhafra Traditional Souq & Heritage Platform'}

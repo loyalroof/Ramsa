@@ -4122,12 +4122,6 @@ export async function deleteMakerFromFirestore(
     } catch (delErr: unknown) {
       const delCode = (delErr as { code?: string })?.code || '';
       const delMsg = (delErr as { message?: string })?.message || '';
-      console.error('[Firestore Delete] deleteDoc error in deleteMakerFromFirestore:', {
-        code: delCode,
-        message: delMsg,
-        docId: cleanDocId,
-        error: delErr,
-      });
 
       if (delCode === 'permission-denied' || delCode.toLowerCase().includes('permission')) {
         console.warn(
@@ -4190,6 +4184,12 @@ export async function deleteMakerFromFirestore(
           }
         }
       } else {
+        console.error('[Firestore Delete] deleteDoc error in deleteMakerFromFirestore:', {
+          code: delCode,
+          message: delMsg,
+          docId: cleanDocId,
+          error: delErr,
+        });
         return {
           ok: false,
           deletedFromFirestore: false,
@@ -4349,13 +4349,6 @@ export async function deleteMakerBySubmissionIdFromFirestore(
       } catch (delErr: unknown) {
         const delCode = (delErr as { code?: string })?.code || '';
         const delMsg = (delErr as { message?: string })?.message || '';
-        console.error('[Firestore Delete] deleteDoc error in deleteMakerBySubmissionIdFromFirestore:', {
-          code: delCode,
-          message: delMsg,
-          docId: d.id,
-          submissionId: cleanSubId,
-          error: delErr,
-        });
 
         if (delCode === 'permission-denied' || delCode.toLowerCase().includes('permission')) {
           console.warn(
@@ -4421,6 +4414,13 @@ export async function deleteMakerBySubmissionIdFromFirestore(
             }
           }
         } else {
+          console.error('[Firestore Delete] deleteDoc error in deleteMakerBySubmissionIdFromFirestore:', {
+            code: delCode,
+            message: delMsg,
+            docId: d.id,
+            submissionId: cleanSubId,
+            error: delErr,
+          });
           return {
             ok: false,
             deletedDocsCount,

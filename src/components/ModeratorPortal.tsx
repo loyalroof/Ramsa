@@ -8,6 +8,8 @@ import {
   Check,
   CheckCircle2,
   ExternalLink,
+  Eye,
+  EyeOff,
   Flag,
   Globe,
   ImagePlus,
@@ -110,6 +112,7 @@ export const ModeratorPasscodeModal: React.FC<ModeratorPasscodeModalProps> = ({
 }) => {
   const isAr = lang === 'ar';
   const [passcode, setPasscode] = useState('');
+  const [showPasscode, setShowPasscode] = useState(false);
   const [verifying, setVerifying] = useState(false);
   const [localError, setLocalError] = useState(false);
   const verifyingRef = useRef(false);
@@ -123,6 +126,7 @@ export const ModeratorPasscodeModal: React.FC<ModeratorPasscodeModalProps> = ({
     if (!isOpen) {
       setLocalError(false);
       setPasscode('');
+      setShowPasscode(false);
       setVerifying(false);
       verifyingRef.current = false;
       return;
@@ -272,32 +276,56 @@ export const ModeratorPasscodeModal: React.FC<ModeratorPasscodeModalProps> = ({
             >
               {isAr ? 'كلمة مرور المشرف' : 'Moderator Password'}
             </label>
-            <input
-              id="ramsa-moderator-modal-passcode"
-              name="moderator-access-pin"
-              type="text"
-              autoComplete="one-time-code"
-              data-lpignore="true"
-              data-1p-ignore="true"
-              style={{ WebkitTextSecurity: 'disc' } as React.CSSProperties}
-              autoCapitalize="off"
-              autoCorrect="off"
-              spellCheck={false}
-              autoFocus
-              aria-invalid={localError}
-              aria-describedby={localError ? 'ramsa-moderator-modal-passcode-error' : undefined}
-              value={passcode}
-              onChange={(e) => {
-                setPasscode(e.target.value);
-                if (localError) setLocalError(false);
-              }}
-              placeholder={isAr ? 'أدخل رمز المشرف...' : 'Enter moderator password'}
-              className={`w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border bg-[#FAF9F6] dark:bg-[#0d0b09] text-sm text-[#1C1917] dark:text-[#f5efe6] focus:outline-none transition-colors text-security-disc ${
-                localError
-                  ? 'border-[#7A1C24] dark:border-[#FCA5A5] ring-1 ring-[#7A1C24]/25 dark:ring-[#FCA5A5]/25 focus:border-[#7A1C24] dark:focus:border-[#FCA5A5]'
-                  : 'border-[#E6E2DC] dark:border-[#26211c] focus:border-[#7A1C24] dark:focus:border-[#D4A36A]'
-              }`}
-            />
+            <div className="relative">
+              <input
+                id="ramsa-moderator-modal-passcode"
+                name="moderator-access-pin"
+                type="text"
+                autoComplete="one-time-code"
+                data-lpignore="true"
+                data-1p-ignore="true"
+                style={{ WebkitTextSecurity: showPasscode ? 'none' : 'disc' } as React.CSSProperties}
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
+                autoFocus
+                aria-invalid={localError}
+                aria-describedby={localError ? 'ramsa-moderator-modal-passcode-error' : undefined}
+                value={passcode}
+                onChange={(e) => {
+                  setPasscode(e.target.value);
+                  if (localError) setLocalError(false);
+                }}
+                placeholder={isAr ? 'أدخل رمز المشرف...' : 'Enter moderator password'}
+                className={`w-full min-h-[44px] ps-3.5 pe-10 py-2.5 rounded-xl border bg-[#FAF9F6] dark:bg-[#0d0b09] text-sm text-[#1C1917] dark:text-[#f5efe6] focus:outline-none transition-colors ${
+                  showPasscode ? '' : 'text-security-disc'
+                } ${
+                  localError
+                    ? 'border-[#7A1C24] dark:border-[#FCA5A5] ring-1 ring-[#7A1C24]/25 dark:ring-[#FCA5A5]/25 focus:border-[#7A1C24] dark:focus:border-[#FCA5A5]'
+                    : 'border-[#E6E2DC] dark:border-[#26211c] focus:border-[#7A1C24] dark:focus:border-[#D4A36A]'
+                }`}
+              />
+              <button
+                type="button"
+                onClick={() => setShowPasscode((prev) => !prev)}
+                aria-label={
+                  showPasscode
+                    ? isAr
+                      ? 'إخفاء رمز المرور'
+                      : 'Hide passcode'
+                    : isAr
+                      ? 'إظهار رمز المرور'
+                      : 'Show passcode'
+                }
+                className="absolute inset-y-0 end-2.5 flex items-center text-[#57534E] dark:text-[#b8aea4] hover:text-[#1C1917] dark:hover:text-[#f5efe6] cursor-pointer"
+              >
+                {showPasscode ? (
+                  <EyeOff className="w-4 h-4" />
+                ) : (
+                  <Eye className="w-4 h-4" />
+                )}
+              </button>
+            </div>
             {localError && (
               <div
                 id="ramsa-moderator-modal-passcode-error"
