@@ -18,8 +18,9 @@
 
 | Tester Feedback from CSV (Before) | What We Actually Shipped (After) |
 | :--- | :--- |
-| **"The home button some people won't know where do they press so they will quit"** / **"The reset home button"** & layout navigation clarity (Rows 1, 2, 4) | Enlarged the top navbar across all devices so the home/visitor entry and primary navigation sections are immediately clear. |
+| **"The home button some people won't know where do they press so they will quit"** / **"The reset home button"** & layout navigation clarity (Rows 1, 2, 4) | Enlarged the top navbar across all devices and refined the overall layout so primary entry points and sections are immediately clear. |
 | **"Make the text bigger and the Arabic button clear"** & improving Arabic/English switching and instructions (Rows 1, 3, 4) | Enlarged the EN/AR language toggle button, placed a globe icon next to it, and highlighted the active language state. |
+| **Requests for more Al Dhafra destinations** and broader regional exploration | Expanded from **7 to 13 destinations** (an **85.7% increase**) and upgraded the Explore Al Dhafra region with filters and a cleaner layout for easier browsing. |
 | **"Add more interactive activities, such as short quizzes or challenges, to help users test what they have learned"** (Row 8) | Added an interactive **Quick Heritage Check** quiz after each craft discovery section. |
 | **"More opportunities to explore the stories behind each tradition"** beyond the initial summary (Row 8) | Added an expanded **Read More** section on each craft discovery page diving deeper into the cultural symbolism behind the craft. |
 
@@ -28,4 +29,4 @@
 ## ✿ Additional Milestone 3 Enhancements Shipped
 
 - **Moderated Youth Ambassador Q&A:** Added a craft-specific Q&A module where visitors submit questions for moderator review and Youth Ambassadors reply in the community Q&A.
-- **Firebase Sync & UI Cleanup:** Updated Firebase telemetry sync and resolved layout/navigation issues across devices.
+- **Firebase Sync & UI Cleanup:** Updated Firebase telemetry sync and resolved layout and navigation issues across devices.
