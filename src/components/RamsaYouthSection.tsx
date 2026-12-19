@@ -449,8 +449,10 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
   const [schoolLevel, setSchoolLevel] = useState<YouthSchoolLevel>('high-school');
   const [pinInput, setPinInput] = useState('');
   const [selectedIcon, setSelectedIcon] = useState<YouthHeritageIconId>('sadu-star');
+  const [guardianConfirmed, setGuardianConfirmed] = useState(false);
   const [submittingAuth, setSubmittingAuth] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const isUnder18SchoolLevel = schoolLevel === 'middle-school' || schoolLevel === 'high-school';
 
   // Login form state
   const [loginIdInput, setLoginIdInput] = useState('');
@@ -1371,6 +1373,14 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
       );
       return;
     }
+    if (isUnder18SchoolLevel && !guardianConfirmed) {
+      setAuthError(
+        isAr
+          ? 'إذا كنت دون ١٨ عامًا، يرجى تأكيد علم أحد الوالدين أو ولي الأمر بهذا الملف.'
+          : 'If under 18, please confirm a parent or guardian knows about this profile.'
+      );
+      return;
+    }
 
     if (isNetworkOffline() || !isOnline) {
       setAuthError(
@@ -1413,6 +1423,7 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
       setDisplayName('');
       setEmailInput('');
       setPinInput('');
+      setGuardianConfirmed(false);
       onPlayConfirm();
     } finally {
       setSubmittingAuth(false);
@@ -2428,11 +2439,33 @@ export const RamsaYouthSection: React.FC<RamsaYouthSectionProps> = ({
                 )}
 
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pt-1">
-                  <p className="text-[11px] text-[#57534E] dark:text-[#9BA8B5]">
-                    {isAr
-                      ? 'سيتم إنشاء معرف سفير فريد (مثل RY-4821) لتتمكن من الدخول به من أي جهاز.'
-                      : 'You will receive a unique Ambassador ID (e.g. RY-4821) to sign in from any phone or laptop.'}
-                  </p>
+                  <div className="space-y-1.5 min-w-0">
+                    <label
+                      htmlFor="youth-guardian-confirm"
+                      className="inline-flex items-start gap-2 text-[11px] leading-snug text-[#57534E] dark:text-[#CBD5E1] cursor-pointer select-none"
+                    >
+                      <input
+                        id="youth-guardian-confirm"
+                        type="checkbox"
+                        checked={guardianConfirmed}
+                        onChange={(e) => {
+                          setGuardianConfirmed(e.target.checked);
+                          if (e.target.checked) setAuthError(null);
+                        }}
+                        className="mt-0.5 h-3.5 w-3.5 shrink-0 rounded border-[#D6D0C6] dark:border-[#2C3A4A] accent-[#7A1C24] dark:accent-[#9C323D] cursor-pointer"
+                      />
+                      <span>
+                        {isAr
+                          ? 'إذا كنت دون ١٨ عامًا، أؤكد أن أحد الوالدين أو ولي الأمر على علم بهذا الملف.'
+                          : 'If under 18, I confirm a parent or guardian knows about this profile.'}
+                      </span>
+                    </label>
+                    <p className="text-[11px] text-[#57534E] dark:text-[#9BA8B5]">
+                      {isAr
+                        ? 'سيتم إنشاء معرف سفير فريد (مثل RY-4821) لتتمكن من الدخول به من أي جهاز.'
+                        : 'You will receive a unique Ambassador ID (e.g. RY-4821) to sign in from any phone or laptop.'}
+                    </p>
+                  </div>
                   <button
                     type="submit"
                     disabled={submittingAuth}
