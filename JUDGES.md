@@ -59,7 +59,7 @@
 3. **Scan or Upload a Craft:** Open **Scan** to scan a craft live or upload an image (including recovery guidance on dark or blurry frames), then scroll down its **discovery page** to learn more, play one of the **24 pre-recorded EN/AR MP3 narrations** (or read the script), and open the **deep dive** to explore the symbolism behind the craft.
 4. **Test, Ask & Play to Unlock Rewards:** Take the **heritage test** after reading, send any extra questions to a **Youth Ambassador**, then play the knowledge game and interactive game beyond it to earn **badges**. Redeem badges for **in-app rewards** and eventually a **name-locked certificate**.
 5. **Check Ambassadors:** View Youth Ambassador Q&A, volunteering hours (usable for university applications or certification), Ramsa coins, and direct ambassador contact.
-6. **Test Marketplace & Moderation:** Sign up or log in as a seller across devices, submit a listing or product catalog (descriptions, prices, and images), test post-submission editing, direct vendor contact, and open the admin portal using the credentials in our dashboard submission notes.
+6. **Test Marketplace & Moderation:** Sign up or log in as a seller across devices, submit a listing or product catalog (descriptions, prices, and images), test post-submission editing, direct vendor contact, and open the admin portal using the credentials that can be provided when asked from us.
 
 ## ✿ 4. How It Works (Data Flow & Architecture)
 
